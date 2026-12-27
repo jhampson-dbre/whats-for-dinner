@@ -249,7 +249,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
   const commit = (next: AppStateV4, markReview = true): { saved: boolean; applied: boolean } => {
     let saved = true
     if (shared) {
-      if (unmarksPlannedLeftovers(state, next)) { setMessage('This meal still covers a planned leftover dinner. Finish or change that dinner first.'); return { saved: false, applied: false } }
+      if (unmarksPlannedLeftovers(state, next)) { setMessage('This meal still covers a planned leftover dinner. Finish that dinner and its feedback, or change it, first.'); return { saved: false, applied: false } }
       const result = shared.household.commit(next, state)
       if (!result.accepted) { setMessage(refusals[result.reason]); return { saved: false, applied: false } }
     } else {

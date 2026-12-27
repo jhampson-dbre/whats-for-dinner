@@ -18,8 +18,8 @@ export type SharedSnapshot = {
   /** The unsaved change. Kept until it is saved or discarded. */
   draft?: AppStateV4
   /**
-   * During a conflict, the version the draft was made from. `state` is then the household's version,
-   * or `base` again while `refreshFailed` says that version could not be loaded.
+   * During a conflict, the version the draft was made from. `state` is then the household's version.
+   * While `refreshFailed` is set it may be out of date, or still `base` if that version never loaded.
    */
   base?: AppStateV4
   /** Changes when `state` was replaced from the server. Previews and form controls built earlier are stale. */
@@ -210,8 +210,10 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
       epoch += 1
       publish({ save: 'pending' })
       await (sending = send())
-      // Does nothing unless the save went through.
-      if (!snapshot.draft) await refresh()
+      if (snapshot.draft) return
+      // A check that began before the save only looked at access.
+      await refreshing
+      await refresh()
     },
 
     /** Drops the unsaved change and shows the household's version. False if that version could not be loaded. */

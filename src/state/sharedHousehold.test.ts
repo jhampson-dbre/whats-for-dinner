@@ -184,6 +184,24 @@ describe('shared household state', () => {
     expect(store.getSnapshot()).toMatchObject({ access: 'revoked', state: undefined, draft: undefined })
   })
 
+  it('looks for other changes after a retry, even when an access check was already running', async () => {
+    const server = fakeServer()
+    const store = await open(server)
+    server.next = () => Response.json({}, { status: 500 })
+    edit(store, (state) => withMeal(state, 'mine'))
+    await settled(store)
+    let release = () => {}
+    server.next = async (_method, respond) => { await new Promise<void>((resolve) => { release = resolve }); return respond() }
+    const checking = store.refresh()
+    await vi.waitFor(() => expect(server.next).toBeUndefined())
+    server.next = (_method, respond) => { const saved = respond(); server.write((state) => withMeal(state, 'theirs')); return saved }
+    const retrying = store.retry()
+    await vi.waitFor(() => expect(store.getSnapshot().save).toBe('saved'))
+    release()
+    await Promise.all([checking, retrying])
+    expect(store.getSnapshot().state?.meals.map((meal) => meal.id)).toEqual(['mine', 'theirs'])
+  })
+
   it('retries an uncertain save with the same key, so a write that landed is not repeated', async () => {
     const server = fakeServer()
     const store = await open(server)
