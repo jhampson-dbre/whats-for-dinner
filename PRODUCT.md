@@ -41,7 +41,7 @@ It is not a recipe-discovery or chat-first product. Variety and learning serve t
 
 ### Current implementation and release target
 
-The current frontend is a browser-local household prototype. Household access, bounded record APIs, and operator backup/restore are implemented backend foundations; the frontend has optional household sign-in but does not yet use the shared records. Their presence does not establish a deployed or launch-ready shared app.
+The current frontend is a prototype. With household sign-in configured it loads and saves the shared household records; without it, it stays browser-local. Household access, bounded record APIs, and operator backup/restore are implemented backend foundations. Their presence does not establish a deployed or launch-ready shared app.
 
 The agreed release target is a small invited cohort using the shared app across devices. Production households start empty; no pilot-data migration or import is planned. Verified signup may be open, but household access requires an email-bound invitation, or a one-time tablet code that the household creator issues for a named family member. Shared use is online only.
 
@@ -69,7 +69,7 @@ Preserve the product name **What's for Dinner?** and the distinction between mea
 
 - `docs/specs/2026-08-16-adaptive-dinner-planning-mvp.md` records the existing product rules, MVP acceptance signals, and delivered pilot corrections. Its browser-only/deferred-auth boundary describes the original MVP; it is not the boundary for the invited-cohort release.
 - `src/App.tsx`, `src/domain/`, `src/import/`, and `src/state/` contain the current prototype, planning/recovery behavior, Recipe Keeper intake, and local persistence. `src/App.test.tsx`, domain/storage tests, and `e2e/` provide executable behavior evidence.
-- `docs/household-access.md`, `docs/records-api.md`, and `docs/production-backup-restore.md` describe the implemented backend and operator contracts. They do not demonstrate frontend integration or production deployment.
+- `docs/household-access.md`, `docs/records-api.md`, and `docs/production-backup-restore.md` describe the implemented backend and operator contracts. `docs/shared-household-state.md` describes how the frontend uses them. None of these demonstrate production deployment.
 - Trekker EPIC-6 records the invited-cohort release scope. TREK-36 owns the later mobile-first design, task map, navigation, representative prototypes, and user approval before UI implementation.
 - The existing interface is a working prototype, not an approved production design. No customer testimonials, adoption figures, proven cohort outcomes, pricing, or marketing proof were established during init; do not fabricate them.
 

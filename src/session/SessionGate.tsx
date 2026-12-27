@@ -57,7 +57,11 @@ function Gate({ auth, children }: { auth: NonNullable<typeof supabase>['auth']; 
         latest.current++
         userId.current = undefined
         setState({ status: 'signed-out', notice: leaving.current ? undefined : ended })
-      } else if (event === 'SIGNED_IN' && userId.current !== null && session?.user.id !== userId.current) setTimeout(check)
+      } else if (event === 'SIGNED_IN' && userId.current !== null && session?.user.id !== userId.current) {
+        // Someone else signed in, perhaps in another tab. Remove the last person's household before anything can fail.
+        if (userId.current) setState({ status: 'loading' })
+        setTimeout(check)
+      }
     })
     const recheck = () => { if (document.visibilityState === 'visible' && userId.current) void check() }
     document.addEventListener('visibilitychange', recheck)

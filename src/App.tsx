@@ -245,13 +245,15 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
     }
   }
 
+  /** Counts attempts to change something else while an unsaved change waits, so that its notice comes back into view. */
+  const [blocked, setBlocked] = useState(0)
   /** `applied` is false when the change was refused and `state` stays as it was. */
   const commit = (next: AppStateV4, markReview = true): { saved: boolean; applied: boolean } => {
     let saved = true
     if (shared) {
       if (unmarksPlannedLeftovers(state, next)) { setMessage('This meal still covers a planned leftover dinner. Finish that dinner and its feedback, or change it, first.'); return { saved: false, applied: false } }
       const result = shared.household.commit(next, state)
-      if (!result.accepted) { setMessage(refusals[result.reason]); return { saved: false, applied: false } }
+      if (!result.accepted) { if (result.reason === 'blocked') setBlocked((count) => count + 1); setMessage(refusals[result.reason]); return { saved: false, applied: false } }
     } else {
       if (!appStateV4Schema.safeParse(next).success) { setSaveStatus('unsaved'); setMessage('Changes are invalid and were not applied.'); return { saved: false, applied: false } }
       saved = saveAppState(localStorage, next).saved
@@ -304,13 +306,14 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
   const addDiner = () => {
     const name = dinerName.trim()
     if (!name || name.length > 160 || state.household.diners.length >= 20) return
-    update((current) => ({ ...current, household: { ...current.household, diners: [...current.household.diners, { id: crypto.randomUUID(), name, active: true }] } }))
+    if (!update((current) => ({ ...current, household: { ...current.household, diners: [...current.household.diners, { id: crypto.randomUUID(), name, active: true }] } })).applied) return
     setDinerName('')
   }
   const addRestriction = () => {
     const label = restriction.trim()
     if (!label || label.length > 160 || state.household.hardRestrictions.length >= 50) return
-    update((current) => ({ ...current, household: { ...current.household, hardRestrictions: [...current.household.hardRestrictions, { id: crypto.randomUUID(), label, ...(restrictionDinerId && { dinerId: restrictionDinerId }) }] }, meals: current.meals.map((meal) => ({ ...meal, safetyReview: 'unknown' })) }))
+    const { applied } = update((current) => ({ ...current, household: { ...current.household, hardRestrictions: [...current.household.hardRestrictions, { id: crypto.randomUUID(), label, ...(restrictionDinerId && { dinerId: restrictionDinerId }) }] }, meals: current.meals.map((meal) => ({ ...meal, safetyReview: 'unknown' })) }))
+    if (!applied) return
     setRestriction('')
     setRestrictionDinerId('')
   }
@@ -318,12 +321,13 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
     if (!exceptionDate || (state.household.scheduleExceptions.length >= 100 && !state.household.scheduleExceptions.some((item) => item.date === exceptionDate))) return
     const note = exceptionNote.trim()
     if (note.length > 500) return
-    update((current) => {
+    const { applied } = update((current) => {
       const priorNote = [...current.household.scheduleExceptions].reverse().find((item) => item.date === exceptionDate && item.note)?.note
       const capacity = exceptionHandsOff ? { handsOff: true as const } : exceptionConstrained ? { constrained: true } : {}
       const nextNote = note || (Object.keys(capacity).length ? priorNote : undefined)
       return { ...current, household: { ...current.household, scheduleExceptions: [...current.household.scheduleExceptions.filter((item) => item.date !== exceptionDate), ...(nextNote || Object.keys(capacity).length ? [{ id: crypto.randomUUID(), date: exceptionDate, ...(nextNote && { note: nextNote }), ...capacity }] : [])] } }
     })
+    if (!applied) return
     setExceptionDate('')
     setExceptionNote('')
     setExceptionConstrained(false)
@@ -332,7 +336,8 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
   const addMeal = () => {
     const name = mealName.trim()
     if (!name || name.length > 160 || full(state.meals.length, 500)) return
-    update((current) => ({ ...current, meals: [...current.meals, { id: crypto.randomUUID(), name, active: true, safetyReview: 'unknown', ...(plannedLeftoverDinner && { plannedLeftoverDinner: true }) }] }))
+    const { applied } = update((current) => ({ ...current, meals: [...current.meals, { id: crypto.randomUUID(), name, active: true, safetyReview: 'unknown', ...(plannedLeftoverDinner && { plannedLeftoverDinner: true }) }] }))
+    if (!applied) return
     setMealName('')
     setPlannedLeftoverDinner(false)
   }
@@ -581,6 +586,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
     void shared.household.refresh().then((current) => {
       if (shared.household.getSnapshot().serverVersion !== serverVersion) return
       if (current) latestConfirmations.current[action]()
+      else if (shared.household.getSnapshot().save !== 'saved') setBlocked((count) => count + 1)
       else setMessage('Could not check for changes, so nothing was confirmed. Try again.')
     }).finally(() => { confirming.current = false })
   }
@@ -589,7 +595,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
     <main className="shell">
       <h1>What’s for dinner?</h1>
       <p>Build a small household meal library to start.</p>
-      {shared ? <SharedSaveStatus shared={shared} onDropped={() => setMessage('Your unsaved change was dropped.')} /> : <p aria-live="polite">{saveStatus === 'saved' ? 'Changes saved locally.' : 'Changes are not saved locally.'}</p>}
+      {shared ? <SharedSaveStatus shared={shared} blocked={blocked} onDropped={() => setMessage('Your unsaved change was dropped.')} /> : <p aria-live="polite">{saveStatus === 'saved' ? 'Changes saved locally.' : 'Changes are not saved locally.'}</p>}
       {message && (!shared || shared.snapshot.save === 'saved') && <p role="status">{message}</p>}
       <section aria-labelledby="household-heading">
         <h2 id="household-heading">Household</h2>

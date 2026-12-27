@@ -1,4 +1,6 @@
+import { AuthRetryableFetchError } from '@supabase/supabase-js'
 import { fireEvent, render, screen, waitFor, act } from '@testing-library/react'
+import { StrictMode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const { auth, listeners } = vi.hoisted(() => {
@@ -26,10 +28,11 @@ function serve() {
   const state = createEmptyAppState()
   state.meals.push({ id: 'soup', name: 'Soup', active: true })
   const rows = toRecords(state)
-  const server = { revision: 0, member: true, writers: [] as string[], write: undefined as undefined | ((token: string) => Response | Promise<Response> | undefined) }
+  const server = { revision: 0, member: true, down: false, writers: [] as string[], write: undefined as undefined | ((token: string) => Response | undefined | Promise<Response | undefined>)
   vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
     const url = new URL(input, 'https://dinner.example')
     const token = new Headers(init.headers).get('authorization')!.replace('Bearer ', '')
+    if (url.pathname === '/api/households' && server.down) return Response.json({}, { status: 500 })
     if (url.pathname === '/api/households') return Response.json(url.search
       ? { members: ['sam', 'alex'].map((id) => ({ user_id: id, email: `${id}@tablet.invalid`, role: 'member', member_name: id })) }
       : { households: server.member ? [{ household_id: home, role: 'member' }] : [] })
@@ -48,7 +51,7 @@ function serve() {
 
 let server: ReturnType<typeof serve>
 const open = async () => {
-  render(<SessionGate>{(household) => <App household={household} />}</SessionGate>)
+  render(<StrictMode><SessionGate>{(household) => <App household={household} />}</SessionGate></StrictMode>)
   await screen.findByText('Saved for your household.')
 }
 const rename = (name: string) => fireEvent.change(screen.getByLabelText(/^Meal name ./), { target: { value: name } })
@@ -107,15 +110,43 @@ describe('unsaved changes when a sign-in ends', () => {
     // Another tab signs in as someone else; this tab has not caught up yet.
     signedIn('alex')
     fireEvent.click(screen.getByRole('button', { name: 'Try saving again' }))
-    await screen.findByText(/Sign in again, then try saving again/)
+    await screen.findByText(/your sign-in was not accepted/)
     expect(server.writers).toEqual([])
 
     await emit('SIGNED_IN', session('alex'))
-    expect(await screen.findByText(lost)).toBeInTheDocument()
     await screen.findByText('Saved for your household.')
+    expect(screen.getByText(lost)).toBeInTheDocument()
     expect(screen.getByLabelText('Meal name Soup')).toBeInTheDocument()
     rename('Curry')
     await waitFor(() => expect(server.writers).toEqual(['token-alex']))
+  })
+
+  it('hides one person’s household as soon as someone else signs in, even if the server cannot be reached', async () => {
+    await open()
+    await failToSave()
+    server.down = true
+    signedIn('alex')
+    await emit('SIGNED_IN', session('alex'))
+    expect(await screen.findByRole('heading', { name: 'Can’t connect' })).toBeInTheDocument()
+    expect(screen.queryByLabelText(/^Meal name ./)).not.toBeInTheDocument()
+    expect(screen.getByText(lost)).toBeInTheDocument()
+  })
+
+  it('sends nothing more for a screen that is gone, even if the same person returns', async () => {
+    await open()
+    let answer = () => {}
+    server.write = () => new Promise<undefined>((resolve) => { answer = () => resolve(undefined) })
+    rename('Stew')
+    await screen.findByText('Saving for your household…')
+    rename('Curry')
+    await signedOut()
+    server.write = undefined
+    signedIn('sam')
+    await emit('SIGNED_IN', session('sam'))
+    await screen.findByText('Saved for your household.')
+    await act(async () => { answer(); await new Promise((resolve) => setTimeout(resolve, 50)) })
+    expect(server.writers).toEqual(['token-sam'])
+    expect(screen.getByText(lost)).toBeInTheDocument()
   })
 
   it('says so when access was removed before the change was saved', async () => {
@@ -152,8 +183,11 @@ it('renews a rejected token once and finishes the save', async () => {
 
 it('keeps the change when the connection drops while a token is renewed', async () => {
   await open()
-  auth.getSession.mockRejectedValueOnce(new Error('offline'))
+  auth.refreshSession.mockResolvedValue({ data: { session: null }, error: new AuthRetryableFetchError('Failed to fetch', 0) })
+  server.write = () => Response.json({}, { status: 401 })
   rename('Stew')
+  await waitFor(() => expect(auth.refreshSession).toHaveBeenCalledOnce())
+  server.write = undefined
   await screen.findByText('Your last change is not saved yet. Finish with it before you change anything else.')
   fireEvent.click(screen.getByRole('button', { name: 'Try saving again' }))
   await screen.findByText('Saved for your household.')

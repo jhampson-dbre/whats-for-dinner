@@ -12,7 +12,11 @@ export function SharedHousehold({ session, children }: { session: HouseholdSessi
   const unsaved = Boolean(snapshot.draft)
 
   // The parent may pass a new session object with a renewed token at any time.
-  useEffect(() => { household.renew(session) }, [household, session])
+  // Once this screen is gone, its store gets no more tokens, so nothing it had queued is sent later.
+  useEffect(() => {
+    household.renew(session)
+    return () => household.renew({ ...session, getAccessToken: async () => null })
+  }, [household, session])
   useEffect(() => {
     if (!unsaved) return
     onUnsaved?.('unsaved')
@@ -66,11 +70,11 @@ function describe(row: RecordChange, draft: AppStateV4): string {
   }
 }
 
-export function SharedSaveStatus({ shared: { household, snapshot }, onDropped }: { shared: Shared; onDropped: () => void }) {
+export function SharedSaveStatus({ shared: { household, snapshot }, blocked, onDropped }: { shared: Shared; blocked: number; onDropped: () => void }) {
   const { save, base, draft, refreshFailed } = snapshot
   const alert = useRef<HTMLDivElement>(null)
   // The page is long. Bring the notice into view, or an edit further down would just seem to vanish.
-  useEffect(() => { alert.current?.focus() }, [save])
+  useEffect(() => { alert.current?.focus() }, [save, blocked])
   const drop = () => { void household.discardDraft().then((dropped) => { if (dropped) onDropped() }) }
   if (save === 'saved' || save === 'pending') return (
     <p aria-live="polite"><span>{save === 'saved' ? 'Saved for your household.' : 'Saving for your household…'}</span>{refreshFailed && <span> The last check for updates failed.</span>} <button disabled={save === 'pending'} onClick={() => void household.refresh()}>Check for updates</button></p>
@@ -80,7 +84,7 @@ export function SharedSaveStatus({ shared: { household, snapshot }, onDropped }:
       {save === 'conflict' ? <>
         <p>Someone else changed your household first, so your change was not saved.{!refreshFailed && ' The household’s version is shown below.'} Your unsaved change:</p>
         <ul>{base && draft && [...new Set(changedRecords(toRecords(base), toRecords(draft)).map((row) => describe(row, draft)))].map((label) => <li key={label}>{label}</li>)}</ul>
-      </> : <p>{save === 'rejected' ? 'Your last change cannot be saved as it is.' : save === 'signed-out' ? 'Your last change is not saved yet. Sign in again, then try saving again.' : 'Your last change is not saved yet.'} Finish with it before you change anything else.</p>}
+      </> : <p>{save === 'rejected' ? 'Your last change cannot be saved as it is.' : save === 'signed-out' ? 'Your last change is not saved yet, because your sign-in was not accepted. Signing out loses it, so try saving again first.' : 'Your last change is not saved yet.'} Finish with it before you change anything else.</p>}
       {refreshFailed && <p>The household’s latest version could not be loaded.</p>}
       <p className="actions">
         {(save === 'failed' || save === 'signed-out') && <button onClick={() => void household.retry()}>Try saving again</button>}

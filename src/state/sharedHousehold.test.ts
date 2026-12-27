@@ -270,6 +270,25 @@ describe('shared household state', () => {
     expect(store.getSnapshot().save).toBe('saved')
   })
 
+  it('repeats a save once with a renewed token when the server keeps refusing it', async () => {
+    const server = fakeServer()
+    const bodies: unknown[] = []
+    const renewals: boolean[] = []
+    const refusing = (async (input, init) => {
+      if (init?.method !== 'POST') return server.fetch(input, init)
+      bodies.push(init.body)
+      return Response.json({}, { status: 401 })
+    }) as typeof fetch
+    const store = createSharedHousehold({ householdId, getAccessToken: async (renew = false) => { renewals.push(renew); return 'token' } }, refusing)
+    await store.refresh()
+    renewals.length = 0
+    edit(store, (state) => withMeal(state, 'meal'))
+    await settled(store)
+    expect(store.getSnapshot()).toMatchObject({ access: 'ready', save: 'signed-out', draft: { meals: [{ id: 'meal' }] } })
+    expect(renewals).toEqual([false, true])
+    expect(bodies).toEqual([bodies[0], bodies[0]])
+  })
+
   it('treats a refusal at an unchanged revision as rejected, not as a conflict', async () => {
     for (const status of [400, 409, 413]) {
       const server = fakeServer()

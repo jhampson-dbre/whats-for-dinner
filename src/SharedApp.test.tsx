@@ -209,6 +209,29 @@ describe('shared household app', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Start cooking Tacos' })).toBeEnabled())
   })
 
+  it('keeps what was typed and returns to the notice when an unsaved change blocks a new one', async () => {
+    const server = serve(library())
+    render(<App household={household} />)
+    await ready()
+    server.fail = (method) => method === 'POST' ? 500 : undefined
+    fireEvent.change(screen.getByLabelText('Meal name Soup'), { target: { value: 'Stew' } })
+    await screen.findByText(/Your last change is not saved yet/)
+    for (const [label, value, button] of [['Diner name', 'Ben', 'Add diner'], ['Hard restriction', 'Peanuts', 'Add restriction'], ['Meal name', 'Curry', 'Add meal']]) {
+      const input = screen.getByLabelText(label)
+      fireEvent.change(input, { target: { value } })
+      input.focus()
+      fireEvent.click(screen.getByRole('button', { name: button }))
+      expect(input).toHaveValue(value)
+      expect(screen.getByRole('alert')).toHaveFocus()
+    }
+    server.fail = undefined
+    fireEvent.click(screen.getByRole('button', { name: 'Try saving again' }))
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
+    await ready()
+    await waitFor(() => expect(server.state().household.hardRestrictions).toEqual([expect.objectContaining({ label: 'Peanuts' })]))
+  })
+
   it('uses the newest session after signing in again', async () => {
     serve(library())
     const session = (token: string | null) => ({ householdId: household.householdId, getAccessToken: async () => token })
