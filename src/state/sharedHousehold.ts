@@ -222,6 +222,13 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
       return accept(next, from)
     },
 
+    /** Waits for the save that is under way, and gives how it ended. */
+    settled: () => new Promise<SharedSnapshot['save']>((resolve) => {
+      const check = () => { if (snapshot.save !== 'pending') { listeners.delete(check); resolve(snapshot.save) } }
+      listeners.add(check)
+      check()
+    }),
+
     /** During a conflict, saves a change that was reviewed against the household's version, in place of the draft. */
     reapply(next: AppStateV4, from: AppStateV4): CommitResult {
       return snapshot.access === 'ready' && snapshot.save === 'conflict' && !snapshot.refreshFailed ? accept(next, from) : { accepted: false, reason: 'blocked' }

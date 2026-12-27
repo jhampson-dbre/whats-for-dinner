@@ -15,7 +15,7 @@ import App from './App'
 import SessionGate from './session/SessionGate'
 import { toRecords } from './state/records'
 import { createEmptyAppState } from './state/storage'
-import { editRecipe, go } from './test/screens'
+import { addMeal, editRecipe, go } from './test/screens'
 
 const home = '31a95af5-89dc-4858-9546-5c039852f63a'
 const lost = /The last change made here may not have been saved/
@@ -176,7 +176,7 @@ describe('unsaved changes when a sign-in ends', () => {
   it('says so when access was removed before the change was saved', async () => {
     await open()
     server.member = false
-    rename('Stew')
+    addMeal('Stew')
     expect(await screen.findByText(lost)).toBeInTheDocument()
     expect(screen.getByText(/You no longer have access/)).toBeInTheDocument()
   })

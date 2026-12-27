@@ -4,10 +4,10 @@
 
 ## Connecting sign-in
 
-`SessionGate` passes the session to `App`, or nothing when sign-in is not configured:
+`SessionGate` passes the session to `App`, or nothing when sign-in is not configured. `access` is the member list and tablet codes, which Household shows:
 
 ```tsx
-<SessionGate>{(household) => <App household={household} />}</SessionGate>
+<SessionGate>{(household, access) => <App household={household} access={access} />}</SessionGate>
 ```
 
 - `getAccessToken` gives tokens for one person only (`accessTokenFor` in `src/session/session.ts`): `null` once that person is signed out or someone else has signed in, and an error when that is unknown, such as offline. The store asks for a renewed token once after a 401. `SessionGate` also remounts `App` when the person changes. Together these mean one person's change can never be sent as another's.
@@ -17,7 +17,7 @@
 
 ## What the store guarantees
 
-`createSharedHousehold(session)` exposes `getSnapshot`, `subscribe`, `refresh`, `commit`, `reapply`, `retry`, `discardDraft`, and `renew` (which supplies a newer token source). Later screens should use these and not add their own persistence.
+`createSharedHousehold(session)` exposes `getSnapshot`, `subscribe`, `refresh`, `commit`, `reapply`, `retry`, `settled`, `discardDraft`, and `renew` (which supplies a newer token source). Later screens should use these and not add their own persistence.
 
 - **One revision.** Loading pins every page to one household revision and starts again if it changes midway.
 - **Changed records only.** `commit(next, from)` compares `next` with the last saved records. `from` must be the `state` object that `next` was worked out from; if the state has moved on, the commit is refused as `stale`. Carry it, with the plan and slot ids, through any preview or confirmation.

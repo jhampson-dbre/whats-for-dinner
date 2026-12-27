@@ -46,13 +46,14 @@ const shown: Record<string, (state: AppStateV4, entry: Entry) => boolean> = {
 }
 
 /** Every meal and saved recipe, a page at a time. The details open one by one. */
-export function RecipeList({ state, place, onPlace, onOpen, onAdd }: {
+export function RecipeList({ state, place, onPlace, onOpen, onAdd, onFocus }: {
   state: AppStateV4
   place: ListPlace
   onPlace: (place: ListPlace) => void
   onOpen: (entry: OpenEntry) => void
   /** Returns whether the meal was added. */
   onAdd: (name: string) => boolean
+  onFocus: (id: string) => void
 }) {
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
@@ -67,7 +68,7 @@ export function RecipeList({ state, place, onPlace, onOpen, onAdd }: {
   const category = filter.startsWith('category:') ? filter.slice('category:'.length) : undefined
   const matches = found.filter((entry) => category !== undefined ? entry.categories.includes(category) && entry.meal?.active !== false : (shown[filter] ?? shown.meals)(state, entry))
   const page = matches.slice(0, limit)
-  const elsewhere = wanted.length ? found.length - matches.length : 0
+  const elsewhere = wanted.length || !matches.length ? found.length - matches.length : 0
   const active = state.meals.filter((meal) => meal.active).length
   const set = (change: Partial<ListPlace>) => onPlace({ ...place, limit: pageSize, ...change })
   const add = (event: FormEvent) => { event.preventDefault(); if (onAdd(name)) setName('') }
@@ -83,7 +84,7 @@ export function RecipeList({ state, place, onPlace, onOpen, onAdd }: {
     {entries.length > 0 && <section aria-labelledby="library-heading">
       <h2 id="library-heading" className="visually-hidden">Meals and saved recipes</h2>
       <div className="library-tools">
-        <label>Search recipes<span className="search-input"><Icon name="search" /><input type="search" value={query} onChange={(event) => set({ query: event.target.value })} /></span></label>
+        <label>Search recipes<span className="search-input"><Icon name="search" /><input id="recipe-search" type="search" value={query} onChange={(event) => set({ query: event.target.value })} /></span></label>
         <label>Show<select value={filter} onChange={(event) => set({ filter: event.target.value })}>
           <option value="meals">Our meals</option>
           <option value="check">Meals to check</option>
@@ -93,7 +94,7 @@ export function RecipeList({ state, place, onPlace, onOpen, onAdd }: {
           {categories.length > 0 && <optgroup label="Category">{categories.map((item) => <option key={item} value={`category:${item}`}>{item}</option>)}</optgroup>}
         </select></label>
       </div>
-      <p className="small muted" role="status">{!matches.length ? 'Nothing here matches.' : page.length < matches.length ? `Showing ${page.length} of ${matches.length}.` : count(matches.length, 'result')}</p>
+      <p className="small muted" role="status">{!matches.length ? wanted.length ? 'Nothing here matches.' : 'Nothing in this list.' : page.length < matches.length ? `Showing ${page.length} of ${matches.length}.` : count(matches.length, 'result')}</p>
       {page.length > 0 && <ul className="recipe-list">{page.map((entry) => <li key={entryId(entry.open)}>
         <span className="recipe-mark"><Icon name={entry.slowCooker ? 'clock' : 'Recipes'} /></span>
         <div>
@@ -104,8 +105,8 @@ export function RecipeList({ state, place, onPlace, onOpen, onAdd }: {
       </li>)}</ul>}
       <div className="actions">
         {page.length < matches.length && <button onClick={() => { nextEntry.current = entryId(matches[page.length].open); onPlace({ ...place, limit: limit + pageSize }) }}>Show more</button>}
-        {elsewhere > 0 && <button onClick={() => set({ filter: 'all' })}>Show {count(elsewhere, 'more match', 'more matches')} outside this list</button>}
-        {!matches.length && !elsewhere && <button onClick={() => onPlace(listStart)}>Clear search</button>}
+        {elsewhere > 0 && <button onClick={() => { set({ filter: 'all' }); onFocus('recipe-search') }}>Show {wanted.length ? count(elsewhere, 'more match', 'more matches') : count(elsewhere, 'other entry', 'other entries')} outside this list</button>}
+        {!matches.length && !elsewhere && <button onClick={() => { onPlace(listStart); onFocus('recipe-search') }}>Clear search</button>}
       </div>
     </section>}
   </>

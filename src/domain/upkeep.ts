@@ -1,4 +1,5 @@
 import type { AppStateV4 } from '../state/schema'
+import { batchMultiplier, batchReason } from './grocery'
 import { mealEligibility } from './mealEligibility'
 
 export type Meal = AppStateV4['meals'][number]
@@ -9,9 +10,9 @@ type SafetyReview = NonNullable<Meal['safetyReview']>
 
 const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 const withHousehold = (state: AppStateV4, change: Partial<Household>): AppStateV4 => ({ ...state, household: { ...state.household, ...change } })
-const recheckAll = (meals: Meal[]): Meal[] => meals.map((meal) => ({ ...meal, safetyReview: 'unknown' }))
 /** What was confirmed no longer describes the meal. A refusal still stands. */
 const recheck = (meal: Meal): Meal => ({ ...meal, safetyReview: meal.safetyReview === 'rejected' ? 'rejected' : 'unknown' })
+const recheckAll = (meals: Meal[]) => meals.map(recheck)
 
 /** A meal's recipes, with its usual one first. */
 export function mealRecipes(state: AppStateV4, meal: Meal): Recipe[] {
@@ -87,8 +88,25 @@ export const addMeal = (state: AppStateV4, id: string, name: string): AppStateV4
 export const setMealActive = (state: AppStateV4, id: string, active: boolean) => withMeal(state, id, (meal) => ({ ...meal, active }))
 export const reviewMeal = (state: AppStateV4, id: string, safetyReview: SafetyReview) => withMeal(state, id, (meal) => ({ ...meal, safetyReview }))
 
+/** Where new record ids and the time come from. */
+export type Fresh = { newId: () => string; now: string }
+
+/** Goes back to one batch of these recipes. Dinners already cooked keep the size they were cooked at. */
+function singleBatch(state: AppStateV4, recipes: Recipe[], { newId, now }: Fresh): AppStateV4 {
+  return recipes.filter((recipe) => recipe.leftoverQuantityMultiplier).reduce<AppStateV4>((current, recipe) => {
+    const cooked = current.plans.find((plan) => plan.slots.some((slot) => (slot.cookingStartedAt || slot.dinnerReadyAt)
+      && (slot.recipeId ? slot.recipeId === recipe.id : slot.mealId === recipe.mealId) && batchMultiplier(current.plans, recipe, slot) !== 1))
+    return {
+      ...current,
+      recipes: current.recipes.map((item) => { if (item.id !== recipe.id) return item; const next = { ...item }; delete next.leftoverQuantityMultiplier; return next }),
+      plans: current.plans.map((plan) => plan === cooked ? { ...plan, repairRevisions: [...(plan.repairRevisions ?? []), { id: newId(), createdAt: now, reason: batchReason(recipe.id, 1) }] } : plan),
+    }
+  }, state)
+}
+
 /** Moves a recipe to one meal, or to none. Every meal that gains or loses it has to be checked again. */
-export function linkRecipe(state: AppStateV4, recipeId: string, mealId?: string): AppStateV4 {
+export function linkRecipe(before: AppStateV4, recipeId: string, mealId: string | undefined, fresh: Fresh): AppStateV4 {
+  const state = before.meals.find((meal) => meal.id === mealId)?.plannedLeftoverDinner ? before : singleBatch(before, before.recipes.filter((recipe) => recipe.id === recipeId), fresh)
   return {
     ...state,
     recipes: state.recipes.map((recipe) => {
@@ -127,13 +145,16 @@ export function recipeFields(meal?: Meal, recipe?: Recipe): RecipeFields {
 
 type Edited = { kind: 'saved'; state: AppStateV4 } | { kind: 'problems'; problems: FieldProblems } | { kind: 'changed-meanwhile'; fields: (keyof RecipeFields)[] }
 
+/** What a form edits. It adds at most one recipe, `newRecipeId`, however often it is saved. */
+export type EditTarget = { mealId?: string; recipeId?: string; newRecipeId: string }
+
 /**
  * Saves only the fields that differ from `base`, which is what the form started with. Refuses when someone else
  * has changed one of those same fields since. A meal without a recipe gets one as soon as it has recipe details.
  */
-export function editRecipe(state: AppStateV4, target: { mealId?: string; recipeId?: string }, base: RecipeFields, fields: RecipeFields, newRecipeId: string): Edited {
+export function editRecipe(state: AppStateV4, target: EditTarget, base: RecipeFields, fields: RecipeFields, fresh: Fresh): Edited {
   const meal = state.meals.find((item) => item.id === target.mealId)
-  const recipe = state.recipes.find((item) => item.id === target.recipeId)
+  const recipe = state.recipes.find((item) => item.id === (target.recipeId ?? target.newRecipeId))
   const now = recipeFields(meal, recipe)
   const keys = (Object.keys(fields) as (keyof RecipeFields)[]).filter((key) => fields[key] !== base[key])
   const clashes = keys.filter((key) => now[key] !== base[key] && now[key] !== fields[key])
@@ -172,18 +193,16 @@ export function editRecipe(state: AppStateV4, target: { mealId?: string; recipeI
     if (changed.has('slowCooker')) put('handsOffSlowCooker', fields.slowCooker || undefined)
     return next
   }
-  const created = !recipe && meal && details ? edit({ id: newRecipeId, title: fields.name.trim() || meal.name, mealId: meal.id }) : undefined
-  // Leftovers belong to the whole meal, so every version goes back to its usual size.
-  const resized = meal && changed.has('leftovers') && !fields.leftovers ? mealRecipes(state, meal) : []
-  const recipes = created ? [...state.recipes, created] : state.recipes.map((item) => {
-    const next = item.id === recipe?.id ? edit(item) : { ...item }
-    if (resized.includes(item)) delete next.leftoverQuantityMultiplier
-    return next
-  })
-  const next = { ...state, recipes }
+  const created = !recipe && meal && details ? edit({ id: target.newRecipeId, title: fields.name.trim() || meal.name, mealId: meal.id }) : undefined
+  const edited = { ...state, recipes: created ? [...state.recipes, created] : state.recipes.map((item) => item.id === recipe?.id ? edit(item) : item) }
+  // The recipe may have moved to another meal since the form was opened. Whichever meal has it now is checked again.
+  const owner = recipe && recipeMeal(state, recipe)
+  const checked = changed.has('ingredients') && owner ? withMeal(edited, owner.id, recheck) : edited
+  // Leftovers belong to the whole meal, so every version goes back to one batch.
+  const next = meal && changed.has('leftovers') && !fields.leftovers ? singleBatch(checked, mealRecipes(checked, meal), fresh) : checked
   if (!meal) return { kind: 'saved', state: next }
   return { kind: 'saved', state: withMeal(next, meal.id, (before) => {
-    const after = changed.has('ingredients') ? recheck(before) : { ...before }
+    const after = created ? recheck(before) : { ...before }
     if (changed.has('name')) after.name = fields.name.trim()
     if (created) after.recipeIds = [...(before.recipeIds ?? []), created.id]
     if (changed.has('leftovers')) { if (fields.leftovers) after.plannedLeftoverDinner = true; else delete after.plannedLeftoverDinner }

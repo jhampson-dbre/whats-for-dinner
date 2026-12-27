@@ -8,7 +8,7 @@ export type ImportFile = { candidates: RecipeKeeperCandidate[]; skipped: number 
 export type ImportChoice = { candidate: RecipeKeeperCandidate; destination: 'new' | 'existing' | 'recipe'; mealId: string; unfamiliar: boolean }
 
 /** Reads a Recipe Keeper file on this device and saves the recipes the household picks, one at a time. */
-export function RecipeImport({ state, file, onFile, onMessage, onSave }: {
+export function RecipeImport({ state, file, onFile, onMessage, onSave, onFocus }: {
   state: AppStateV4
   /** The file that was read. It stays while the household looks at other screens. */
   file?: ImportFile
@@ -16,6 +16,7 @@ export function RecipeImport({ state, file, onFile, onMessage, onSave }: {
   onMessage: (message: string) => void
   /** Returns whether the recipe was saved. */
   onSave: (choice: ImportChoice) => boolean
+  onFocus: (id: string) => void
 }) {
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(pageSize)
@@ -42,10 +43,10 @@ export function RecipeImport({ state, file, onFile, onMessage, onSave }: {
   const chosen = waiting.find((candidate) => candidate.externalId === chosenId)
   const sameName = (name: string) => name.toLowerCase() === chosen?.title.toLowerCase()
   const meals = [...state.meals].sort((a, b) => Number(sameName(b.name)) - Number(sameName(a.name)) || a.name.localeCompare(b.name))
-  const choose = (id?: string) => { setChosenId(id); setUnfamiliar(false); setMealId('') }
+  const choose = (id?: string) => { setChosenId(id); setUnfamiliar(false); setMealId(''); onFocus(id ? 'import-recipe' : 'recipe-keeper-heading') }
 
   return <section className="surface" aria-labelledby="recipe-keeper-heading">
-    <h2 id="recipe-keeper-heading">Bring your Recipe Keeper recipes</h2>
+    <h2 id="recipe-keeper-heading" tabIndex={-1}>Bring your Recipe Keeper recipes</h2>
     <p>Pick recipes one at a time from an exported file. Nothing is saved until you choose it.</p>
     <label>Recipe Keeper ZIP<input type="file" accept="application/zip,.zip" onChange={read} /></label>
     {file && !chosen && <div className="recipe-import">
@@ -55,7 +56,7 @@ export function RecipeImport({ state, file, onFile, onMessage, onSave }: {
       {limit < matches.length && <button onClick={() => setLimit(limit + pageSize)}>Show more from this file</button>}
     </div>}
     {chosen && <div className="recipe-import">
-      <h3>{chosen.title}</h3>
+      <h3 id="import-recipe" tabIndex={-1}>{chosen.title}</h3>
       <p className="muted">{[chosen.category, chosen.prepMinutes !== undefined && `${chosen.prepMinutes} min hands-on`, chosen.cookMinutes !== undefined && `${chosen.cookMinutes} min cooking`, chosen.ingredients?.length ? count(chosen.ingredients.length, 'ingredient') : 'No ingredient list'].filter(Boolean).join(' · ')}</p>
       {chosen.ingredients?.length ? <details><summary>Ingredients</summary><ul>{chosen.ingredients.map((line, index) => <li key={index}>{line}</li>)}</ul></details> : null}
       <fieldset><legend>Save it as</legend>
@@ -64,7 +65,7 @@ export function RecipeImport({ state, file, onFile, onMessage, onSave }: {
         <label><input type="radio" name="import-destination" checked={destination === 'recipe'} onChange={() => setDestination('recipe')} /> Save recipe only</label>
       </fieldset>
       {destination === 'new' && <label><input type="checkbox" checked={unfamiliar} onChange={(event) => setUnfamiliar(event.target.checked)} /> New to our household</label>}
-      {destination === 'existing' && <label>Existing meal<select value={mealId} onChange={(event) => setMealId(event.target.value)}><option value="">Choose a meal</option>{meals.map((meal) => <option key={meal.id} value={meal.id}>{meal.name}{sameName(meal.name) ? ' (same name)' : ''}</option>)}</select></label>}
+      {destination === 'existing' && <label>Existing meal<select value={mealId} onChange={(event) => setMealId(event.target.value)}><option value="">Choose a meal</option>{meals.map((meal) => <option key={meal.id} value={meal.id}>{meal.name}{sameName(meal.name) ? ' (same name)' : ''}{!meal.active && ' (removed)'}</option>)}</select></label>}
       <p className="actions"><button className="primary" onClick={() => { if (onSave({ candidate: chosen, destination, mealId, unfamiliar })) choose() }}>Save this recipe</button><button onClick={() => choose()}>Back to the file</button></p>
     </div>}
   </section>

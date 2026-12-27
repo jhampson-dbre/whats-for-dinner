@@ -33,10 +33,13 @@ function NameForm({ label, action, initial = '', onSave, onCancel, disabled }: {
 function RestrictionForm({ diners, restriction, onSave, onCancel, disabled }: { diners: Diner[]; restriction?: Restriction; onSave: (label: string, dinerId?: string) => boolean; onCancel?: () => void; disabled?: boolean }) {
   const [label, setLabel] = useState(restriction?.label ?? '')
   const [dinerId, setDinerId] = useState(restriction?.dinerId ?? '')
+  const offered = diners.filter((diner) => diner.active || diner.id === restriction?.dinerId)
+  /** The chosen diner has been removed since, so someone has to choose again. */
+  const gone = Boolean(dinerId) && !offered.some((diner) => diner.id === dinerId)
   const submit = (event: FormEvent) => { event.preventDefault(); if (onSave(label, dinerId || undefined)) { setLabel(''); setDinerId('') } }
   return <form className="upkeep-form" onSubmit={submit}>
     <label>{restriction ? 'Restriction' : 'Hard restriction'}<input autoFocus={Boolean(onCancel)} maxLength={160} value={label} onChange={(event) => setLabel(event.target.value)} /></label>
-    <label>Applies to<select value={dinerId} onChange={(event) => setDinerId(event.target.value)}><option value="">Everyone</option>{diners.filter((diner) => diner.active || diner.id === restriction?.dinerId).map((diner) => <option key={diner.id} value={diner.id}>{diner.name}</option>)}</select></label>
+    <label>Applies to<select value={dinerId} onChange={(event) => setDinerId(event.target.value)}>{gone && <option value={dinerId}>Choose who</option>}<option value="">Everyone</option>{offered.map((diner) => <option key={diner.id} value={diner.id}>{diner.name}</option>)}</select></label>
     <p className="small muted">Saving clears every compatibility confirmation, so each meal needs checking again before it is planned.</p>
     <p className="actions"><button className={onCancel ? 'primary' : undefined} disabled={disabled}>{restriction ? 'Save restriction' : 'Add restriction'}</button>{onCancel && <button type="button" onClick={onCancel}>Cancel</button>}</p>
   </form>

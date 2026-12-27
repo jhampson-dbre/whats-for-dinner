@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { callHouseholds, type Household, type Member } from './session'
 
 type Code = { name: string; code: string; expiresAt: string }
@@ -9,6 +9,7 @@ export function SharedAccess({ household, onChanged }: { household: Household; o
   const [code, setCode] = useState<Code>()
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
+  const heading = useRef<HTMLHeadingElement>(null)
 
   const act = async (action: () => Promise<void>) => {
     setBusy(true)
@@ -30,12 +31,12 @@ export function SharedAccess({ household, onChanged }: { household: Household; o
     })
   }
   const remove = (member: Member, label: string) => {
-    if (window.confirm(`Revoke access for ${label}?\n\nTheir devices can no longer open this household. Everything they saved stays, and the list of diners doesn’t change.`)) void act(() => post('revoke-member', { userId: member.user_id }))
+    if (window.confirm(`Revoke access for ${label}?\n\nTheir devices can no longer open this household. Everything they saved stays, and the list of diners doesn’t change.`)) void act(() => post('revoke-member', { userId: member.user_id })).then(() => heading.current?.focus())
   }
 
   const creator = household.role === 'creator'
   return <section className="surface" aria-labelledby="access-heading">
-    <h2 id="access-heading">Shared access</h2>
+    <h2 id="access-heading" tabIndex={-1} ref={heading}>Shared access</h2>
     <p className="small muted">These people can sign in and edit everything here. {creator ? 'Family members join with a code you create, without an email.' : 'Only the person who set up the household can add or remove someone.'}</p>
     <ul className="action-list">
       {household.members.map((member) => {

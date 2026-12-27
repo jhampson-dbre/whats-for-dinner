@@ -61,6 +61,15 @@ describe('recipe library', () => {
     expect(names()).toHaveLength(30)
   })
 
+  it('points to recipes that are not part of a meal when there are no meals', () => {
+    start((state) => { state.recipes.push({ id: 'loose', title: 'Loose stew', ingredients: ['1 cup beans'] }) })
+    go('Recipes')
+    expect(screen.getByText('Nothing in this list.')).toBeInTheDocument()
+    click('Show 1 other entry outside this list')
+    expect(names()).toEqual(['Loose stew'])
+    expect(screen.getByLabelText('Search recipes')).toHaveFocus()
+  })
+
   it('filters by what needs doing and by category', () => {
     start(library)
     go('Recipes')
@@ -113,6 +122,28 @@ describe('one meal', () => {
     expect(screen.getByRole('button', { name: 'Edit meal and recipe' })).toHaveFocus()
     expect(dinnersToCheck()).toHaveLength(1)
     expect(saved().plans[0].slots[0]).toMatchObject({ mealId: 'tacos', recipeId: 'tacos-r' })
+  })
+
+  it('keeps the keyboard in place when a button takes itself away', () => {
+    start((state) => { planned(state); state.meals[0].recoveryMealIds = ['soup'] })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    openRecipe('Tacos')
+    click('Stop offering Soup')
+    expect(document.getElementById('recovery-summary')).toHaveFocus()
+    for (const name of ['Remove this meal', 'Put this meal back', 'Remove from this meal']) {
+      click(name)
+      expect(document.getElementById('edit-recipe')).toHaveFocus()
+    }
+  })
+
+  it('ends an edit when Back leads to another recipe of the meal', async () => {
+    start((state) => { planned(state); state.meals[0].recipeIds!.push('mild'); state.recipes.push({ id: 'mild', title: 'Mild tacos', mealId: 'tacos', ingredients: ['1 cup beans'] }) })
+    openRecipe('Tacos')
+    type('Recipe', 'mild')
+    click('Edit meal and recipe')
+    expect(screen.getByLabelText('Recipe title')).toHaveValue('Mild tacos')
+    act(() => window.history.back())
+    await waitFor(() => expect(screen.queryByLabelText('Recipe title')).not.toBeInTheDocument())
   })
 
   it('cancels an edit without saving', () => {

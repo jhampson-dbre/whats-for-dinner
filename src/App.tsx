@@ -18,7 +18,7 @@ import { adaptSharedMeal, previewRepair, type RepairPreview } from './domain/rep
 import { confirmFailedLeftover, leftoversUncovered, unresolvedFailedLeftovers } from './domain/failedLeftovers'
 import { FailedLeftoverRepair, type ReadyRepair } from './FailedLeftoverRepair'
 import { classifyRecovery, correctedOutcomes, householdAcceptance, type NeutralReason } from './domain/outcomes'
-import { addDiner, addMeal, dinerNameProblem, editRecipe, linkRecipe, mealCompatible, mealNameProblem, mealRecipes, plannedDinners, recipeMeal, removeDiner, removeRestriction, renameDiner, restoreDiner, reviewMeal, saveRestriction, setMealActive, type RecipeFields } from './domain/upkeep'
+import { addDiner, addMeal, dinerNameProblem, editRecipe, linkRecipe, mealCompatible, mealNameProblem, mealRecipes, plannedDinners, recipeMeal, removeDiner, removeRestriction, renameDiner, restoreDiner, reviewMeal, saveRestriction, setMealActive, type Fresh, type RecipeFields } from './domain/upkeep'
 import { SharedHousehold, SharedSaveStatus, type Shared } from './SharedHousehold'
 import type { CommitResult, HouseholdSession } from './state/sharedHousehold'
 import { Shell } from './ui/Shell'
@@ -26,7 +26,7 @@ import { useDestination, type Destination, type OpenEntry } from './ui/useDestin
 import { fullDate, localToday } from './ui/dates'
 import { useToday } from './ui/useToday'
 import { HouseholdView } from './views/HouseholdView'
-import { MealView, type MealActions } from './views/MealView'
+import { MealView, type MealActions, type Stopped } from './views/MealView'
 import { PlanView, WeekSetup } from './views/PlanView'
 import { RecipeImport, type ImportChoice, type ImportFile } from './views/RecipeImport'
 import { entryId, listStart } from './views/recipeEntries'
@@ -122,7 +122,7 @@ function Recovery({ recovery }: { recovery: Extract<LoadResult, { kind: 'recover
 
 /** With a signed-in household the app uses shared records. Without one it uses this browser's own saved data. */
 export default function App({ household, access }: { household?: HouseholdSession; access?: ReactNode }) {
-  if (household) return <SharedHousehold key={household.householdId} session={household}>{(shared) => <ReadyApp initialState={shared.snapshot.state} shared={shared} access={access} />}</SharedHousehold>
+  if (household) return <SharedHousehold key={household.householdId} session={household} access={access}>{(shared) => <ReadyApp initialState={shared.snapshot.state} shared={shared} access={access} />}</SharedHousehold>
   return <BrowserApp />
 }
 
@@ -221,7 +221,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
       if (!result.accepted) {
         if (result.reason !== 'blocked') return refuse(refusals[result.reason])
         setBlocked((count) => count + 1)
-        return { saved: false, applied: false, reason: 'Finish with your unsaved change at the top of the page first. What you typed here is kept.' }
+        return { saved: false, applied: false }
       }
     } else {
       if (!appStateV4Schema.safeParse(next).success) { setSaveStatus('unsaved'); return refuse('Changes are invalid and were not applied.') }
@@ -409,18 +409,38 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     return true
   }
   const fieldNames: Record<keyof RecipeFields, string> = { name: 'meal name', title: 'recipe title', prep: 'hands-on minutes', cook: 'cooking minutes', makes: 'amount it makes', ingredients: 'ingredients', method: 'method', slowCooker: 'slow-cooker mark', leftovers: 'extra dinner mark' }
-  const saveEdit: MealActions['onEdit'] = (recipeId, base, fields) => {
-    const target = { mealId: shownMeal?.id, recipeId }
-    const edited = editRecipe(state, target, base, fields, crypto.randomUUID())
-    if (edited.kind === 'problems') return { problems: edited.problems }
-    if (edited.kind === 'changed-meanwhile') return { reason: `Someone else changed the ${new Intl.ListFormat('en').format(edited.fields.map((key) => fieldNames[key]))} while you were editing, so nothing was saved. Copy what you need, then cancel to see the latest version.` }
-    if (full(edited.state.recipes.length - 1, 1000)) return { reason: 'Recipe storage is full.' }
-    if (JSON.stringify(edited.state) === JSON.stringify(state)) { setMessage('Nothing changed.'); return undefined }
+  const fresh = (): Fresh => ({ newId: () => crypto.randomUUID(), now: new Date().toISOString() })
+  const unsavedEdit = { reason: 'This is not saved. Finish with the notice at the top of the page, then save again. What you typed here is kept.', noticed: true as const }
+  const applyEdit = (target: Parameters<MealActions['onEdit']>[0], base: RecipeFields, fields: RecipeFields): { stopped: Stopped } | { done: string } => {
+    const edited = editRecipe(state, target, base, fields, fresh())
+    if (edited.kind === 'problems') return { stopped: { problems: edited.problems } }
+    if (edited.kind === 'changed-meanwhile') return { stopped: { reason: `Someone else changed the ${new Intl.ListFormat('en').format(edited.fields.map((key) => fieldNames[key]))} while you were editing, so nothing was saved. Copy what you need, then cancel to see the latest version.` } }
+    if (full(edited.state.recipes.length - 1, 1000)) return { stopped: { reason: 'Recipe storage is full.' } }
+    if (JSON.stringify(edited.state) === JSON.stringify(state)) return { done: 'Nothing changed.' }
     const result = commit(edited.state)
-    if (!result.applied) return { reason: result.reason }
-    const affected = target.mealId && currentReviewSlots(edited.state).size ? plannedDinners(edited.state, target.mealId).filter(({ plan, slot }) => dinnerIssues(edited.state, plan, slot).length) : []
-    setMessage(`Changes made.${target.mealId && needsCheck(edited.state, target.mealId) ? ' Check its compatibility before planning it.' : ''}${affected.length ? ` These dinners are marked in Plan: ${datesOf(affected)}.` : ''}`)
-    return undefined
+    if (!result.applied) return { stopped: result.reason ? { reason: result.reason } : unsavedEdit }
+    const saved = edited.state.recipes.find((recipe) => recipe.id === target.recipeId)
+    const mealId = (saved && recipeMeal(edited.state, saved)?.id) ?? target.mealId
+    const affected = mealId ? plannedDinners(edited.state, mealId).filter(({ plan, slot }) => dinnerIssues(edited.state, plan, slot).length) : []
+    return { done: `Changes made.${mealId && needsCheck(edited.state, mealId) ? ' Check its compatibility before planning it.' : ''}${affected.length ? ` These dinners are marked in Plan: ${datesOf(affected)}.` : ''}` }
+  }
+  const latestApplyEdit = useRef(applyEdit)
+  useEffect(() => { latestApplyEdit.current = applyEdit })
+  const saveEdit: MealActions['onEdit'] = (...edit) => {
+    const finish = (result: ReturnType<typeof applyEdit>) => { if ('stopped' in result) return result.stopped; setMessage(result.done); return undefined }
+    if (!shared) return finish(applyEdit(...edit))
+    const { household } = shared
+    // A whole form is a lot to lose. Start from the latest version, and keep the form until the server has it.
+    return household.refresh().then(async (current) => {
+      if (!current) {
+        if (household.getSnapshot().save === 'saved') return { reason: 'Could not check for other people’s changes, so nothing was saved. Try again.' }
+        setBlocked((count) => count + 1)
+        return unsavedEdit
+      }
+      const result = latestApplyEdit.current(...edit)
+      if ('stopped' in result) return result.stopped
+      return await household.settled() === 'saved' ? finish(result) : unsavedEdit
+    })
   }
   const moveRecipe: MealActions['onLink'] = (recipe, mealId) => {
     const target = state.meals.find((meal) => meal.id === mealId)
@@ -429,32 +449,35 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     const from = recipeMeal(state, recipe)
     const using = state.plans.filter((plan) => plan.confirmed).flatMap((plan) => plan.slots.filter((slot) => slot.recipeId === recipe.id && slot.mealId !== mealId && !slot.dinnerReadyAt).map((slot) => ({ slot })))
     if (from && !window.confirm(`${target ? `Move ${recipe.title} from ${from.name} to ${target.name}?` : `Remove ${recipe.title} from ${from.name}?`}\n\n${target ? 'Both meals need' : `${from.name} needs`} a new compatibility check if you have hard restrictions.${target ? '' : ' The recipe stays under Recipes without a meal.'}${using.length ? ` These dinners will need a look in Plan: ${datesOf(using)}.` : ''}`)) return
-    if (!commit(linkRecipe(state, recipe.id, mealId)).applied) return
+    if (!commit(linkRecipe(state, recipe.id, mealId, fresh())).applied) return
     // Stay with what was open: the meal that lost the recipe, or the one a loose recipe joined.
     if (!from && target) openMeal(target.id, recipe.id)
-    else if (from) openMeal(from.id)
+    else if (from) { openMeal(from.id); requestFocus('edit-recipe') }
     setMessage(target ? `${recipe.title} is now part of ${target.name}.` : `${recipe.title} is no longer part of ${from?.name}.`)
   }
   const makeMeal: MealActions['onNewMeal'] = (recipe) => {
     const problem = full(state.meals.length, 500) ? 'Meal storage is full.' : mealNameProblem(state, recipe.title)
     if (problem) { setMessage(`${problem} You can add this recipe to an existing meal instead.`); return }
     const id = crypto.randomUUID()
-    if (!commit(linkRecipe(addMeal(state, id, recipe.title), recipe.id, id)).applied) return
+    if (!commit(linkRecipe(addMeal(state, id, recipe.title), recipe.id, id, fresh())).applied) return
     openMeal(id); setMessage(`${recipe.title} is now one of your meals.`)
   }
   const changeActive = (active: boolean) => {
     if (!shownMeal) return
     const dinners = plannedDinners(state, shownMeal.id)
     if (!active && !window.confirm(`Remove ${shownMeal.name} from your meals?\n\nIt won’t be planned any more. Its recipes and history are kept, and you can put it back from Removed meals.${dinners.length ? ` These dinners will need a look in Plan: ${datesOf(dinners)}.` : ''}`)) return
-    if (commit(setMealActive(state, shownMeal.id, active)).applied) setMessage(active ? `${shownMeal.name} is back in your meals.` : `${shownMeal.name} is removed. Find it under Removed meals.`)
+    if (!commit(setMealActive(state, shownMeal.id, active)).applied) return
+    requestFocus('edit-recipe'); setMessage(active ? `${shownMeal.name} is back in your meals.` : `${shownMeal.name} is removed. Find it under Removed meals.`)
   }
   const changeRecovery: MealActions['onRecovery'] = (recoveryId, linked) => {
     if (!shownMeal || recoveryId === shownMeal.id || (linked && (shownMeal.recoveryMealIds?.length ?? 0) >= 50)) return false
-    return update((current) => ({ ...current, meals: current.meals.map((meal) => {
+    const { applied } = update((current) => ({ ...current, meals: current.meals.map((meal) => {
       if (meal.id !== shownMeal.id) return meal
       const recoveryMealIds = [...(meal.recoveryMealIds ?? []).filter((id) => id !== recoveryId), ...(linked ? [recoveryId] : [])]
       return { ...meal, recoveryMealIds: recoveryMealIds.length ? recoveryMealIds : undefined }
-    }) })).applied
+    }) }))
+    if (applied) { requestFocus('recovery-summary'); setMessage(linked ? 'Recovery meal added.' : 'Recovery meal removed.') }
+    return applied
   }
   const saveAdaptation: MealActions['onAdapt'] = ({ recipeId, dinerId, issue, name, checks }) => {
     if (!shownMeal) return false
@@ -483,7 +506,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     const newMealId = crypto.randomUUID()
     const withMeal: AppStateV4 = saveAs === 'new' ? { ...withRecipe, meals: [...state.meals, { id: newMealId, name: candidate.title, active: true, ...(unfamiliar && { provisional: true }), safetyReview: 'unknown' }] } : withRecipe
     const mealId = target?.id ?? (saveAs === 'new' ? newMealId : undefined)
-    const next = mealId ? linkRecipe(withMeal, recipeId, mealId) : withMeal
+    const next = mealId ? linkRecipe(withMeal, recipeId, mealId, fresh()) : withMeal
     if (!commit(next).applied) return false
     setMessage(!mealId ? 'Recipe added without a meal.' : needsCheck(next, mealId) ? 'Recipe added. Check its compatibility before planning it.' : 'Recipe added.')
     return true
@@ -626,7 +649,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   }[destination]
 
   return (
-    <Shell destination={destination} page={destination === 'Recipes' && (shownMeal || looseRecipe) ? `Recipes ${shownMeal?.id ?? looseRecipe?.id}` : destination} onNavigate={navigate} title={title} description={description}>
+    <Shell destination={destination} page={destination === 'Recipes' && (shownMeal || looseRecipe) ? `Recipes ${entry?.kind} ${entry?.id}` : destination} onNavigate={navigate} title={title} description={description}>
       {shared ? <SharedSaveStatus shared={shared} blocked={blocked} onDropped={() => setMessage('Your unsaved change was dropped.')} /> : <p className="save-status" aria-live="polite">{saveStatus === 'saved' ? 'Changes saved locally.' : 'Changes are not saved locally.'}</p>}
       {message && (!shared || shared.snapshot.save === 'saved') && <p className="message" role="status">{message}</p>}
       {destination === 'Today' && <TodayView state={state} today={today} dinners={dinners} dinner={dinner} issues={dinner ? issuesFor(dinner.plan, dinner.slot) : []}
@@ -658,7 +681,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
           onChange: (slotId) => { setDestination('Plan'); openRepair(week!.id, slotId) },
         }} />}
       {destination === 'Recipes' && (shownMeal || looseRecipe
-        ? <MealView key={shownMeal?.id ?? looseRecipe?.id} state={state} meal={shownMeal} recipeId={entry?.kind === 'meal' ? entry.recipeId : looseRecipe?.id} actions={{
+        ? <MealView key={`${entry?.kind} ${entry?.id}`} state={state} meal={shownMeal} recipeId={entry?.kind === 'meal' ? entry.recipeId : looseRecipe?.id} actions={{
           onBack: () => navigate('Recipes'), onChooseRecipe: (recipeId) => openMeal(shownMeal!.id, recipeId), onEdit: saveEdit,
           onReview: (review) => { if (commit(reviewMeal(state, shownMeal!.id, review)).applied) { setMessage(review === 'approved' ? 'Compatibility confirmed.' : 'Marked as not compatible. It won’t be planned.'); requestFocus('edit-recipe') } },
           onActive: changeActive, onLink: moveRecipe, onNewMeal: makeMeal, onRecovery: changeRecovery, onAdapt: saveAdaptation,
@@ -666,8 +689,8 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
         }} />
         : <>
           {entry && <p className="alert">That recipe isn’t in your library now.</p>}
-          <RecipeList state={state} place={recipeList} onPlace={setRecipeList} onOpen={openEntry} onAdd={addNamedMeal} />
-          <RecipeImport state={state} file={importFile} onFile={setImportFile} onMessage={setMessage} onSave={importRecipe} />
+          <RecipeList state={state} place={recipeList} onPlace={setRecipeList} onOpen={openEntry} onAdd={addNamedMeal} onFocus={requestFocus} />
+          <RecipeImport state={state} file={importFile} onFile={setImportFile} onMessage={setMessage} onSave={importRecipe} onFocus={requestFocus} />
         </>)}
       {destination === 'Household' && <HouseholdView state={state} access={access}
         actions={{
@@ -677,6 +700,9 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
           onRestoreDiner: (diner) => { if (saveHousehold(restoreDiner(state, diner.id), `${diner.name} is back.${state.household.hardRestrictions.length ? recheckNote : ''}`)) requestFocus('diners-heading') },
           onSaveRestriction: ({ id, ...restriction }) => {
             if (refused(restriction.label.trim() ? undefined : 'Enter the exact restriction.')) return false
+            const current = state.household.hardRestrictions.find((item) => item.id === id)
+            // A restriction for someone who is not at the table would apply to nobody.
+            if (restriction.dinerId && restriction.dinerId !== current?.dinerId && refused(state.household.diners.some((diner) => diner.active && diner.id === restriction.dinerId) ? undefined : 'Choose who this restriction applies to.')) return false
             const next = saveRestriction(state, { id: id ?? crypto.randomUUID(), ...restriction })
             if (next === state) { setMessage('Nothing changed.'); return true }
             return saveHousehold(next, `Restriction ${id ? 'changed' : 'added'}.${recheckNote}`)

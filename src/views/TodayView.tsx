@@ -106,6 +106,7 @@ export function TodayView({ state, today, dinners, dinner, issues, failed, repai
         <h2>Dinner details</h2>
         {!slot.mealId ? <p>Takeout has no recipe.</p> : !recipe ? <p>This meal has no linked recipe.</p> : <>
           <p>Recipe: {recipe.title}</p>
+          {slot.dinnerReadyAt && <p className="small muted">This is the recipe as it is now. It may have changed since this dinner.</p>}
           {(recipe.mealId === slot.mealId || state.meals.some((meal) => meal.id === slot.mealId && meal.recipeIds?.includes(recipe.id))) && <p><button className="text-button" onClick={() => actions.onRecipe(slot.mealId!, recipe.id)}>Open the full recipe</button></p>}
           {recipe.ingredients?.length ? <details><summary>Ingredients</summary><ul>{recipe.ingredients.map((line, index) => <li key={index}>{line}</li>)}</ul></details> : <p>It has no ingredient list.</p>}
           {recipe.instructions?.length ? <details><summary>Method</summary><ol>{recipe.instructions.map((line, index) => <li key={index}>{line}</li>)}</ol></details> : null}

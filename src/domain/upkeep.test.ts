@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { appStateV4Schema, type AppStateV4 } from '../state/schema'
 import { createEmptyAppState } from '../state/storage'
+import { batchReason, buildGroceryList } from './grocery'
 import { dinerNameProblem, editRecipe, linkRecipe, recipeFields, removeDiner, removeRestriction, restoreDiner, saveRestriction, type RecipeFields } from './upkeep'
 
 function household(): AppStateV4 {
@@ -17,12 +18,13 @@ function household(): AppStateV4 {
   )
   return state
 }
+const fresh = { newId: () => 'new-id', now: '2026-08-20T12:00:00.000Z' }
 const reviews = (state: AppStateV4) => state.meals.map((meal) => meal.safetyReview)
 
 /** Edits the usual chili recipe, or a meal that has no recipe. */
 function edit(state: AppStateV4, change: Partial<RecipeFields>, before = state, mealId = 'chili', recipeId: string | undefined = mealId === 'chili' ? 'chili-r' : undefined) {
   const base = recipeFields(before.meals.find((meal) => meal.id === mealId), before.recipes.find((recipe) => recipe.id === recipeId))
-  return editRecipe(state, { mealId, recipeId }, base, { ...base, ...change }, 'new-r')
+  return editRecipe(state, { mealId, recipeId, newRecipeId: 'new-r' }, base, { ...base, ...change }, fresh)
 }
 function saved(result: ReturnType<typeof edit>): AppStateV4 {
   if (result.kind !== 'saved') throw new Error(JSON.stringify(result))
@@ -44,14 +46,14 @@ describe('diners and restrictions', () => {
     const removed = removeDiner(household(), 'ava')
     expect(removed.household.hardRestrictions).toEqual([{ id: 'nuts', label: 'Nuts' }])
     expect(reviews(removed)).toEqual(['approved', 'rejected'])
-    expect(reviews(restoreDiner(removed, 'ava'))).toEqual(['unknown', 'unknown'])
+    expect(reviews(restoreDiner(removed, 'ava'))).toEqual(['unknown', 'rejected'])
   })
 
   it('clears confirmations when a restriction is added or changed, and only then', () => {
     const state = household()
     expect(saveRestriction(state, { id: 'nuts', label: ' Nuts ', dinerId: 'ava' })).toBe(state)
-    expect(reviews(saveRestriction(state, { id: 'nuts', label: 'Nuts' }))).toEqual(['unknown', 'unknown'])
-    expect(reviews(saveRestriction(state, { id: 'dairy', label: 'Dairy' }))).toEqual(['unknown', 'unknown'])
+    expect(reviews(saveRestriction(state, { id: 'nuts', label: 'Nuts' }))).toEqual(['unknown', 'rejected'])
+    expect(reviews(saveRestriction(state, { id: 'dairy', label: 'Dairy' }))).toEqual(['unknown', 'rejected'])
     expect(reviews(removeRestriction(state, 'nuts'))).toEqual(['approved', 'rejected'])
   })
 })
@@ -84,6 +86,35 @@ describe('recipe edits', () => {
     for (const recipe of next.recipes) expect(recipe).not.toHaveProperty('leftoverQuantityMultiplier')
   })
 
+  it('adds one recipe however often the same form is saved, and asks for a check', () => {
+    const state = household()
+    state.meals[1].safetyReview = 'approved'
+    const next = saved(edit(state, { method: 'Add peanuts' }, undefined, 'soup'))
+    expect(next.meals[1].safetyReview).toBe('unknown')
+    expect(saved(edit(next, { method: 'Add peanuts' }, state, 'soup'))).toEqual(next)
+  })
+
+  it('checks the meal that has the recipe now when it moved during the edit', () => {
+    const before = household()
+    const now = linkRecipe(before, 'chili-r', 'soup', fresh)
+    for (const meal of now.meals) meal.safetyReview = 'approved'
+    expect(reviews(saved(edit(now, { ingredients: '1 cup peanuts' }, before)))).toEqual(['approved', 'unknown'])
+  })
+
+  it('keeps the amounts a dinner was cooked at when the recipe goes back to one batch', () => {
+    const state = household()
+    // The larger batch is always chosen in a repair, which records it.
+    state.plans.push({ id: 'plan', confirmed: true, repairRevisions: [{ id: 'chosen', createdAt: '2026-08-10T12:00:00.000Z', reason: batchReason('chili-r', 2) }], slots: [
+      { id: 'cooked', date: '2026-08-17', mealId: 'chili', recipeId: 'chili-r', cookingStartedAt: '2026-08-17T21:00:00.000Z', dinnerReadyAt: '2026-08-17T22:00:00.000Z' },
+    ] })
+    const labels = (value: AppStateV4) => buildGroceryList(value, 'plan').items.map((item) => item.label)
+    expect(labels(state)).toEqual(['2 cups beans'])
+    expect(labels(saved(edit(state, { leftovers: false })))).toEqual(['2 cups beans'])
+    const moved = linkRecipe(state, 'chili-r', 'soup', fresh)
+    expect(moved.recipes[0]).not.toHaveProperty('leftoverQuantityMultiplier')
+    expect(labels(moved)).toEqual(['2 cups beans'])
+  })
+
   it('explains what cannot be saved', () => {
     expect(edit(household(), { name: 'soup', title: ' ', prep: '1.5', cook: '10081', ingredients: '' })).toMatchObject({ kind: 'problems', problems: { name: expect.any(String), title: expect.any(String), prep: expect.any(String), cook: expect.any(String), ingredients: expect.any(String) } })
     expect(edit(household(), { slowCooker: true }, undefined, 'soup')).toMatchObject({ kind: 'problems', problems: { ingredients: expect.any(String) } })
@@ -102,10 +133,10 @@ describe('recipe edits', () => {
 it('asks for a new check of both meals when a recipe moves', () => {
   const state = household()
   state.meals[1].safetyReview = 'approved'
-  const moved = linkRecipe(state, 'mild-r', 'soup')
+  const moved = linkRecipe(state, 'mild-r', 'soup', fresh)
   expect(moved.meals.map((meal) => meal.recipeIds)).toEqual([['chili-r'], ['mild-r']])
   expect(reviews(moved)).toEqual(['unknown', 'unknown'])
-  const loose = linkRecipe(moved, 'mild-r')
+  const loose = linkRecipe(moved, 'mild-r', undefined, fresh)
   expect(loose.meals[1]).not.toHaveProperty('recipeIds')
   expect(loose.recipes[1]).not.toHaveProperty('mealId')
 })

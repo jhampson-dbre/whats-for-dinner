@@ -12,7 +12,7 @@ import App from '../src/App'
 import { confirmTrip, setAvailability, shoppingHistory, shoppingList } from '../src/domain/shoppingList'
 import type { AppStateV4 } from '../src/state/schema'
 import { createSharedHousehold } from '../src/state/sharedHousehold'
-import { addDiner, editRecipe, fillRecipe, changeDinner, go, openDinner } from '../src/test/screens'
+import { addDiner, addMeal, editRecipe, fillRecipe, changeDinner, go, openDinner } from '../src/test/screens'
 
 const householdId = '31a95af5-89dc-4858-9546-5c039852f63a'
 const users = { creator: '11111111-1111-4111-8111-111111111111', member: '22222222-2222-4222-8222-222222222222' }
@@ -257,12 +257,19 @@ describe('shared household across the app, API, and database', () => {
     render(<App household={as('creator')} />)
     await saved()
     await edit(member, (state) => ({ ...state, meals: state.meals.map((meal) => meal.id === 'soup' ? { ...meal, name: 'lentil soup' } : meal) }))
-    editRecipe('soup', { 'Meal name': 'tomato soup' })
-    expect(await screen.findByRole('alert', undefined, slow)).toHaveTextContent('Meal: tomato soup')
+    addMeal('curry')
+    expect(await screen.findByRole('alert', undefined, slow)).toHaveTextContent('Meal: curry')
     expect(screen.getByRole('alert')).toHaveTextContent('member@example.com changed your household first')
-    expect(screen.getByRole('heading', { name: 'lentil soup' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'lentil soup' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Use the household’s version' }))
     await saved()
+
+    // A recipe form looks for changes first, so an unrelated one does not stop it and the same field does.
+    fillRecipe('lentil soup', { 'Meal name': 'tomato soup' })
+    await edit(member, (state) => ({ ...state, meals: state.meals.map((meal) => meal.id === 'soup' ? { ...meal, name: 'bean soup' } : meal) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText(/Someone else changed the meal name while you were editing/, undefined, slow)).toBeInTheDocument()
+    expect(screen.getByLabelText('Meal name')).toHaveValue('tomato soup')
 
     await db.query('delete from public.household_memberships where household_id = $1 and user_id = $2', [householdId, users.member])
     await member.refresh()
