@@ -20,7 +20,7 @@ export type FailedLeftoverOptions = {
   defaultMealId?: string
 }
 export type FailedLeftoverPreview = {
-  groceries: { added: string[]; removed: string[]; changed: Array<{ before: string; after: string }>; manual: string[] }
+  groceries: { added: string[]; removed: string[]; changed: Array<{ before: string; after: string }>; manual: string[]; alreadyShopped: boolean }
   /** Amounts the next time the source recipe is cooked. No `after` means adjust by hand. */
   batch: Array<{ before: string; after?: string }>
   /** Other dinners that were counting on this meal's leftovers. */
@@ -52,7 +52,7 @@ export function leftoversUncovered(state: AppStateV4, plan: Plan, slot: Slot): b
 
 function locate(state: AppStateV4, failure: FailedLeftover) {
   const plan = state.plans.find((item) => item.id === failure.planId)!
-  return { plan, dependent: plan.slots.find((item) => item.id === failure.dependentSlotId)!, meal: state.meals.find((item) => item.id === failure.mealId)!, recipe: state.recipes.find((item) => item.id === failure.recipeId) }
+  return { plan, since: plan.slots.find((item) => item.id === failure.sourceSlotId)!.date, dependent: plan.slots.find((item) => item.id === failure.dependentSlotId)!, meal: state.meals.find((item) => item.id === failure.mealId)!, recipe: state.recipes.find((item) => item.id === failure.recipeId) }
 }
 
 function availableLeftovers(state: AppStateV4, date: string): FailedLeftoverOptions['leftovers'] {
@@ -118,12 +118,12 @@ function repaired(state: AppStateV4, target: Pick<FailedLeftover, 'planId' | 'de
   return { failure, next }
 }
 
-/** Groceries for dinners nobody has started. Cooked food cannot be bought again or rescaled. */
-function remainingGroceries(state: AppStateV4): GroceryItem[] {
-  return state.plans.filter((plan) => plan.confirmed).flatMap((plan) => buildGroceryList({ ...state, plans: [{ ...plan, slots: plan.slots.filter(isUncooked) }] }, plan.id).items.map((item) => ({ ...item, id: `${plan.id}/${item.id}` })))
+/** Groceries for unstarted dinners from `since` on. Older dinners nobody recorded are not still to buy. */
+function remainingGroceries(state: AppStateV4, since: string): GroceryItem[] {
+  return state.plans.filter((plan) => plan.confirmed).flatMap((plan) => buildGroceryList({ ...state, plans: [{ ...plan, slots: plan.slots.filter((slot) => slot.date >= since && isUncooked(slot)) }] }, plan.id).items.map((item) => ({ ...item, id: `${plan.id}/${item.id}` })))
 }
 
-function groceryChanges(before: AppStateV4, after: AppStateV4): FailedLeftoverPreview['groceries'] {
+function groceryChanges(before: AppStateV4, after: AppStateV4, since: string): FailedLeftoverPreview['groceries'] {
   const group = (items: GroceryItem[]) => {
     const groups = new Map<string, string[]>()
     for (const item of items) {
@@ -132,12 +132,14 @@ function groceryChanges(before: AppStateV4, after: AppStateV4): FailedLeftoverPr
     }
     return groups
   }
-  const beforeItems = remainingGroceries(before)
-  const afterItems = remainingGroceries(after)
+  const beforeItems = remainingGroceries(before, since)
+  const afterItems = remainingGroceries(after, since)
   const [was, now] = [group(beforeItems), group(afterItems)]
-  const changes: FailedLeftoverPreview['groceries'] = { added: [], removed: [], changed: [], manual: [] }
+  const changes: FailedLeftoverPreview['groceries'] = { added: [], removed: [], changed: [], manual: [], alreadyShopped: false }
+  const shopped = new Set(before.plans.filter((plan) => plan.shopping).map((plan) => plan.id))
   for (const key of new Set([...was.keys(), ...now.keys()])) {
     const [old, next] = [was.get(key) ?? [], now.get(key) ?? []]
+    if (next.length && shopped.has(key.split('/')[0]) && (next.length > old.length || next.length === 1 && old[0] !== next[0])) changes.alreadyShopped = true
     if (old.length === 1 && next.length === 1) { if (old[0] !== next[0]) changes.changed.push({ before: old[0], after: next[0] }) }
     else if (next.length > old.length) changes.added.push(...next.slice(old.length))
     else changes.removed.push(...old.slice(next.length))
@@ -148,30 +150,30 @@ function groceryChanges(before: AppStateV4, after: AppStateV4): FailedLeftoverPr
 }
 
 /** Fresh food already bought for a later larger batch that would go back to the normal amount. */
-function shrunkPerishables(before: AppStateV4, after: AppStateV4): string[] {
+function shrunkPerishables(before: AppStateV4, after: AppStateV4, since: string): string[] {
   const shrunk = new Set(before.recipes.filter((recipe) => recipe.leftoverQuantityMultiplier && !after.recipes.find((item) => item.id === recipe.id)?.leftoverQuantityMultiplier).map((recipe) => recipe.id))
   return before.plans.filter((plan) => plan.confirmed).flatMap((plan) => {
-    const slots = plan.slots.filter((slot) => isUncooked(slot) && !isLeftovers(slot) && slot.recipeId && shrunk.has(slot.recipeId))
+    const slots = plan.slots.filter((slot) => slot.date >= since && isUncooked(slot) && !isLeftovers(slot) && slot.recipeId && shrunk.has(slot.recipeId))
     return plan.shopping?.items.filter((item) => item.perishable && item.availability === 'available' && slots.some((slot) => item.sourceSlotIds ? item.sourceSlotIds.includes(slot.id) : slot.mealId && item.mealIds.includes(slot.mealId))).map((item) => item.label) ?? []
   })
 }
 
 export function previewFailedLeftover(state: AppStateV4, target: Pick<FailedLeftover, 'planId' | 'dependentSlotId'>, choice: FailedLeftoverChoice): FailedLeftoverPreview {
   const { failure, next } = repaired(state, target, choice)
-  const { recipe } = locate(state, failure)
+  const { recipe, since } = locate(state, failure)
   const { future } = choice
   return {
-    groceries: groceryChanges(state, next),
+    groceries: groceryChanges(state, next, since),
     batch: future === 'stop' ? [] : (recipe?.ingredients ?? []).map((line) => ({ before: scaledIngredientLine(line, recipe?.leftoverQuantityMultiplier ?? 1) ?? line, after: scaledIngredientLine(line, future) })),
-    uncovered: next.plans.filter((plan) => plan.confirmed).flatMap((plan) => plan.slots.filter((slot) => leftoversUncovered(next, plan, slot) && !leftoversUncovered(state, plan, slot)).map((slot) => ({ planId: plan.id, slotId: slot.id, date: slot.date }))),
-    perishable: shrunkPerishables(state, next),
+    uncovered: next.plans.filter((plan) => plan.confirmed).flatMap((plan) => plan.slots.filter((slot) => slot.date >= since && leftoversUncovered(next, plan, slot) && !leftoversUncovered(state, plan, slot)).map((slot) => ({ planId: plan.id, slotId: slot.id, date: slot.date }))),
+    perishable: shrunkPerishables(state, next, since),
   }
 }
 
 /** Rechecks both choices against `state`, then returns the next household. Never mutates `state`. */
 export function confirmFailedLeftover(state: AppStateV4, target: Pick<FailedLeftover, 'planId' | 'dependentSlotId'>, choice: FailedLeftoverChoice, context: { now: string; newId: () => string; perishableAcknowledged?: boolean }): AppStateV4 {
   const { failure, next } = repaired(state, target, choice)
-  const perishable = shrunkPerishables(state, next).length > 0
+  const perishable = shrunkPerishables(state, next, locate(state, failure).since).length > 0
   if (perishable && !context.perishableAcknowledged) throw new Error('Confirm that some fresh food you already bought may not be used.')
   const { replacement } = choice
   const revision = {

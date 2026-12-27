@@ -317,7 +317,7 @@ longer covers. It asks two separate questions: what replaces that dinner, and wh
 the next time the source meal is cooked. The household may decide later; the dinner stays
 blocked and its row reopens the review. Replacement choices are eligible household meals
 with linked recovery meals first, confirmed leftovers from an earlier dinner, and takeout.
-The failed meal is never offered. A meal already in the week or new to the household is
+The failed meal is never offered to cook again. A meal already in the week or new to the household is
 labelled and never chosen by default. Stopping returns the meal's recipes to normal
 amounts and marks other unfinished dinners that relied on its future leftovers for review.
 Reducing a later batch whose confirmed perishables were already bought needs explicit

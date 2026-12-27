@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { appStateV4Schema, type AppStateV4 } from '../state/schema'
 import { createEmptyAppState } from '../state/storage'
 import { buildGroceryList } from './grocery'
+import { previewRepair } from './repair'
 import { confirmFailedLeftover, failedLeftoverOptions, leftoversUncovered, previewFailedLeftover, unresolvedFailedLeftovers } from './failedLeftovers'
 
 const target = { planId: 'plan', dependentSlotId: 'tue' }
@@ -95,15 +96,17 @@ describe('failed leftovers', () => {
   it('previews the replacement and its groceries without rebuying or rescaling cooked food', () => {
     const state = household()
     const preview = previewFailedLeftover(state, target, { replacement: { kind: 'meal', mealId: 'tacos' }, future: 1.5 })
-    expect(preview.groceries).toEqual({ added: ['1 onion'], removed: [], changed: [{ before: '1 cup tomatoes', after: '2 cups tomatoes' }], manual: [] })
+    expect(preview.groceries).toEqual({ added: ['1 onion'], removed: [], changed: [{ before: '1 cup tomatoes', after: '2 cups tomatoes' }], manual: [], alreadyShopped: false })
     expect(preview.batch).toEqual([{ before: '2 cups beans', after: '3 cups beans' }, { before: 'salt to taste' }])
     const next = confirmFailedLeftover(state, target, { replacement: { kind: 'meal', mealId: 'tacos' }, future: 1.5 }, context())
-    expect(buildGroceryList(next, 'plan').items.map((item) => item.label)).toContain('2 cups beans')
+    expect(buildGroceryList(next, 'plan').items.map((item) => item.label)).toEqual(['2 cups beans', 'salt to taste', '2 cups tomatoes', '1 onion'])
+    const larger = household((later) => { later.outcomes = []; later.recipes[0].leftoverQuantityMultiplier = 1.5 })
+    expect(buildGroceryList(larger, 'plan').items[0].label).toBe('3 cups beans')
   })
 
   it('includes later planned batches of the same recipe in the grocery changes', () => {
     const state = household((next) => { next.plans[0].slots.push({ id: 'fri', date: '2026-08-21', mealId: 'chili', recipeId: 'chili-recipe' }) })
-    expect(previewFailedLeftover(state, target, { replacement: { kind: 'takeout' }, future: 2 }).groceries).toEqual({ added: [], removed: [], changed: [{ before: '2 cups beans', after: '4 cups beans' }], manual: ['salt to taste'] })
+    expect(previewFailedLeftover(state, target, { replacement: { kind: 'takeout' }, future: 2 }).groceries).toEqual({ added: [], removed: [], changed: [{ before: '2 cups beans', after: '4 cups beans' }], manual: ['salt to taste'], alreadyShopped: false })
   })
 
   it('saves both choices together and keeps the cooked dinner, its outcome, and leftover evidence', () => {
@@ -157,11 +160,33 @@ describe('failed leftovers', () => {
       next.leftoverLots.push({ id: 'lot', sourcePlanId: 'earlier', sourceSlotId: 'old', sourceMealId: 'soup', dinnerCoverage: 'one', active: true })
     })
     const choice = { replacement: { kind: 'leftovers', leftoverLotId: 'lot' }, future: 'stop' } as const
-    expect(previewFailedLeftover(state, target, choice).groceries).toEqual({ added: [], removed: [], changed: [], manual: [] })
+    expect(previewFailedLeftover(state, target, choice).groceries).toEqual({ added: [], removed: [], changed: [], manual: [], alreadyShopped: false })
     const next = confirmFailedLeftover(state, target, choice, context())
     expect(next.plans[0].slots[1]).toMatchObject({ mealId: 'soup', leftoverLotIds: ['lot'] })
     expect(next.leftoverLots[0].active).toBe(true)
     expect(next.plans[0].repairRevisions?.[0]).toMatchObject({ kind: 'leftovers', leftoverLotId: 'lot' })
+  })
+
+  it('ignores old dinners nobody recorded and says when shopping is already recorded', () => {
+    const state = household((next) => {
+      next.plans.push({ id: 'old', confirmed: true, slots: [{ id: 'july', date: '2026-07-01', mealId: 'chili', recipeId: 'chili-recipe' }] })
+      next.plans[0].shopping = { confirmedAt: '2026-08-17T12:00:00.000Z', partial: false, skippedIncompleteMealIds: [], items: [] }
+    })
+    expect(previewFailedLeftover(state, target, { replacement: { kind: 'takeout' }, future: 2 }).groceries).toEqual({ added: [], removed: [], changed: [], manual: [], alreadyShopped: false })
+    expect(previewFailedLeftover(state, target, { replacement: { kind: 'meal', mealId: 'tacos' }, future: 2 }).groceries.alreadyShopped).toBe(true)
+  })
+
+  it('does not bring back leftovers that were corrected away when their dinner is replaced', () => {
+    const released = (coverage: 'none' | 'one') => {
+      const state = household((next) => {
+        next.outcomes[0].leftoverCoverage = coverage
+        next.leftoverLots.push({ id: 'lot', sourcePlanId: 'plan', sourceSlotId: 'mon', sourceMealId: 'chili', dinnerCoverage: 'one', active: false })
+        next.plans[0].slots[2] = { id: 'wed', date: '2026-08-19', mealId: 'chili', leftoverLotIds: ['lot'] }
+      })
+      return previewRepair(state, state.plans[0], { slotId: 'wed', kind: 'recovery', mealId: 'soup' }).leftoverLots[0].active
+    }
+    expect(released('none')).toBe(false)
+    expect(released('one')).toBe(true)
   })
 
   it('refuses the failed meal, a choice that was not offered, and a repair that is no longer needed', () => {

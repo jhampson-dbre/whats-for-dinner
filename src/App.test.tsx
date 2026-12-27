@@ -1183,6 +1183,56 @@ describe('shopping and repair', () => {
     expect(screen.getAllByRole('button', { name: 'Dinner’s ready Chili' }).at(-1)).toBeEnabled()
   })
 
+  it('unblocks the dinner when a shortfall is corrected after reload', () => {
+    openFailedLeftover().unmount()
+    render(<App />)
+    fireEvent.click(failedReview().getByRole('button', { name: 'There were enough leftovers' }))
+    fireEvent.change(screen.getByLabelText('Leftover coverage'), { target: { value: 'one' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save feedback' }))
+    expect(screen.queryByRole('button', { name: 'Review needed' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Dinner’s ready Chili' }).at(-1)).toBeEnabled()
+  })
+
+  it('explains malformed leftover links instead of crashing', () => {
+    openFailedLeftover(undefined, false).unmount()
+    const state = savedState()
+    state.meals.push({ id: 'tacos', name: 'Tacos', active: true })
+    state.plans[0].slots.push({ id: 'second', date: '2026-08-20', mealId: 'chili', leftoverFromSlotId: 'source' })
+    localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
+    render(<App />)
+    expect(failedReview().getByText('Repair malformed leftover links before replanning.')).toBeInTheDocument()
+    expect(failedReview().getByRole('button', { name: 'Save both choices' })).toBeDisabled()
+  })
+
+  it('does not claim the choices were saved when storage fails', () => {
+    openFailedLeftover(2)
+    fireEvent.change(failedReview().getByLabelText('New dinner for Wednesday'), { target: { value: 'takeout' } })
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full') })
+    fireEvent.click(failedReview().getByRole('button', { name: 'Save both choices' }))
+    expect(screen.getByRole('status')).toHaveTextContent('Both choices applied but not saved locally.')
+  })
+
+  it('asks about bought fresh food, then guides other dinners that relied on the meal to a different one', () => {
+    openFailedLeftover(1.5).unmount()
+    const state = savedState()
+    state.plans[0].slots.push({ id: 'thu', date: '2026-08-20', mealId: 'chili', recipeId: 'chili-recipe' }, { id: 'fri', date: '2026-08-21', mealId: 'chili', recipeId: 'chili-recipe', leftoverFromSlotId: 'thu' })
+    state.plans[0].shopping = { confirmedAt: '2026-08-17T12:00:00.000Z', partial: false, skippedIncompleteMealIds: [], items: [{ id: 'thu:0', label: '1.5 cups beans', sourceLines: ['1 cup beans'], sourceSlotIds: ['thu'], mealIds: ['chili'], perishable: true, availability: 'available' }] }
+    localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
+    render(<App />)
+    fireEvent.change(failedReview().getByLabelText('New dinner for Wednesday'), { target: { value: 'takeout' } })
+    fireEvent.click(failedReview().getByLabelText('Stop planning leftovers from it'))
+    expect(failedReview().getByText('Friday, August 21: also relied on Chili leftovers, so it will be marked for review')).toBeInTheDocument()
+    expect(failedReview().getByRole('button', { name: 'Save both choices' })).toBeDisabled()
+    fireEvent.click(failedReview().getByLabelText(/Some fresh food you already bought may not be used: 1.5 cups beans/))
+    fireEvent.click(failedReview().getByRole('button', { name: 'Save both choices' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Review needed' }))
+    expect(screen.getByRole('heading', { name: 'Plan repair' })).toHaveFocus()
+    expect(screen.getByText(/leftovers planned for this dinner are no longer being made/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Replan with eligible meal' }))
+    expect(screen.getByText(/Repair preview: Chili becomes Soup/)).toBeInTheDocument()
+  })
+
   it('keeps the review and storage unchanged when the complete candidate is invalid', () => {
     openFailedLeftover()
     fireEvent.change(failedReview().getByLabelText('New dinner for Wednesday'), { target: { value: 'takeout' } })

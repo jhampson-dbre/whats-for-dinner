@@ -1,8 +1,10 @@
+import { correctedOutcomes, type RawOutcome } from './outcomes.js'
+
 type Meal = { id: string; name: string }
 type Recipe = { id: string; mealId?: string; ingredients?: string[]; leftoverQuantityMultiplier?: 1.5 | 2 }
-type Slot = { id: string; date: string; mealId?: string; recipeId?: string; cookingStartedAt?: string; dinnerReadyAt?: string; leftoverFromSlotId?: string; leftoverLotIds?: string[] }
+type Slot = { id: string; date: string; mealId?: string; recipeId?: string; dinnerReadyAt?: string; leftoverFromSlotId?: string; leftoverLotIds?: string[] }
 type Plan = { id: string; confirmed?: boolean; slots: Slot[] }
-type GroceryState = { meals: Meal[]; recipes: Recipe[]; plans: Plan[] }
+type GroceryState = { meals: Meal[]; recipes: Recipe[]; plans: Plan[]; outcomes?: Array<RawOutcome & { planSlotId?: string }> }
 
 export type GroceryItem = { id: string; label: string; sourceLines: string[]; sourceSlotIds: string[]; mealIds: string[]; manualQuantityAdjustment?: true }
 export type GroceryList = { items: GroceryItem[]; incompleteMeals: { mealId: string; mealName: string }[]; complete: boolean }
@@ -56,6 +58,7 @@ export function scaledIngredientLine(line: string, multiplier: number): string |
 export function buildGroceryList(state: GroceryState, planId: string): GroceryList {
   const plan = state.plans.find((item) => item.id === planId && item.confirmed)
   if (!plan) return { items: [], incompleteMeals: [], complete: true }
+  const fellShort = new Set(correctedOutcomes(state.outcomes ?? []).flatMap((outcome) => outcome.planSlotId && (outcome.leftoverCoverage === 'none' || outcome.leftoverCoverage === 'some') ? [outcome.planSlotId] : []))
   const items: GroceryItem[] = []
   const merged = new Map<string, { quantity: number; item: GroceryItem }>()
   const incompleteMeals: GroceryList['incompleteMeals'] = []
@@ -65,8 +68,8 @@ export function buildGroceryList(state: GroceryState, planId: string): GroceryLi
     if (!meal) continue
     const recipe = state.recipes.find((item) => item.id === slot.recipeId) ?? state.recipes.find((item) => item.mealId === meal.id)
     if (!recipe?.ingredients?.length) { incompleteMeals.push({ mealId: meal.id, mealName: meal.name }); continue }
-    // A larger batch is a preference for later cooking. Food already cooked keeps its own amount.
-    const multiplier = slot.cookingStartedAt || slot.dinnerReadyAt ? 1 : recipe.leftoverQuantityMultiplier ?? 1
+    // A larger batch chosen after a shortfall is for later cooking, so it never rescales the dinner that fell short.
+    const multiplier = fellShort.has(slot.id) ? 1 : recipe.leftoverQuantityMultiplier ?? 1
     for (const [lineIndex, sourceLine] of recipe.ingredients.entries()) {
       const value = parsed(sourceLine)
       if (!value) { items.push({ id: `${slot.id}:${lineIndex}`, label: sourceLine, sourceLines: [sourceLine], sourceSlotIds: [slot.id], mealIds: [meal.id], ...(multiplier !== 1 && { manualQuantityAdjustment: true as const }) }); continue }
