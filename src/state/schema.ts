@@ -176,4 +176,4 @@ export type AppStateV2 = z.infer<typeof appStateV2Schema>
 export const appStateV3Schema = appStateSchema(3, v3RecipeSchema, v3PlanSchema, v3OutcomeSchema)
 export type AppStateV3 = z.infer<typeof appStateV3Schema>
 export const appStateV4Schema = appStateSchema(4, v4RecipeSchema, v3PlanSchema, v3OutcomeSchema, v4ScheduleExceptionSchema)
-export type AppStateV4 = Omit<AppStateV3, 'schemaVersion' | 'household' | 'recipes'> & { schemaVersion: 4; household: Omit<AppStateV3['household'], 'scheduleExceptions'> & { scheduleExceptions: Array<AppStateV3['household']['scheduleExceptions'][number] & { handsOff?: true }> }; recipes: Array<AppStateV3['recipes'][number] & { handsOffSlowCooker?: true }> }
+export type AppStateV4 = Omit<AppStateV3, 'schemaVersion' | 'household' | 'recipes' | 'plans'> & { schemaVersion: 4; plans: Array<z.infer<typeof v3PlanSchema>>; household: Omit<AppStateV3['household'], 'scheduleExceptions'> & { scheduleExceptions: Array<AppStateV3['household']['scheduleExceptions'][number] & { handsOff?: true }> }; recipes: Array<AppStateV3['recipes'][number] & { leftoverQuantityMultiplier?: 1.5 | 2; handsOffSlowCooker?: true }> }

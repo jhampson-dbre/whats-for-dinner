@@ -25,7 +25,7 @@ function dateAfter(start: string, days: number): string {
   return date.toISOString().slice(0, 10)
 }
 
-function recipeFor(meal: Meal, recipes: Recipe[]): Recipe | undefined {
+export function recipeFor(meal: Meal, recipes: Recipe[]): Recipe | undefined {
   return meal.recipeIds?.map((id) => recipes.find((recipe) => recipe.id === id)).find((recipe): recipe is Recipe => recipe !== undefined) ?? recipes.find((recipe) => recipe.mealId === meal.id)
 }
 
@@ -45,6 +45,11 @@ export function effectiveCapacity(state: PlannerState, date: string): 'normal' |
 function fitsCookingCapacity(state: PlannerState, meal: Meal, recipe: Recipe | undefined, date: string): boolean {
   const capacity = effectiveCapacity(state, date)
   return capacity === 'hands-off' ? recipe?.handsOffSlowCooker === true : capacity !== 'constrained' || ((selectedRecipeEffort(state, meal, recipe) ?? Infinity) <= 30)
+}
+
+/** Whether a meal can be cooked on a date: active, compatible, cookable with what was bought, and within that night's capacity. */
+export function mealFitsDate(state: PlannerState, plan: { shopping?: { items: Array<{ availability: string; sourceLines: string[] }> } }, meal: Meal | undefined, recipe: Recipe | undefined, date: string): boolean {
+  return Boolean(meal?.active && (!recipe ? !meal.recipeIds?.length && !state.recipes.some((item) => item.mealId === meal.id) : (recipe.mealId === meal.id || meal.recipeIds?.includes(recipe.id)) && !recipeUsesUnavailableIngredient(recipe, plan.shopping?.items ?? [])) && mealEligibility({ hardRestrictions: state.household.hardRestrictions, diners: state.household.diners, safetyReview: meal.safetyReview }).eligible && fitsCookingCapacity(state, meal, recipe, date))
 }
 
 export function normalizedLeftoverServing(state: { plans?: Array<{ slots: Array<{ id: string; leftoverFromSlotId?: string; leftoverLotIds?: string[] }> }> }, outcome: Outcome): boolean {
@@ -168,7 +173,7 @@ export function replanRemainingWeek(state: PlannerState | ReplanState, request: 
   const slots = plan.slots.map((slot) => ({ ...slot }))
   const changed = new Set<string>()
   const replace = (next: Partial<typeof target>) => { Object.assign(slots.find((slot) => slot.id === target.id)!, next); changed.add(target.id) }
-  const validRecipe = (meal: Meal | undefined, recipe: Recipe | undefined, date: string) => Boolean(meal?.active && (!recipe ? !meal.recipeIds?.length && !state.recipes.some((item) => item.mealId === meal.id) : (recipe.mealId === meal.id || meal.recipeIds?.includes(recipe.id)) && !recipeUsesUnavailableIngredient(recipe, plan.shopping?.items ?? [])) && mealEligibility({ hardRestrictions: state.household.hardRestrictions, diners: state.household.diners, safetyReview: meal.safetyReview }).eligible && fitsCookingCapacity(state, meal, recipe, date))
+  const validRecipe = (meal: Meal | undefined, recipe: Recipe | undefined, date: string) => mealFitsDate(state, plan, meal, recipe, date)
   const releasedLotIds = target.leftoverLotIds ?? []
   const deactivatedLotIds = request.action.kind === 'takeout' ? repairState.leftoverLots.filter((lot) => sourceLotIds.has(lot.id) && lot.active !== false).map((lot) => lot.id) : []
   let consumedLotIds: string[] = []
@@ -253,7 +258,7 @@ export function replanRemainingWeek(state: PlannerState | ReplanState, request: 
     const priorSlot = candidatePlan.slots.find((slot) => slot.id === draft.slotId)
     return candidatePlan.shopping?.items.flatMap((item) => item.perishable && item.availability === 'available' && (item.sourceSlotIds?.includes(draft.slotId) || (!item.sourceSlotIds && priorSlot?.mealId && item.mealIds.includes(priorSlot.mealId))) ? item.sourceLines.flatMap((sourceLine, index) => !item.sourceSlotIds || item.sourceSlotIds[index] === draft.slotId ? [{ itemId: item.id, sourceSlotId: item.sourceSlotIds?.[index], sourceLine }] : []) : []) ?? []
   })
-  return { kind: 'repair', plan: repairedPlans[0], plans: repairedPlans, leftoverLots: repairState.leftoverLots.map((lot) => consumedLotIds.includes(lot.id) || deactivatedLotIds.includes(lot.id) ? { ...lot, active: false } : releasedLotIds.includes(lot.id) ? { ...lot, active: true } : lot), changedSlotIds, revisionDrafts, releasedLotIds, consumedLotIds, perishableRisks }
+  return { kind: 'repair', plan: repairedPlans[0], plans: repairedPlans, leftoverLots: repairState.leftoverLots.map((lot) => deactivatedLotIds.includes(lot.id) ? { ...lot, active: false } : releasedLotIds.includes(lot.id) ? { ...lot, active: true } : lot), changedSlotIds, revisionDrafts, releasedLotIds, consumedLotIds, perishableRisks }
 }
 
 export function buildWeeklyPlan(state: PlannerState, startDate: string, optionalAction: OptionalAction = 'fallback', takeoutDates: string[] = []): WeeklyPlan {

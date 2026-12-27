@@ -11,3 +11,6 @@ section { margin: 2rem 0; }
 .recipe-import fieldset { display: grid; gap: .5rem; }
 .weekly-plan-preview { padding: 1rem; border: 1px solid #c8c6bd; border-radius: .5rem; }
 .weekly-plan-preview small { color: #4b534c; }
+.failed-leftovers { padding: 0 1rem 1rem; border: 1px solid #c8c6bd; border-radius: .5rem; }
+.failed-leftovers fieldset, .failed-leftovers p > label { display: grid; gap: .5rem; }
+.failed-leftovers select { max-width: 100%; font: inherit; }
