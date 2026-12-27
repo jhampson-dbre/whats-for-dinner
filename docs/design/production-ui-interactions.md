@@ -92,6 +92,7 @@ The production integration must keep loading, pending, saved, failed, conflict, 
 ### Known limits
 
 - Confirmed leftovers can be reused only within the same week.
+- In a rare mix of nights with a large library, week creation can say a night has no fitting dinner although planned leftovers could cover it. The production planner should not copy this search limit.
 - Suggestions for unfamiliar meals are not represented.
 - Removing a diner makes that person's restriction apply to the whole household.
 - Removing the last restriction does not confirm any meal.

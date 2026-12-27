@@ -77,7 +77,7 @@ One bounded Ponytail proposal pass found the native selects and small guarded mu
 
 ## Five approved flow changes · 27 December 2026
 
-The user approved five prototype changes before deciding on the design: creating a week, choosing replacement dinners, shopping over several trips, comparing a conflict, and household and recipe upkeep. Independent code and requirements reviews then ran on commit e39ff6d and found the defects listed below. A re-review of the fixes in b5fab4f confirmed all sixteen and found four more defects, now fixed and listed at the end. Those four fixes have not been independently reviewed, and concrete design approval is still pending.
+The user approved five prototype changes before deciding on the design: creating a week, choosing replacement dinners, shopping over several trips, comparing a conflict, and household and recipe upkeep. Independent code and requirements reviews then ran on commit e39ff6d and found the defects listed below. A re-review of the fixes in b5fab4f confirmed all sixteen and found four more defects, now fixed and listed at the end. A final code re-review of 13cb7bb confirmed the first three and found no regressions; the name-only fit change was checked by reading the code. It left one low-severity limit, listed under Known limits in the interaction brief. Concrete design approval is still pending.
 
 The focused checks were written first. All five sections failed because the behavior was missing, then passed. A later check that larger batches appear in the shopping preview also failed before its fix. One existing assertion changed on purpose: replacing Monday's fajitas now defaults Tuesday to chickpea curry instead of repeating Thursday's chili.
 
