@@ -115,9 +115,12 @@ function replaceDinner(state: AppStateV4, target: Target, replacement: Replaceme
  * Settles every other dinner linked to `mealId`, because a meal cannot stop planning leftovers while a dinner
  * is still linked to it and unfinished. Leftovers that were already made keep their dinner.
  */
-function releaseLinks(state: AppStateV4, mealId: string): { state: AppStateV4; replace: Target[]; kept: Array<Target & { replacement: Replacement }>; awaitingFeedback?: string } {
+function releaseLinks(state: AppStateV4, mealId: string): { state: AppStateV4; replace: Target[]; kept: Array<Target & { leftoverLotId: string }>; awaitingFeedback?: string } {
+  const canServe = (target: Target, leftoverLotId: string) => {
+    try { return Boolean(repairFor(state, target, { kind: 'leftovers', leftoverLotId })) } catch { return false }
+  }
   const replace: Target[] = []
-  const kept: Array<Target & { replacement: Replacement }> = []
+  const kept: Array<Target & { leftoverLotId: string }> = []
   let awaitingFeedback: string | undefined
   const plans = state.plans.map((plan) => ({ ...plan, slots: plan.slots.map((slot) => {
     const source = slot.leftoverFromSlotId && slot.mealId === mealId && plan.slots.find((item) => item.id === slot.leftoverFromSlotId)
@@ -125,9 +128,9 @@ function releaseLinks(state: AppStateV4, mealId: string): { state: AppStateV4; r
     const reported = state.outcomes.some((outcome) => outcome.planId === plan.id && outcome.planSlotId === source.id)
     if (source.dinnerReadyAt && (!source.feedbackDismissed || (!slot.dinnerReadyAt && !reported))) { awaitingFeedback ??= source.date; return slot }
     if (slot.dinnerReadyAt) { if (!slot.feedbackDismissed) awaitingFeedback ??= slot.date; return slot }
-    const lot = source.dinnerReadyAt && !leftoversUncovered(state, plan, slot) && state.leftoverLots.find((item) => item.sourceSlotId === source.id && item.active !== false && !state.plans.some((other) => other.slots.some((consumer) => consumer.leftoverLotIds?.includes(item.id))))
+    const lot = source.dinnerReadyAt && !leftoversUncovered(state, plan, slot) && state.leftoverLots.find((item) => item.sourceSlotId === source.id && canServe({ planId: plan.id, slotId: slot.id, mealId }, item.id))
     if (lot) {
-      kept.push({ planId: plan.id, slotId: slot.id, mealId, replacement: { kind: 'leftovers', leftoverLotId: lot.id } })
+      kept.push({ planId: plan.id, slotId: slot.id, mealId, leftoverLotId: lot.id })
       return { ...without(without(slot, 'leftoverFromSlotId'), 'recipeId'), leftoverLotIds: [lot.id] }
     }
     replace.push({ planId: plan.id, slotId: slot.id, mealId })
@@ -170,18 +173,17 @@ function repaired(state: AppStateV4, target: Pick<FailedLeftover, 'planId' | 'de
   const { meal } = locate(state, failure)
   const replaced: Array<{ planId: string; slotId: string; replacement: Replacement }> = [{ ...targetOf(failure), replacement: choice.replacement }]
   let next = replaceDinner(state, targetOf(failure), choice.replacement)
-  if (future !== 'stop') return { failure, replaced, next: { ...next, recipes: next.recipes.map((recipe) => recipe.id === failure.recipeId ? { ...recipe, leftoverQuantityMultiplier: future } : recipe) } }
+  if (future !== 'stop') return { failure, replaced, kept: [], next: { ...next, recipes: next.recipes.map((recipe) => recipe.id === failure.recipeId ? { ...recipe, leftoverQuantityMultiplier: future } : recipe) } }
   const released = releaseLinks(next, meal.id)
   if (released.awaitingFeedback) throw new Error(`Finish the feedback for ${meal.name} on ${released.awaitingFeedback} before you stop planning its leftovers.`)
   next = released.state
-  replaced.push(...released.kept)
   for (const other of released.replace) {
     const replacement = choice.others?.[other.slotId]
     if (!replacement) throw new Error('Choose a new dinner for each night that relied on these leftovers.')
     next = replaceDinner(next, other, replacement)
     replaced.push({ ...other, replacement })
   }
-  return { failure, replaced, next: {
+  return { failure, replaced, kept: released.kept, next: {
     ...next,
     meals: next.meals.map((item) => item.id === meal.id ? without(item, 'plannedLeftoverDinner') : item),
     recipes: next.recipes.map((recipe) => recipe.mealId === meal.id || meal.recipeIds?.includes(recipe.id) ? without(recipe, 'leftoverQuantityMultiplier') : recipe),
@@ -241,16 +243,19 @@ export function previewFailedLeftover(state: AppStateV4, target: Pick<FailedLeft
 
 /** Rechecks every choice against `state`, then returns the next household. Never mutates `state`. */
 export function confirmFailedLeftover(state: AppStateV4, target: Pick<FailedLeftover, 'planId' | 'dependentSlotId'>, choice: FailedLeftoverChoice, context: { now: string; newId: () => string; perishableAcknowledged?: boolean }): AppStateV4 {
-  const { failure, replaced, next } = repaired(state, target, choice)
+  const { failure, replaced, kept, next } = repaired(state, target, choice)
   const perishable = shrunkPerishables(state, next, locate(state, failure).since).length > 0
   if (perishable && !context.perishableAcknowledged) throw new Error('Confirm that some fresh food you already bought may not be used.')
-  const revisions = replaced.map(({ planId, slotId, replacement }) => ({ planId, revision: {
+  const replacements = replaced.map(({ planId, slotId, replacement }) => ({ planId, revision: {
     id: context.newId(), createdAt: context.now, slotId,
     kind: replacement.kind === 'meal' ? 'recovery' as const : replacement.kind,
     ...(replacement.kind === 'leftovers' && { leftoverLotId: replacement.leftoverLotId }),
     ...(replacement.kind === 'takeout' && replacement.takeoutContext && { takeoutContext: replacement.takeoutContext }),
     ...(perishable && { perishableDisposition: 'acknowledged-preservation-risk' as const }),
   } }))
+  // No kind: the dinner is unchanged, so its feedback must not count as a recovery.
+  const unchanged = kept.map(({ planId, slotId, leftoverLotId }) => ({ planId, revision: { id: context.newId(), createdAt: context.now, slotId, leftoverLotId, reason: 'Kept its confirmed leftovers' } }))
+  const revisions = [...replacements, ...unchanged]
   return { ...next, plans: next.plans.map((plan) => {
     const added = revisions.filter((item) => item.planId === plan.id).map((item) => item.revision)
     return added.length ? { ...plan, repairRevisions: [...(plan.repairRevisions ?? []), ...added] } : plan

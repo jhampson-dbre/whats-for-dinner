@@ -170,7 +170,9 @@ describe('failed leftovers', () => {
     const next = confirmFailedLeftover(made, target, choice, context())
     expect(appStateV4Schema.safeParse(next).error).toBeUndefined()
     expect(next.plans[0].slots[4]).toEqual({ id: 'fri', date: '2026-08-21', mealId: 'chili', leftoverLotIds: ['lot'] })
-    expect(next.plans[0].repairRevisions?.[1]).toMatchObject({ slotId: 'fri', kind: 'leftovers', leftoverLotId: 'lot' })
+    expect(next.plans[0].repairRevisions?.[1]).toEqual({ id: 'new-1', createdAt: '2026-08-17T20:00:00.000Z', slotId: 'fri', leftoverLotId: 'lot', reason: 'Kept its confirmed leftovers' })
+    const inactive = { ...made, meals: made.meals.map((meal) => meal.id === 'chili' ? { ...meal, active: false } : meal) }
+    expect(otherLeftoverDinners(inactive, failure(inactive), choice).map((item) => item.slotId)).toEqual(['fri'])
     expect(() => confirmFailedLeftover(cooked(false), target, choice, context())).toThrow('Finish the feedback for Chili on 2026-08-20')
     const skipped = { ...made, outcomes: made.outcomes.slice(0, 1), leftoverLots: [] }
     expect(() => confirmFailedLeftover(skipped, target, choice, context())).toThrow('Finish the feedback')
