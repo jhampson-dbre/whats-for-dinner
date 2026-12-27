@@ -13,7 +13,7 @@ export type RowStatus = 'open' | 'checked' | 'partly-checked' | 'unavailable' | 
 export type ShoppingLine = { slotId: string; mealId: string; label: string; checked: boolean; unavailable: boolean }
 export type ShoppingRow = { id: string; label: string; status: RowStatus; perishable: boolean; adjustByHand: boolean; lines: ShoppingLine[] }
 export type TripRecord = { id: string; confirmedAt: string; incompleteMeals: string[]; rows: Array<{ label: string; status: RowStatus; meals: string[] }> }
-type Need = { key: string; slotId: string; mealId: string; label: string; sourceLines: string[]; item?: Item }
+type Need = { key: string; slotId: string; mealId: string; label: string; sourceLines: string[]; item?: Item; otherAmount?: Item }
 
 const findPlan = (state: AppStateV4, planId: string) => state.plans.find((plan) => plan.id === planId && plan.confirmed)
 const keyOf = (item: { sourceLines: string[] }) => normalizedIngredientLine(item.sourceLines[0] ?? '')
@@ -49,7 +49,16 @@ function needs(state: AppStateV4, plan: Plan): Need[] {
   for (const item of items) {
     const covered = all.filter((need) => need.item === item)
     if (item.availability !== 'available' || item.sourceLines.length < 2 || !covered.length || !exceeds(combinedLabel(covered.map((need) => need.label)), item.label)) continue
-    for (const need of covered) if (need.label !== combinedLabel(need.sourceLines)) need.item = undefined
+    for (const need of covered) if (need.label !== combinedLabel(need.sourceLines)) { need.item = undefined; need.otherAmount = item }
+  }
+  // What was bought before the amount changed is not enough to check a row, but it is still meant for the dinner.
+  const bought = items.filter((item) => item.availability === 'available')
+  const short = all.filter((need) => need.item?.availability !== 'available' && !need.otherAmount)
+  for (const need of short) need.otherAmount = bought.filter((item) => need.sourceLines.every((line) => covers(item, { id: need.slotId, mealId: need.mealId }, line))).at(-1)
+  for (const need of short) {
+    if (need.otherAmount) continue
+    need.otherAmount = bought.filter((item) => item.mealIds.includes(need.mealId) && take(free.get(item.id)!, need.sourceLines)).at(-1)
+    if (need.otherAmount) free.set(need.otherAmount.id, take(free.get(need.otherAmount.id)!, need.sourceLines)!)
   }
   return all
 }
@@ -138,7 +147,12 @@ export function setAvailability(state: AppStateV4, planId: string, id: string, a
     if (need.item && (availability !== 'available' || need.item.sourceLines.length !== need.sourceLines.length || need.item.label === need.label)) changed.set(need.item.id, availability)
     else if (availability !== 'skipped') added.push(newItem(need, availability))
   }
-  return withItems(state, plan, [...items.map((item) => changed.has(item.id) ? { ...item, availability: changed.get(item.id)! } : item), ...added])
+  const next = withItems(state, plan, [...items.map((item) => changed.has(item.id) ? { ...item, availability: changed.get(item.id)! } : item), ...added])
+  if (availability !== 'skipped' || found?.row.status !== 'checked') return next
+  // Food bought for another date can take over from what was just unchecked. Record that this dinner's is not bought, so one press is enough.
+  const saved = findPlan(next, planId)!
+  const refilled = needs(next, saved).filter((need) => need.key === key && need.item?.availability === 'available' && found.needs.some((prior) => prior.slotId === need.slotId))
+  return refilled.length ? withItems(next, saved, [...itemsOf(saved), ...refilled.map((need) => ({ ...newItem(need, 'skipped'), perishable: need.item!.perishable }))]) : next
 }
 
 /** Bought items that spoil are pointed out before a change to their dinner is confirmed. */
@@ -206,8 +220,10 @@ export function freshFoodFor(state: AppStateV4, plan: Plan): Array<{ slotId: str
 export function wastesFreshFood(before: AppStateV4, after: AppStateV4, reported: Array<{ itemId?: string; sourceSlotId?: string; sourceLine: string }>): boolean {
   const uses = (state: AppStateV4) => {
     const counts = new Map<string, number>()
-    for (const plan of state.plans.filter((item) => item.confirmed)) for (const { item, sourceLines } of freshFoodFor(state, plan)) for (const line of sourceLines) {
-      const food = `${plan.id}:${item.id}:${line}`
+    for (const plan of state.plans.filter((item) => item.confirmed)) for (const { item, otherAmount, sourceLines } of needs(state, plan)) for (const line of sourceLines) {
+      const used = item?.availability === 'available' ? item : otherAmount
+      if (!used?.perishable) continue
+      const food = `${plan.id}:${used.id}:${line}`
       counts.set(food, (counts.get(food) ?? 0) + 1)
     }
     return counts

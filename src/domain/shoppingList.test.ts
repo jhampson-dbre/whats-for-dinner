@@ -192,4 +192,40 @@ describe('shopping list', () => {
     state = change(swapped(state), 'wed', takeout)
     expect(wastesFreshFood(state, change(state, 'mon', { mealId: 'soup', recipeId: 'soup-r', cookingStartedAt: undefined }), [{ itemId: monday.id, sourceSlotId: 'mon', sourceLine: '1 cup tomatoes' }])).toBe(false)
   })
+
+  it('unchecks in one press when a spare purchase could take over, and leaves other rows alone', () => {
+    let state = change(week(), 'tue', { mealId: 'pasta', recipeId: 'pasta-r' })
+    const salt = () => shoppingList(state, 'plan').rows.filter((item) => item.label === 'salt')
+    for (const { id } of salt()) state = setAvailability(state, 'plan', id, 'available')
+    state = change(change(change(state, 'mon', takeout), 'tue', takeout), 'wed', { mealId: 'pasta', recipeId: 'pasta-r' })
+    expect(salt().map((item) => item.status)).toEqual(['checked'])
+    state = setAvailability(state, 'plan', salt()[0].id, 'skipped')
+    expect(salt().map((item) => item.status)).toEqual(['open'])
+    valid(state)
+    state = setAvailability(state, 'plan', salt()[0].id, 'available')
+    expect(salt().map((item) => item.status)).toEqual(['checked'])
+  })
+
+  it('unchecks only the pressed row when both rows use food bought for other dates', () => {
+    let state = change(week(), 'tue', { mealId: 'pasta', recipeId: 'pasta-r' })
+    state.plans[0].slots.push({ id: 'thu', date: '2026-08-20' })
+    const salt = () => shoppingList(state, 'plan').rows.filter((item) => item.label === 'salt')
+    for (const { id } of salt()) state = setAvailability(state, 'plan', id, 'available')
+    for (const [slotId, next] of [['mon', takeout], ['tue', takeout], ['wed', { mealId: 'pasta', recipeId: 'pasta-r' }], ['thu', { mealId: 'pasta', recipeId: 'pasta-r' }]] as const) state = change(state, slotId, next)
+    expect(salt().map((item) => item.status)).toEqual(['checked', 'checked'])
+    state = setAvailability(state, 'plan', salt()[0].id, 'skipped')
+    expect(salt().map((item) => item.status)).toEqual(['open', 'checked'])
+  })
+
+  it('warns about fresh food bought before a batch grew only when its dinner is dropped', () => {
+    let state = mark(week(), '3 cups tomatoes', 'available')
+    state = setPerishable(state, 'plan', row(state, '3 cups tomatoes').id, true)
+    state = { ...state, recipes: state.recipes.map((recipe) => recipe.id === 'soup-r' ? { ...recipe, leftoverQuantityMultiplier: 2 as const } : recipe) }
+    const risks = (...slotIds: string[]) => state.plans[0].shopping!.items.filter((item) => item.perishable && item.sourceSlotIds?.some((id) => slotIds.includes(id))).map((item) => ({ itemId: item.id, sourceSlotId: item.sourceSlotIds![0], sourceLine: item.sourceLines[0] }))
+    const moved = swapped(state)
+    expect(row(moved, '5 cups tomatoes').status).toBe('partly-checked')
+    expect(wastesFreshFood(state, moved, risks('mon', 'wed'))).toBe(false)
+    expect(wastesFreshFood(moved, change(moved, 'mon', takeout), risks('mon'))).toBe(true)
+    expect(wastesFreshFood(state, change(state, 'wed', takeout), risks('wed'))).toBe(true)
+  })
 })
