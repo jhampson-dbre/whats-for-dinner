@@ -1,4 +1,7 @@
 .trekker/
+.env
+.env.*
+.vercel/
 node_modules/
 dist/
 test-results/
