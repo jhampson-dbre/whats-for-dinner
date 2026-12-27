@@ -1,8 +1,17 @@
 import type { AppStateV4 } from './schema'
 import { canSave, changedRecords, fromRecords, nextBatch, recordKey, recordKinds, toRecords, validSharedState, withRecordIds, type RecordChange, type RecordKind } from './records'
 
-/** What sign-in supplies. Return null when the person must sign in again. */
-export type HouseholdSession = { householdId: string; getAccessToken: () => Promise<string | null> }
+/** What sign-in supplies. */
+export type HouseholdSession = {
+  householdId: string
+  /**
+   * A token for the person this session was made for, and nobody else. Null when they must sign in again;
+   * throws when that is unknown, such as offline. `refresh` asks for a new one after the server refused the last.
+   */
+  getAccessToken: (refresh?: boolean) => Promise<string | null>
+  /** Hears when an unsaved change appears, and whether it was then settled by the person or lost. */
+  onUnsaved?: (change: 'unsaved' | 'settled' | 'lost') => void
+}
 
 export type SharedSnapshot = {
   access: 'loading' | 'ready' | 'load-failed' | 'signed-out' | 'revoked'
@@ -62,14 +71,15 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
     publish({ access: 'ready', save: 'saved', state: loaded.state, revision: loaded.revision, draft: undefined, base: undefined, serverVersion: snapshot.serverVersion + 1, refreshFailed: false, ...next })
   }
 
-  const request = async (path: string, body?: string): Promise<{ status: number; body?: Record<string, unknown> }> => {
+  const request = async (path: string, body?: string, renewed = false): Promise<{ status: number; body?: Record<string, unknown> }> => {
     try {
-      const token = await getAccessToken()
+      const token = await getAccessToken(renewed)
       if (!token) return { status: 401 }
       const response = await fetcher(path, {
         method: body === undefined ? 'GET' : 'POST', body, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs),
         headers: { authorization: `Bearer ${token}`, ...(body !== undefined && { 'content-type': 'application/json' }) },
       })
+      if (response.status === 401 && !renewed) return request(path, body, true)
       if (!response.ok) return { status: response.status }
       const parsed = await response.json() as Record<string, unknown>
       return Number.isSafeInteger(parsed.revision) ? { status: 200, body: parsed } : { status: unreachable }

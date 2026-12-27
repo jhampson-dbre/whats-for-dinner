@@ -7,11 +7,21 @@ export type Shared = { household: Household; snapshot: SharedSnapshot & { state:
 
 /** Loads one household and keeps it current. Mount it once per signed-in person and household. */
 export function SharedHousehold({ session, children }: { session: HouseholdSession; children: (shared: Shared) => ReactNode }) {
-  const [household] = useState(() => createSharedHousehold(session))
+  const [{ household, onUnsaved }] = useState(() => ({ household: createSharedHousehold(session), onUnsaved: session.onUnsaved }))
   const snapshot = useSyncExternalStore(household.subscribe, household.getSnapshot)
+  const unsaved = Boolean(snapshot.draft)
 
   // The parent may pass a new session object with a renewed token at any time.
   useEffect(() => { household.renew(session) }, [household, session])
+  useEffect(() => {
+    if (!unsaved) return
+    onUnsaved?.('unsaved')
+    return () => {
+      // Still there means this screen is being removed. Losing access also clears it.
+      const { draft, access } = household.getSnapshot()
+      onUnsaved?.(draft || access === 'revoked' ? 'lost' : 'settled')
+    }
+  }, [household, onUnsaved, unsaved])
   useEffect(() => {
     void household.refresh()
     const onReturn = () => { if (document.visibilityState === 'visible' && household.getSnapshot().access === 'ready') void household.refresh() }

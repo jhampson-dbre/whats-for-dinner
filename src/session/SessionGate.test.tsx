@@ -32,7 +32,7 @@ const household = (method: string, query: string): [number, unknown] => method =
   ? [200, query ? { members } : { households: [{ household_id: 'home-id', role }] }]
   : [500, { error: 'Server error' }]
 const posts = (action: string) => api.mock.calls.filter(([, , body]) => body?.action === action)
-const open = () => render(<SessionGate><p>The app</p></SessionGate>)
+const open = () => render(<SessionGate>{() => <p>The app</p>}</SessionGate>)
 const enterCode = (code = 'abcd-2345') => {
   fireEvent.change(screen.getByLabelText('Code'), { target: { value: code } })
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
@@ -69,7 +69,7 @@ describe('without sign-in settings', () => {
     createClient.mockClear()
     const { default: Unconfigured } = await import('./SessionGate')
     vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', 'public-key')
-    render(<Unconfigured><p>The app</p></Unconfigured>)
+    render(<Unconfigured>{(household) => <p>{household ? 'Shared' : 'The app'}</p>}</Unconfigured>)
     expect(screen.getByText('The app')).toBeInTheDocument()
     expect(screen.queryByRole('button')).not.toBeInTheDocument()
     expect(createClient).not.toHaveBeenCalled()
@@ -208,7 +208,7 @@ describe('keeping the session', () => {
     ['unexpected answer', (): [number, unknown] => [200, {}]],
   ])('keeps the app and its input after a later %s', async (_name, failure) => {
     signedIn()
-    render(<SessionGate><input aria-label="Draft" /></SessionGate>)
+    render(<SessionGate>{() => <input aria-label="Draft" />}</SessionGate>)
     const draft = await screen.findByLabelText('Draft')
     fireEvent.change(draft, { target: { value: 'unsaved' } })
     api.mockImplementation(failure)
@@ -256,7 +256,7 @@ describe('keeping the session', () => {
 
   it('works under StrictMode', async () => {
     signedIn()
-    render(<StrictMode><SessionGate><p>The app</p></SessionGate></StrictMode>)
+    render(<StrictMode><SessionGate>{() => <p>The app</p>}</SessionGate></StrictMode>)
     expect(await screen.findByText('The app')).toBeInTheDocument()
   })
 })
