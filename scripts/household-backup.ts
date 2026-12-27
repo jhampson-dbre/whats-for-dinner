@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import pg from 'pg'
-import { refs, validChange, validHousehold } from '../api/records.ts'
+import { refs, validChange, validHousehold } from '../api/records.js'
 
 type Row = { seq: number; kind: string; id: string; planId?: string; position?: number; value: unknown }
 type Effort = { outcomeId: string; mealId: string; recipeId: string; minutes: number; active: boolean }

@@ -2,9 +2,9 @@ import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { createClient } from '@supabase/supabase-js'
 import { z } from 'zod'
-import { appStateV4Schema } from '../src/state/schema'
-import { mealEligibility } from '../src/domain/mealEligibility'
-import { normalizedIngredientLine } from '../src/domain/grocery'
+import { appStateV4Schema } from '../src/state/schema.js'
+import { mealEligibility } from '../src/domain/mealEligibility.js'
+import { normalizedIngredientLine } from '../src/domain/grocery.js'
 
 const uuid = z.string().uuid()
 const recordId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)
