@@ -1,0 +1,315 @@
+import { describe, expect, it, vi } from 'vitest'
+import { createEmptyAppState } from './storage'
+import type { AppStateV4 } from './schema'
+import { changedRecords, fromRecords, toRecords, type RecordChange } from './records'
+import { createSharedHousehold } from './sharedHousehold'
+
+const householdId = '31a95af5-89dc-4858-9546-5c039852f63a'
+
+/** Revisioned stand-in for /api/records: pinned pages, compare-and-set, and idempotent replay. */
+function fakeServer(initial: AppStateV4 = createEmptyAppState()) {
+  const rows = toRecords(initial)
+  const requests = new Map<string, { body: string; revision: number }>()
+  const posts: Array<{ expectedRevision: number; idempotencyKey: string; changes: RecordChange[] }> = []
+  const gets: URL[] = []
+  const server = {
+    revision: 0, posts, gets, pageSize: 100,
+    /** Runs in place of, or before, the next matching request. */
+    next: undefined as undefined | ((method: string, apply: () => Response) => Response | Promise<Response>),
+    write(change: (state: AppStateV4) => AppStateV4) {
+      for (const row of changedRecords(rows, toRecords(change(fromRecords([...rows.values()]))))) rows.set(`${row.kind}:${row.id}`, row)
+      server.revision += 1
+    },
+    state: () => fromRecords([...rows.values()]),
+    fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), 'https://dinner.example')
+      const method = init?.method ?? 'GET'
+      const respond = () => {
+        if (method === 'GET') {
+          gets.push(url)
+          const revision = url.searchParams.get('revision')
+          if (revision !== null && Number(revision) !== server.revision) return Response.json({}, { status: 409 })
+          const after = Number(url.searchParams.get('after') ?? 0)
+          const matching = [...rows.values()].map((row, index) => ({ ...row, seq: index + 1 })).filter((row) => row.kind === url.searchParams.get('kind') && row.seq > after)
+          const records = matching.slice(0, server.pageSize)
+          return Response.json({ revision: server.revision, records, nextCursor: matching.length > records.length ? records.at(-1)!.seq : null })
+        }
+        const text = String(init?.body)
+        const body = JSON.parse(text)
+        posts.push(body)
+        const replay = requests.get(body.idempotencyKey)
+        if (replay) return Response.json(replay.body === text ? { revision: replay.revision } : {}, { status: replay.body === text ? 200 : 409 })
+        if (body.expectedRevision !== server.revision) return Response.json({}, { status: 409 })
+        for (const row of body.changes) rows.set(`${row.kind}:${row.id}`, row)
+        server.revision += 1
+        requests.set(body.idempotencyKey, { body: text, revision: server.revision })
+        return Response.json({ revision: server.revision })
+      }
+      const intercept = server.next
+      if (!intercept) return respond()
+      server.next = undefined
+      return intercept(method, respond)
+    }) as typeof fetch,
+  }
+  return server
+}
+
+const withMeal = (state: AppStateV4, id: string, name = id): AppStateV4 => ({ ...state, meals: [...state.meals.filter((meal) => meal.id !== id), { id, name, active: true }] })
+const session = { householdId, getAccessToken: async () => 'token' }
+const settled = (store: ReturnType<typeof createSharedHousehold>) => vi.waitFor(() => expect(store.getSnapshot().save).not.toBe('pending'))
+
+async function open(server: ReturnType<typeof fakeServer>, as = session) {
+  const store = createSharedHousehold(as, server.fetch)
+  await store.refresh()
+  return store
+}
+function edit(store: ReturnType<typeof createSharedHousehold>, change: (state: AppStateV4) => AppStateV4) {
+  const from = store.getSnapshot().state!
+  return store.commit(change(from), from)
+}
+
+describe('household records', () => {
+  it('round-trips a full state and reports only the changed records, whatever the key order', () => {
+    const state = createEmptyAppState()
+    state.meals.push({ id: 'soup', name: 'Soup', active: true })
+    state.plans.push({ id: 'plan', confirmed: true, slots: [{ id: 'one', date: '2026-08-17', mealId: 'soup' }, { id: 'two', date: '2026-08-18' }], repairRevisions: [{ id: 'fix', createdAt: '2026-08-17T00:00:00.000Z', slotId: 'two', kind: 'takeout' }], shopping: { confirmedAt: '2026-08-17T12:00:00.000Z', partial: false, skippedIncompleteMealIds: [], items: [{ id: 'one_0', label: 'Beans', sourceLines: ['Beans'], mealIds: ['soup'], perishable: false, availability: 'available' }] } })
+    const rows = toRecords(state)
+    expect(fromRecords([...rows.values()].reverse())).toEqual(state)
+    expect(rows.get('plan:plan')?.value).not.toHaveProperty('slots')
+
+    const reordered = new Map([...rows].map(([key, row]) => [key, { ...row, value: Object.fromEntries(Object.entries(row.value as object).reverse()) }]))
+    expect(changedRecords(reordered, rows)).toEqual([])
+    const cooked = structuredClone(state)
+    cooked.plans[0].slots[1].cookingStartedAt = '2026-08-18T17:00:00.000Z'
+    expect(changedRecords(rows, toRecords(cooked))).toEqual([expect.objectContaining({ kind: 'slot', id: 'two', planId: 'plan', position: 1 })])
+  })
+
+  it('assembles history past the browser-only size limits', () => {
+    const state = createEmptyAppState()
+    for (let index = 0; index < 130; index += 1) state.plans.push({ id: `plan${index}`, slots: [] })
+    expect(fromRecords([...toRecords(state).values()]).plans).toHaveLength(130)
+  })
+})
+
+describe('shared household state', () => {
+  it('assembles every page at one revision and restarts when the household changes midway', async () => {
+    const initial = createEmptyAppState()
+    for (let index = 0; index < 5; index += 1) initial.meals.push({ id: `meal${index}`, name: `Meal ${index}`, active: true })
+    const server = fakeServer(initial)
+    server.pageSize = 2
+    server.next = (_method, respond) => { const first = respond(); server.write((state) => withMeal(state, 'late')); return first }
+    const store = createSharedHousehold(session, server.fetch)
+    expect(store.getSnapshot().access).toBe('loading')
+    await store.refresh()
+
+    expect(store.getSnapshot()).toMatchObject({ access: 'ready', save: 'saved', revision: 1 })
+    expect(store.getSnapshot().state?.meals.map((meal) => meal.id)).toEqual(['meal0', 'meal1', 'meal2', 'meal3', 'meal4', 'late'])
+  })
+
+  it('shows pending, then saved, and sends only the changed record with its revision', async () => {
+    const server = fakeServer(withMeal(createEmptyAppState(), 'old'))
+    const store = await open(server)
+    expect(edit(store, (state) => withMeal(state, 'new'))).toEqual({ accepted: true })
+    expect(store.getSnapshot()).toMatchObject({ save: 'pending' })
+    expect(store.getSnapshot().state?.meals).toHaveLength(2)
+    await settled(store)
+
+    expect(store.getSnapshot()).toMatchObject({ save: 'saved', revision: 1 })
+    expect(server.posts).toEqual([expect.objectContaining({ expectedRevision: 0, changes: [expect.objectContaining({ kind: 'meal', id: 'new' })] })])
+  })
+
+  it('folds edits made during a save into one following write', async () => {
+    const server = fakeServer(withMeal(createEmptyAppState(), 'meal', 'S'))
+    const store = await open(server)
+    for (const name of ['So', 'Sou', 'Soup']) edit(store, (state) => withMeal(state, 'meal', name))
+    await settled(store)
+
+    expect(server.posts.map((post) => post.expectedRevision)).toEqual([0, 1])
+    expect(server.state().meals[0].name).toBe('Soup')
+  })
+
+  it('keeps the draft beside the household version on a conflict and never merges', async () => {
+    const server = fakeServer(withMeal(createEmptyAppState(), 'meal', 'Soup'))
+    const store = await open(server)
+    server.write((state) => withMeal(state, 'meal', 'Stew'))
+    edit(store, (state) => withMeal(state, 'meal', 'Chili'))
+    await settled(store)
+
+    const conflict = store.getSnapshot()
+    expect(conflict).toMatchObject({ save: 'conflict', revision: 1 })
+    expect(conflict.state?.meals[0].name).toBe('Stew')
+    expect(conflict.draft?.meals[0].name).toBe('Chili')
+    expect(conflict.base?.meals[0].name).toBe('Soup')
+    expect(edit(store, (state) => withMeal(state, 'other'))).toEqual({ accepted: false, reason: 'blocked' })
+
+    server.write((state) => withMeal(state, 'meal', 'Curry'))
+    await store.refresh()
+    expect(store.getSnapshot()).toMatchObject({ save: 'conflict', revision: 2 })
+    expect(store.getSnapshot().state?.meals[0].name).toBe('Curry')
+    expect(store.getSnapshot().draft?.meals[0].name).toBe('Chili')
+
+    expect(await store.discardDraft()).toBe(true)
+    expect(store.getSnapshot()).toMatchObject({ save: 'saved', draft: undefined })
+    expect(server.state().meals[0].name).toBe('Curry')
+    expect(server.posts).toHaveLength(1)
+  })
+
+  it('retries an uncertain save with the same key, so a write that landed is not repeated', async () => {
+    const server = fakeServer()
+    const store = await open(server)
+    server.next = (_method, respond) => { respond(); throw new TypeError('connection lost') }
+    edit(store, (state) => withMeal(state, 'meal'))
+    await settled(store)
+    expect(store.getSnapshot()).toMatchObject({ save: 'failed', revision: 0 })
+    expect(store.getSnapshot().draft?.meals).toHaveLength(1)
+    expect(edit(store, (state) => withMeal(state, 'other'))).toEqual({ accepted: false, reason: 'blocked' })
+
+    server.write((state) => withMeal(state, 'theirs'))
+    await store.retry()
+    expect(server.posts[1]).toEqual(server.posts[0])
+    expect(store.getSnapshot()).toMatchObject({ save: 'saved', revision: 2 })
+    expect(store.getSnapshot().state?.meals.map((meal) => meal.id)).toEqual(['meal', 'theirs'])
+  })
+
+  it.each([500, 503])('keeps the draft on a %i and saves it on retry', async (status) => {
+    const server = fakeServer()
+    const store = await open(server)
+    server.next = () => Response.json({}, { status })
+    edit(store, (state) => withMeal(state, 'meal'))
+    await settled(store)
+    expect(store.getSnapshot().save).toBe('failed')
+    await store.retry()
+    expect(store.getSnapshot()).toMatchObject({ save: 'saved', revision: 1 })
+  })
+
+  it('reloads before dropping an uncertain draft, because the write may have landed', async () => {
+    const server = fakeServer()
+    const store = await open(server)
+    server.next = (_method, respond) => { respond(); throw new TypeError('connection lost') }
+    edit(store, (state) => withMeal(state, 'meal'))
+    await settled(store)
+
+    server.next = () => { throw new TypeError('offline') }
+    expect(await store.discardDraft()).toBe(false)
+    expect(store.getSnapshot()).toMatchObject({ save: 'failed' })
+    expect(store.getSnapshot().draft?.meals).toHaveLength(1)
+    expect(await store.discardDraft()).toBe(true)
+    expect(store.getSnapshot()).toMatchObject({ save: 'saved', revision: 1 })
+    expect(store.getSnapshot().state?.meals).toHaveLength(1)
+  })
+
+  it.each(['GET', 'POST'])('drops all household content when a %s finds access revoked', async (method) => {
+    const server = fakeServer(withMeal(createEmptyAppState(), 'meal'))
+    const store = await open(server)
+    server.next = () => Response.json({}, { status: 403 })
+    if (method === 'GET') await store.refresh()
+    else { edit(store, (state) => withMeal(state, 'new')); await settled(store) }
+
+    const { access, state, draft, base } = store.getSnapshot()
+    expect({ access, state, draft, base }).toEqual({ access: 'revoked', state: undefined, draft: undefined, base: undefined })
+  })
+
+  it('keeps the draft through an expired sign-in and saves it with the renewed token', async () => {
+    const server = fakeServer()
+    let token: string | null = 'token'
+    const store = await open(server, { householdId, getAccessToken: async () => token! })
+    token = null
+    edit(store, (state) => withMeal(state, 'meal'))
+    await settled(store)
+    expect(store.getSnapshot().save).toBe('signed-out')
+    token = 'renewed'
+    await store.retry()
+    expect(store.getSnapshot().save).toBe('saved')
+  })
+
+  it('treats a refusal at an unchanged revision as rejected, not as a conflict', async () => {
+    for (const status of [400, 409, 413]) {
+      const server = fakeServer()
+      const store = await open(server)
+      server.next = () => Response.json({}, { status })
+      edit(store, (state) => withMeal(state, 'meal'))
+      await settled(store)
+      expect(store.getSnapshot()).toMatchObject({ save: 'rejected', revision: 0 })
+      expect(await store.discardDraft()).toBe(true)
+      expect(store.getSnapshot().state?.meals).toEqual([])
+    }
+  })
+
+  it('checks cheaply for changes, and bumps serverVersion only when others changed something', async () => {
+    const server = fakeServer()
+    const store = await open(server)
+    const { serverVersion, state } = store.getSnapshot()
+    server.gets.length = 0
+    expect(await store.refresh()).toBe(true)
+    expect(server.gets).toHaveLength(1)
+    expect(store.getSnapshot().serverVersion).toBe(serverVersion)
+    expect(store.getSnapshot().state).toBe(state)
+
+    server.write((current) => withMeal(current, 'theirs'))
+    expect(await store.refresh()).toBe(true)
+    expect(store.getSnapshot().serverVersion).toBe(serverVersion + 1)
+    expect(store.commit(withMeal(state!, 'mine'), state!)).toEqual({ accepted: false, reason: 'stale' })
+    expect(server.posts).toHaveLength(0)
+  })
+
+  it('does not let a slow refresh overwrite an edit made meanwhile', async () => {
+    const server = fakeServer()
+    const store = await open(server)
+    let release = () => {}
+    server.next = async (_method, respond) => { await new Promise<void>((resolve) => { release = resolve }); return respond() }
+    const refreshing = store.refresh()
+    await vi.waitFor(() => expect(server.next).toBeUndefined())
+    edit(store, (state) => withMeal(state, 'mine'))
+    await settled(store)
+    release()
+    expect(await refreshing).toBe(false)
+    expect(store.getSnapshot()).toMatchObject({ save: 'saved', revision: 1 })
+    expect(store.getSnapshot().state?.meals).toHaveLength(1)
+  })
+
+  it('reports a failed check without dropping what is on screen', async () => {
+    const server = fakeServer(withMeal(createEmptyAppState(), 'meal'))
+    const store = await open(server)
+    server.next = () => { throw new TypeError('offline') }
+    expect(await store.refresh()).toBe(false)
+    expect(store.getSnapshot()).toMatchObject({ access: 'ready', save: 'saved', refreshFailed: true })
+    expect(await store.refresh()).toBe(true)
+    expect(store.getSnapshot().refreshFailed).toBe(false)
+  })
+
+  it('refuses changes the shared household cannot store, leaving the state alone', async () => {
+    const server = fakeServer(withMeal(createEmptyAppState(), 'meal'))
+    const store = await open(server)
+    const before = store.getSnapshot()
+    expect(edit(store, () => createEmptyAppState())).toEqual({ accepted: false, reason: 'removal' })
+    expect(edit(store, (state) => withMeal(state, 'blank', ' '))).toEqual({ accepted: false, reason: 'invalid' })
+    expect(edit(store, (state) => ({ ...state, recipes: [{ id: 'long', title: 'Long', ingredients: Array(80).fill('x'.repeat(500)) }] }))).toEqual({ accepted: false, reason: 'too-large' })
+    expect(edit(store, (state) => Array.from({ length: 101 }, (_, index) => `m${index}`).reduce((next, id) => withMeal(next, id), state))).toEqual({ accepted: false, reason: 'too-large' })
+    expect(store.getSnapshot()).toBe(before)
+  })
+
+  it('adds a restriction in a large library by clearing every compatibility check before saving the restriction', async () => {
+    const initial = createEmptyAppState()
+    for (let index = 0; index < 150; index += 1) initial.meals.push({ id: `meal${index}`, name: `Meal ${index}`, active: true, safetyReview: 'approved' })
+    const server = fakeServer(initial)
+    const store = await open(server)
+    edit(store, (state) => ({ ...state, household: { ...state.household, hardRestrictions: [{ id: 'nuts', label: 'Nuts' }] }, meals: state.meals.map((meal) => ({ ...meal, safetyReview: 'unknown' })) }))
+    await settled(store)
+
+    expect(store.getSnapshot().save).toBe('saved')
+    expect(server.posts.map((post) => post.changes.length)).toEqual([100, 51])
+    expect(server.posts[0].changes.every((change) => change.kind === 'meal')).toBe(true)
+    expect(server.state().household.hardRestrictions).toHaveLength(1)
+  })
+
+  it('gives shopping items ids the records API accepts', async () => {
+    const initial = withMeal(createEmptyAppState(), 'soup')
+    initial.plans.push({ id: 'plan', confirmed: true, slots: [{ id: 'slot', date: '2026-08-17', mealId: 'soup' }] })
+    const server = fakeServer(initial)
+    const store = await open(server)
+    edit(store, (state) => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, shopping: { confirmedAt: '2026-08-17T12:00:00.000Z', partial: false, skippedIncompleteMealIds: [], items: [{ id: 'slot:0', label: 'Beans', sourceLines: ['Beans'], sourceSlotIds: ['slot'], mealIds: ['soup'], perishable: false, availability: 'available' as const }] } })) }))
+    await settled(store)
+    expect(server.posts[0].changes.find((change) => change.kind === 'shopping-item')).toMatchObject({ id: 'slot_0', value: { id: 'slot_0' } })
+    expect(store.getSnapshot().state).toEqual(server.state())
+  })
+})
