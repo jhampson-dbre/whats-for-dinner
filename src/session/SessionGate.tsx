@@ -9,6 +9,8 @@ type State = { notice?: string } & (
 )
 
 const ended = 'You’ve been signed out.'
+// Auth returns a failed emailed link here with the reason in the URL fragment.
+const deadLink = () => new URLSearchParams(window.location.hash.slice(1)).has('error') ? 'That sign-in link has expired or was already used. Send a new one.' : undefined
 const unreachable = 'Can’t connect. Check the internet connection and try again.'
 
 export default function SessionGate({ children }: { children: ReactNode }) {
@@ -29,12 +31,12 @@ function Gate({ auth, children }: { auth: NonNullable<typeof supabase>['auth']; 
       next = household ? { status: 'ready', household } : { status: 'no-household' }
     } catch (error) {
       next = error instanceof SessionError && error.kind === 'signed-out'
-        ? { status: 'signed-out', notice: error.ended ? ended : undefined } : { status: 'offline' }
+        ? { status: 'signed-out', notice: error.ended ? ended : deadLink() } : { status: 'offline' }
     }
     if (turn !== latest.current) return
     userId.current = next.status === 'ready' ? next.household.userId : next.status === 'offline' ? userId.current ?? undefined : undefined
     // Once the app is open, a connection problem must not discard what someone is typing.
-    setState((previous) => next.status === 'offline' && previous.status === 'ready' ? { ...previous, notice: unreachable } : next)
+    setState((previous) => next.status === 'offline' && previous.status === 'ready' ? { ...previous, notice: 'Can’t connect. Check the internet connection and try again in a minute.' } : next)
   }, [])
 
   useEffect(() => {

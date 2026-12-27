@@ -22,7 +22,7 @@ An active creator can `POST` `{"action":"invite","householdId":"<uuid>","email":
 
 ## Sign-in and tablet codes
 
-Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` at build time to turn on sign-in. Both values are public. If either is missing, the app runs without sign-in and keeps its data on the device, as before. Add the app's address, with its trailing slash, to the allowed redirect URLs in Supabase Auth.
+Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` at build time to turn on sign-in. Both values are public. If either is missing, the app runs without sign-in and keeps its data on the device, as before. Signing in does not share dinner data yet: until the client uses the records API, each device still keeps its own. Add the app's address, with its trailing slash, to the allowed redirect URLs in Supabase Auth.
 
 - **Creator:** choose "Email me a sign-in link" and open the link in the same browser.
 - **Family tablet:** the creator opens Family, enters a name such as "Sam", and gets an 8-character code. Type it on the tablet under "I have a code". It works once, for 10 minutes. The tablet then stays signed in.
@@ -39,4 +39,4 @@ Shared use needs a connection: with sign-in configured, a device that starts off
 
 ## Database access
 
-The migration enables RLS and removes `anon` and `authenticated` table privileges and function execution. Only the server secret can use these tables or functions. Every API request verifies the Supabase access token with Auth; household actions check current membership. Future record endpoints must repeat that live check before each read or write and must not expose the server secret to the browser.
+The migration enables RLS and removes `anon` and `authenticated` table privileges and function execution. Only the server secret can use these tables or functions. Every API request except `redeem-tablet-code` verifies the Supabase access token with Auth; household actions check current membership. Future record endpoints must repeat that live check before each read or write and must not expose the server secret to the browser.

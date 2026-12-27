@@ -360,3 +360,12 @@ describe('household bar', () => {
     })
   })
 })
+
+it('explains an emailed link that no longer works', async () => {
+  signedOut()
+  window.history.replaceState(null, '', '/#error=access_denied&error_code=otp_expired')
+  try {
+    open()
+    expect(await screen.findByRole('alert')).toHaveTextContent('That sign-in link has expired or was already used.')
+  } finally { window.history.replaceState(null, '', '/') }
+})

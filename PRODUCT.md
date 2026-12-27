@@ -41,7 +41,7 @@ It is not a recipe-discovery or chat-first product. Variety and learning serve t
 
 ### Current implementation and release target
 
-The current frontend is a browser-local household prototype. Household access, bounded record APIs, and operator backup/restore are implemented backend foundations; the frontend does not yet connect to those capabilities. Their presence does not establish a deployed or launch-ready shared app.
+The current frontend is a browser-local household prototype. Household access, bounded record APIs, and operator backup/restore are implemented backend foundations; the frontend has optional household sign-in but does not yet use the shared records. Their presence does not establish a deployed or launch-ready shared app.
 
 The agreed release target is a small invited cohort using the shared app across devices. Production households start empty; no pilot-data migration or import is planned. Verified signup may be open, but household access requires an email-bound invitation, or a one-time tablet code that the household creator issues for a named family member. Shared use is online only.
 
