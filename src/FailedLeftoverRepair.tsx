@@ -2,13 +2,11 @@ import { useEffect, useRef, useState, type RefObject } from 'react'
 import { effectiveCapacity } from './domain/weeklyPlan'
 import { failedLeftoverOptions, otherLeftoverDinners, previewFailedLeftover, type FailedLeftover, type FailedLeftoverPreview, type FailedLeftoverChoice, type FutureBatch, type Replacement, type ReplacementOptions } from './domain/failedLeftovers'
 import type { AppStateV4 } from './state/schema'
+import { fullDate, weekday } from './ui/dates'
 
 export type ReadyRepair = { choice: FailedLeftoverChoice; perishableAcknowledged: boolean } | undefined
 type TakeoutContext = Extract<Replacement, { kind: 'takeout' }>['takeoutContext']
 
-const format = (date: string, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(new Date(`${date}T00:00:00Z`))
-const weekday = (date: string) => format(date, { weekday: 'long' })
-const fullDate = (date: string) => format(date, { weekday: 'long', month: 'long', day: 'numeric' })
 
 function tryPreview(...input: Parameters<typeof previewFailedLeftover>): FailedLeftoverPreview | string {
   try { return previewFailedLeftover(...input) } catch (error) { return error instanceof Error ? error.message : 'That repair is no longer valid.' }
@@ -92,7 +90,7 @@ export function FailedLeftoverRepair({ state, failure, today, focusHeading, read
     const chosen = item?.kind === 'meal' ? state.meals.find((candidate) => candidate.id === item.mealId) : undefined
     return chosen && !state.recipes.some((entry) => (entry.mealId === chosen.id || chosen.recipeIds?.includes(entry.id)) && entry.ingredients?.length) ? [chosen.name] : []
   })
-  const { added, removed, changed, manual, alreadyShopped } = preview?.groceries ?? { added: [], removed: [], changed: [], manual: [], alreadyShopped: false }
+  const { added, removed, changed, manual } = preview?.groceries ?? { added: [], removed: [], changed: [], manual: [] }
 
   return <section aria-labelledby="failed-leftovers-heading" className="failed-leftovers">
     <h2 id="failed-leftovers-heading" ref={heading} tabIndex={-1}>Replace {day}’s leftovers</h2>
@@ -130,12 +128,11 @@ export function FailedLeftoverRepair({ state, failure, today, focusHeading, read
         {manual.map((item, index) => <li key={`manual-${index}`}>Adjust {item} by hand</li>)}
         {noIngredients.map((name, index) => <li key={`check-${index}`}>{name} has no ingredient list, so check what it needs</li>)}
       </ul>
-      {alreadyShopped && <p>Shopping is already recorded, so some of these won’t appear on that list.</p>}
       <p>{weekday(source.date)}’s dinner and its feedback stay as recorded.</p>
       {preview.perishable.length > 0 && <label><input type="checkbox" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} /> Some fresh food you already bought may not be used: {preview.perishable.join(', ')}. Change the plan anyway.</label>}
     </>}
     <p className="actions">
-      <button disabled={!canSave} onClick={onConfirm}>{others.length > 0 ? 'Save all choices' : 'Save both choices'}</button>
+      <button className="primary" disabled={!canSave} onClick={onConfirm}>{others.length > 0 ? 'Save all choices' : 'Save both choices'}</button>
       <button onClick={onClose}>Decide later</button>
       <button onClick={onCorrect}>There were enough leftovers</button>
     </p>

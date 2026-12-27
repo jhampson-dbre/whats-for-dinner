@@ -19,6 +19,7 @@ import records from '../api/records'
 import App from '../src/App'
 import SessionGate from '../src/session/SessionGate'
 import { createSharedHousehold } from '../src/state/sharedHousehold'
+import { go } from '../src/test/screens'
 
 const householdId = '31a95af5-89dc-4858-9546-5c039852f63a'
 const cook = '11111111-1111-4111-8111-111111111111'
@@ -36,7 +37,7 @@ beforeEach(async () => {
   vi.stubEnv('SUPABASE_SECRET_KEY', 'server-key')
   db = new PGlite()
   await db.exec('create role anon; create role authenticated; create role service_role; create schema auth; create table auth.users (id uuid primary key)')
-  for (const name of ['20260927000000_household_access.sql', '20260927000001_household_records.sql', '20261227000000_tablet_codes.sql']) await db.exec(await readFile(resolve('supabase/migrations', name), 'utf8'))
+  for (const name of ['20260927000000_household_access.sql', '20260927000001_household_records.sql', '20260927000002_household_backup.sql', '20261227000000_tablet_codes.sql', '20261227000001_shopping_trips.sql']) await db.exec(await readFile(resolve('supabase/migrations', name), 'utf8'))
   await db.query('insert into public.households(id) values ($1)', [householdId])
   await db.query('insert into auth.users(id) values ($1), ($2)', [cook, sam])
   await db.query("insert into public.household_memberships(household_id,user_id,email,role,member_name) values ($1,$2,'cook@example.com','creator',null), ($1,$3,'tablet-1@tablet.invalid','member','Sam')", [householdId, cook, sam])
@@ -77,7 +78,9 @@ it('loads the shared household on a tablet signed in with a code, and shares its
   render(<SessionGate>{(household) => <App household={household} />}</SessionGate>)
   fireEvent.change(await screen.findByLabelText('Code'), { target: { value: 'abcd-2345' } })
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
-  fireEvent.change(await screen.findByLabelText('Meal name Lentil soup', undefined, slow), { target: { value: 'Tomato soup' } })
+  await screen.findByRole('navigation', { name: 'Main' }, slow)
+  go('Recipes')
+  fireEvent.change(screen.getByLabelText('Meal name Lentil soup'), { target: { value: 'Tomato soup' } })
   await screen.findByText('Saved for your household.', undefined, slow)
 
   await creator.refresh()

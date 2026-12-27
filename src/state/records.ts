@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { appStateV4Schema, type AppStateV4 } from './schema'
 
-export const recordKinds = ['settings', 'meal', 'recipe', 'plan', 'slot', 'shopping-item', 'repair', 'outcome', 'leftover-lot'] as const
+export const recordKinds = ['settings', 'meal', 'recipe', 'plan', 'slot', 'shopping-item', 'shopping-trip', 'repair', 'outcome', 'leftover-lot'] as const
 export type RecordKind = typeof recordKinds[number]
 export type RecordChange = { kind: RecordKind; id: string; planId?: string; position?: number; value: unknown }
 
@@ -21,7 +21,7 @@ const sharedStateSchema = appStateV4Schema.safeExtend({
   recipes: z.array(appStateV4Schema.shape.recipes.element),
   plans: z.array(plan.safeExtend({
     repairRevisions: z.array(plan.shape.repairRevisions.unwrap().element).optional(),
-    shopping: shopping.safeExtend({ items: z.array(shopping.shape.items.element) }).optional(),
+    shopping: shopping.safeExtend({ items: z.array(shopping.shape.items.element), trips: z.array(shopping.shape.trips.unwrap().element).optional() }).optional(),
   })),
   leftoverLots: z.array(appStateV4Schema.shape.leftoverLots.element),
   outcomes: z.array(appStateV4Schema.shape.outcomes.element),
@@ -31,22 +31,17 @@ export function validSharedState(state: AppStateV4): boolean {
   return sharedStateSchema.safeParse(state).success
 }
 
-/** Grocery ids contain ":", which record ids do not allow. */
-export function withRecordIds(state: AppStateV4): AppStateV4 {
-  if (!state.plans.some((plan) => plan.shopping?.items.some((item) => item.id?.includes(':')))) return state
-  return { ...state, plans: state.plans.map((plan) => plan.shopping ? { ...plan, shopping: { ...plan.shopping, items: plan.shopping.items.map((item) => ({ ...item, id: item.id?.replaceAll(':', '_') })) } } : plan) }
-}
-
 export function toRecords(state: AppStateV4): Map<string, RecordChange> {
   const rows: RecordChange[] = [{ kind: 'settings', id: 'settings', value: state.household }]
   const add = (kind: RecordKind, values: Array<{ id?: string }>, planId?: string) => values.forEach((value, position) => rows.push({ kind, id: value.id ?? '', ...(planId !== undefined && { planId, position }), value }))
   add('meal', state.meals)
   add('recipe', state.recipes)
   for (const { slots, repairRevisions, shopping, ...header } of state.plans) {
-    const { items, ...evidence } = shopping ?? { items: [] }
+    const { items, trips, ...evidence } = shopping ?? { items: [] }
     rows.push({ kind: 'plan', id: header.id, value: { ...header, ...(shopping && { shopping: evidence }) } })
     add('slot', slots, header.id)
     add('shopping-item', items, header.id)
+    add('shopping-trip', trips ?? [], header.id)
     add('repair', repairRevisions ?? [], header.id)
   }
   add('leftover-lot', state.leftoverLots)
@@ -62,10 +57,11 @@ export function fromRecords(rows: RecordChange[]): AppStateV4 {
   const plans = values('plan').map((value) => {
     const header = value as { id: string; shopping?: object }
     const repairRevisions = values('repair', header.id)
+    const trips = values('shopping-trip', header.id)
     return {
       ...header, slots: values('slot', header.id),
       ...(repairRevisions.length && { repairRevisions }),
-      ...(header.shopping && { shopping: { ...header.shopping, items: values('shopping-item', header.id) } }),
+      ...(header.shopping && { shopping: { ...header.shopping, items: values('shopping-item', header.id), ...(trips.length && { trips }) } }),
     }
   })
   return sharedStateSchema.parse({
@@ -96,16 +92,25 @@ function clearsSafetyReview(before: Map<string, RecordChange>, row: RecordChange
     && same({ ...(prior!.value as object), safetyReview: 'unknown' }, row.value)
 }
 
+/** List items mean nothing more than what they say, so a long list may be saved ahead of the trip that refers to it. */
+function startsShoppingList(before: Map<string, RecordChange>, row: RecordChange): boolean {
+  const prior = before.get(recordKey(row))?.value as { shopping?: unknown } | undefined
+  return row.kind === 'shopping-item' || (row.kind === 'plan' && Boolean(prior) && !prior!.shopping
+    && same({ ...prior, shopping: undefined }, { ...(row.value as object), shopping: undefined }))
+}
+
+const mayGoFirst = (before: Map<string, RecordChange>, row: RecordChange) => clearsSafetyReview(before, row) || startsShoppingList(before, row)
+
 const fits = (changes: RecordChange[]) => changes.length <= maxChanges && bytes(changes) <= maxBatchBytes
 
 /**
- * The next write. A changeset is atomic, except that clearing more compatibility checks than
- * one write holds goes first, so a new restriction is never saved beside an old approval.
+ * The next write. A changeset is atomic, except that what one write cannot hold goes first when it is safe
+ * alone: cleared compatibility checks, so a new restriction is never saved beside an old approval, and list items.
  */
 export function nextBatch(before: Map<string, RecordChange>, changes: RecordChange[]): RecordChange[] {
   if (fits(changes)) return changes
   const batch: RecordChange[] = []
-  for (const row of changes.filter((change) => clearsSafetyReview(before, change))) {
+  for (const row of changes.filter((change) => mayGoFirst(before, change))) {
     if (!fits([...batch, row])) break
     batch.push(row)
   }
@@ -113,5 +118,5 @@ export function nextBatch(before: Map<string, RecordChange>, changes: RecordChan
 }
 
 export function canSave(before: Map<string, RecordChange>, changes: RecordChange[]): boolean {
-  return changes.every((row) => bytes(row.value) <= maxRecordBytes) && (fits(changes) || fits(changes.filter((row) => !clearsSafetyReview(before, row))))
+  return changes.every((row) => bytes(row.value) <= maxRecordBytes) && (fits(changes) || fits(changes.filter((row) => !mayGoFirst(before, row))))
 }

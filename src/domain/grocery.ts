@@ -27,22 +27,23 @@ export function recipeUsesUnavailableIngredient(recipe: { ingredients?: string[]
   return recipe?.ingredients?.some((line) => unavailable.has(normalizedIngredientLine(line))) ?? false
 }
 
-export function unavailableShoppingTargets(state: GroceryState, planId: string, item: { availability: string; sourceLines: string[]; sourceSlotIds?: string[] }): string[] {
-  if (item.availability !== 'unavailable') return []
-  const plan = state.plans.find((candidate) => candidate.id === planId && candidate.confirmed)
-  if (!plan) return []
-  const recipeFor = (slot: Slot) => state.recipes.find((recipe) => recipe.id === slot.recipeId) ?? state.recipes.find((recipe) => recipe.mealId === slot.mealId)
-  const matches = (slot: Slot, line: string) => !slot.dinnerReadyAt && recipeFor(slot)?.ingredients?.some((ingredient) => normalizedIngredientLine(ingredient) === normalizedIngredientLine(line))
-  const aligned = item.sourceSlotIds?.length === item.sourceLines.length && item.sourceSlotIds.every((id, index) => {
-    const slot = plan.slots.find((candidate) => candidate.id === id)
-    return Boolean(slot && matches(slot, item.sourceLines[index]))
-  })
-  if (aligned) return [...new Set(item.sourceSlotIds)]
-  return plan.slots.filter((slot) => item.sourceLines.some((line) => matches(slot, line))).map((slot) => slot.id)
+function plural(unit: string, quantity: number): string {
+  return quantity === 1 || ['tbsp', 'tsp', 'oz'].includes(unit) ? unit : `${unit}s`
 }
 
-function plural(unit: string, quantity: number): string {
-  return quantity === 1 ? unit : unit === 'tbsp' ? 'tbsp' : `${unit}s`
+/** One label for amounts of the same ingredient. Amounts that cannot be read are not added. */
+export function combinedLabel(labels: string[]): string {
+  const values = labels.map(parsed)
+  const [first] = values
+  if (labels.length === 1 || !first || values.some((value) => !value)) return labels[0]
+  const quantity = Number(values.reduce((total, value) => total + value!.quantity, 0).toFixed(10))
+  return `${quantity} ${plural(first.unit, quantity)} ${first.ingredient}`
+}
+
+/** Whether one amount is more than another. Amounts that cannot be read are not compared. */
+export function exceeds(label: string, other: string): boolean {
+  const [value, limit] = [parsed(label), parsed(other)]
+  return Boolean(value && limit && value.quantity > limit.quantity)
 }
 
 /** The line at a larger batch size, or undefined when its amount cannot be read. */

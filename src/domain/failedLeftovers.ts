@@ -1,3 +1,4 @@
+import { freshFoodFor } from './shoppingList'
 import type { AppStateV4 } from '../state/schema'
 import { batchMultiplier, batchReason, buildGroceryList, normalizedIngredientLine, scaledIngredientLine, type GroceryItem } from './grocery'
 import { correctedOutcomes } from './outcomes'
@@ -23,7 +24,7 @@ export type FailedLeftoverOptions = ReplacementOptions & { future: FutureBatch[]
 /** `past` is a dinner nobody recorded on a day that has gone by. */
 export type OtherLeftoverDinner = { planId: string; slotId: string; date: string; past: boolean; options: ReplacementOptions; replacement?: Replacement }
 export type FailedLeftoverPreview = {
-  groceries: { added: string[]; removed: string[]; changed: Array<{ before: string; after: string }>; manual: string[]; alreadyShopped: boolean }
+  groceries: { added: string[]; removed: string[]; changed: Array<{ before: string; after: string }>; manual: string[] }
   /** Amounts the next time the source recipe is cooked. No `after` means adjust by hand. */
   batch: Array<{ before: string; after?: string }>
   perishable: string[]
@@ -210,11 +211,9 @@ function groceryChanges(before: AppStateV4, after: AppStateV4, since: string): F
   const beforeItems = remainingGroceries(before, since)
   const afterItems = remainingGroceries(after, since)
   const [was, now] = [group(beforeItems), group(afterItems)]
-  const changes: FailedLeftoverPreview['groceries'] = { added: [], removed: [], changed: [], manual: [], alreadyShopped: false }
-  const shopped = new Set(before.plans.filter((plan) => plan.shopping).map((plan) => plan.id))
+  const changes: FailedLeftoverPreview['groceries'] = { added: [], removed: [], changed: [], manual: [] }
   for (const key of new Set([...was.keys(), ...now.keys()])) {
     const [old, next] = [was.get(key) ?? [], now.get(key) ?? []]
-    if (next.length && shopped.has(key.split('/')[0]) && (next.length > old.length || next.length === 1 && old[0] !== next[0])) changes.alreadyShopped = true
     if (old.length === 1 && next.length === 1) { if (old[0] !== next[0]) changes.changed.push({ before: old[0], after: next[0] }) }
     else if (next.length > old.length) changes.added.push(...next.slice(old.length))
     else changes.removed.push(...old.slice(next.length))
@@ -229,7 +228,7 @@ function shrunkPerishables(before: AppStateV4, after: AppStateV4, since: string)
   const shrunk = new Set(before.recipes.filter((recipe) => recipe.leftoverQuantityMultiplier && !after.recipes.find((item) => item.id === recipe.id)?.leftoverQuantityMultiplier).map((recipe) => recipe.id))
   return before.plans.filter((plan) => plan.confirmed).flatMap((plan) => {
     const slots = plan.slots.filter((slot) => slot.date >= since && isUncooked(slot) && !isLeftovers(slot) && slot.recipeId && shrunk.has(slot.recipeId))
-    return plan.shopping?.items.filter((item) => item.perishable && item.availability === 'available' && slots.some((slot) => item.sourceSlotIds ? item.sourceSlotIds.includes(slot.id) : slot.mealId && item.mealIds.includes(slot.mealId))).map((item) => item.label) ?? []
+    return [...new Set(freshFoodFor(before, plan).filter((food) => slots.some((slot) => slot.id === food.slotId)).map((food) => food.item))].map((item) => item.label)
   })
 }
 

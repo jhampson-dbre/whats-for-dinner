@@ -4,6 +4,7 @@ import App from './App'
 import { changedRecords, fromRecords, toRecords } from './state/records'
 import type { AppStateV4 } from './state/schema'
 import { APP_STATE_STORAGE_KEY, createEmptyAppState } from './state/storage'
+import { changeDinner, go, openDinner } from './test/screens'
 
 const household = { householdId: '31a95af5-89dc-4858-9546-5c039852f63a', getAccessToken: async () => 'token' }
 
@@ -54,9 +55,7 @@ const focus = () => act(async () => { window.dispatchEvent(new Event('focus')) }
 const ready = () => screen.findByText('Saved for your household.')
 
 async function openRepair(recovery = 'Soup') {
-  fireEvent.change(screen.getByLabelText('Plan to repair'), { target: { value: 'plan' } })
-  fireEvent.change(screen.getByLabelText('Date to repair'), { target: { value: 'one' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Plans changed' }))
+  changeDinner('one')
   fireEvent.click(screen.getByRole('button', { name: `Use recovery ${recovery}` }))
   await screen.findByText(/Repair preview/)
 }
@@ -71,9 +70,12 @@ describe('shared household app', () => {
     render(<App household={household} />)
     expect(screen.getByRole('status')).toHaveTextContent('Loading your household')
     await ready()
+    go('Recipes')
     expect(screen.queryByLabelText('Meal name Pilot meal')).not.toBeInTheDocument()
+    go('Household')
     expect(screen.queryByText('Import backup')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reset data' })).not.toBeInTheDocument()
+    go('Recipes')
 
     fireEvent.change(screen.getByLabelText('Meal name'), { target: { value: 'Curry' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add meal' }))
@@ -88,14 +90,15 @@ describe('shared household app', () => {
     const server = serve(library())
     render(<App household={household} />)
     await ready()
+    go('Plan')
     fireEvent.click(screen.getByRole('button', { name: 'Preview weekly plan' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm weekly plan' }))
     expect(await screen.findByText('Weekly plan confirmed.')).toBeInTheDocument()
     expect(server.state().plans[0].slots).toHaveLength(7)
 
-    fireEvent.change(screen.getByLabelText('Plan for shopping'), { target: { value: server.state().plans[0].id } })
-    fireEvent.click(screen.getByRole('button', { name: 'Shopping done' }))
-    expect(await screen.findByText('Shopping completion recorded.')).toBeInTheDocument()
+    go('Shop')
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm shopping trip' }))
+    expect(await screen.findByText(/^Trip 1 is recorded\./)).toBeInTheDocument()
     expect(server.state().plans[0].shopping?.items.length).toBeGreaterThan(0)
   })
 
@@ -103,6 +106,7 @@ describe('shared household app', () => {
     const server = serve(library())
     render(<App household={household} />)
     await ready()
+    go('Plan')
     fireEvent.click(screen.getByRole('button', { name: 'Preview weekly plan' }))
     expect(screen.getByText('Weekly plan preview')).toBeInTheDocument()
     await focus()
@@ -111,8 +115,9 @@ describe('shared household app', () => {
     server.write(rename('tacos', 'Fish tacos'))
     await focus()
     await waitFor(() => expect(screen.queryByText('Weekly plan preview')).not.toBeInTheDocument())
-    expect(screen.getByLabelText('Meal name Fish tacos')).toBeInTheDocument()
     expect(screen.getByText(/Your household changed/)).toBeInTheDocument()
+    go('Recipes')
+    expect(screen.getByLabelText('Meal name Fish tacos')).toBeInTheDocument()
   })
 
   it('checks before confirming, so a stale repair is never applied', async () => {
@@ -154,6 +159,7 @@ describe('shared household app', () => {
     const server = serve(shortfall())
     render(<App household={household} />)
     await ready()
+    go('Plan')
     choose()
     server.write(rename('soup', 'Lentil soup'))
     fireEvent.click(screen.getByRole('button', { name: 'Save both choices' }))
@@ -171,6 +177,7 @@ describe('shared household app', () => {
     const server = serve(shortfall())
     render(<App household={household} />)
     await ready()
+    go('Plan')
     server.write((state) => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, slots: plan.slots.map((slot) => slot.id === 'two' ? { id: 'two', date: slot.date, mealId: 'soup', recipeId: 'soup-recipe' } : slot) })) }))
     await focus()
     await waitFor(() => expect(screen.queryByRole('heading', { name: 'Replace Tuesday’s leftovers' })).not.toBeInTheDocument())
@@ -180,6 +187,7 @@ describe('shared household app', () => {
     const server = serve(shortfall())
     render(<App household={household} />)
     await ready()
+    go('Plan')
     choose()
     fireEvent.click(screen.getByRole('button', { name: 'Save both choices' }))
     fireEvent.change(screen.getByLabelText('New dinner for Tuesday'), { target: { value: 'meal:tacos' } })
@@ -202,9 +210,10 @@ describe('shared household app', () => {
     const server = serve(twoShortfalls())
     render(<App household={household} />)
     await ready()
+    go('Plan')
     expect(save()).toBeEnabled()
     fireEvent.click(save())
-    fireEvent.click(screen.getAllByRole('button', { name: 'Replace missing leftovers' })[1])
+    changeDinner('two')
     expect(await screen.findByText(nothingSaved)).toBeInTheDocument()
     expect(server.writes).toBe(0)
     fireEvent.click(save())
@@ -212,14 +221,15 @@ describe('shared household app', () => {
     expect(server.writes).toBe(1)
   })
 
-  it.each([['the same dinner', 0], ['another dinner', 1]])('does not save a leftover review of %s reopened after deciding later during the check', async (_, index) => {
+  it.each([['the same dinner', 'two'], ['another dinner', 'four']])('does not save a leftover review of %s reopened after deciding later during the check', async (_, slotId) => {
     const server = serve(twoShortfalls())
     render(<App household={household} />)
     await ready()
-    const later = (row: number) => { fireEvent.click(screen.getByRole('button', { name: 'Decide later' })); fireEvent.click(screen.getAllByRole('button', { name: 'Replace missing leftovers' })[row]) }
-    later(0)
+    const later = (slotId: string) => { fireEvent.click(screen.getByRole('button', { name: 'Decide later' })); changeDinner(slotId) }
+    go('Plan')
+    later('two')
     fireEvent.click(save())
-    later(index)
+    later(slotId)
     expect(await screen.findByText(nothingSaved)).toBeInTheDocument()
     expect(server.writes).toBe(0)
   })
@@ -232,8 +242,11 @@ describe('shared household app', () => {
     let release = () => {}
     const held = new Promise<void>((resolve) => { release = resolve })
     vi.stubGlobal('fetch', async (input: string, init: RequestInit) => { if (init.method === 'POST') await held; return fetchNow(input, init) })
+    go('Recipes')
     fireEvent.change(screen.getByLabelText('Meal name Soup'), { target: { value: 'Stew' } })
+    go('Plan')
     fireEvent.click(save())
+    go('Recipes')
     fireEvent.change(screen.getByLabelText('Meal name Tacos'), { target: { value: 'Fish tacos' } })
     await act(async () => { release() })
     expect(await screen.findByText(nothingSaved)).toBeInTheDocument()
@@ -248,10 +261,9 @@ describe('shared household app', () => {
     const server = serve(state)
     render(<App household={household} />)
     await ready()
+    go('Plan')
     fireEvent.click(screen.getByRole('button', { name: 'Decide later' }))
-    fireEvent.change(screen.getByLabelText('Plan to repair'), { target: { value: 'plan' } })
-    fireEvent.change(screen.getByLabelText('Date to repair'), { target: { value: 'six' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Plans changed' }))
+    changeDinner('six')
     server.write(rename('soup', 'Lentil soup'))
     await focus()
     expect(await screen.findByText(/Your household changed/)).toBeInTheDocument()
@@ -263,6 +275,7 @@ describe('shared household app', () => {
     const server = serve(shortfall())
     render(<App household={household} />)
     await ready()
+    go('Plan')
     choose()
     const fetchNow = fetch
     vi.stubGlobal('fetch', async (input: string, init: RequestInit) => init.method === 'POST' ? Response.json({}, { status: 400 }) : fetchNow(input, init))
@@ -278,6 +291,7 @@ describe('shared household app', () => {
     const server = serve(shortfall())
     render(<App household={household} />)
     await ready()
+    go('Plan')
     choose()
     server.fail = () => 503
     fireEvent.click(screen.getByRole('button', { name: 'Save both choices' }))
@@ -299,30 +313,32 @@ describe('shared household app', () => {
     expect(screen.getByText(/Repair preview/)).toBeInTheDocument()
   })
 
-  it('keeps shopping ticks through an unrelated change and drops them when the list changed', async () => {
+  it('saves each shopping check, and keeps it for the lines someone else did not change', async () => {
     const server = serve(planned())
     render(<App household={household} />)
     await ready()
-    fireEvent.change(screen.getByLabelText('Plan for shopping'), { target: { value: 'plan' } })
-    fireEvent.click(screen.getByLabelText('Unavailable 1 cup tacos base'))
-    server.write(rename('soup', 'Lentil soup'))
+    go('Shop')
+    fireEvent.click(screen.getByLabelText('1 cup tacos base'))
+    await ready()
+    fireEvent.click(screen.getByLabelText('1 cup pasta base'))
+    await ready()
+    expect(server.writes).toBe(2)
+    server.write((state) => ({ ...state, recipes: state.recipes.map((recipe) => recipe.id === 'pasta-recipe' ? { ...recipe, ingredients: ['2 cups pasta sauce'] } : recipe) }))
     await focus()
-    await screen.findByLabelText('Meal name Lentil soup')
-    expect(screen.getByLabelText('Unavailable 1 cup tacos base')).toBeChecked()
-
-    server.write((state) => ({ ...state, recipes: state.recipes.map((recipe) => recipe.id === 'pasta-recipe' ? { ...recipe, ingredients: ['2 cups pasta base'] } : recipe) }))
-    await focus()
-    await screen.findByLabelText('Unavailable 2 cups pasta base')
-    expect(screen.getByLabelText('Unavailable 1 cup tacos base')).not.toBeChecked()
+    expect(await screen.findByLabelText('2 cups pasta sauce')).not.toBeChecked()
+    expect(screen.getByLabelText('1 cup tacos base')).toBeChecked()
   })
 
   it('says a change is unsaved, keeps it, and saves it on retry', async () => {
     const server = serve(planned())
     render(<App household={household} />)
     await ready()
+    openDinner('one')
     server.fail = (method) => method === 'POST' ? 500 : undefined
     fireEvent.click(screen.getByRole('button', { name: 'Start cooking Tacos' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Your last change is not saved yet')
+    fireEvent.click(screen.getByRole('button', { name: 'Dinner’s ready Tacos' }))
+    expect(screen.getByRole('alert')).toHaveFocus()
     server.fail = undefined
     fireEvent.click(screen.getByRole('button', { name: 'Try saving again' }))
     await ready()
@@ -333,6 +349,7 @@ describe('shared household app', () => {
     const server = serve(planned())
     render(<App household={household} />)
     await ready()
+    go('Recipes')
     server.write(rename('tacos', 'Fish tacos'))
     fireEvent.change(screen.getByLabelText('Meal name Tacos'), { target: { value: 'Bean tacos' } })
     const alert = await screen.findByRole('alert')
@@ -351,9 +368,11 @@ describe('shared household app', () => {
     const server = serve(planned())
     render(<App household={household} />)
     await ready()
+    go('Household')
     fireEvent.change(screen.getByLabelText('Hard restriction'), { target: { value: 'Nuts' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
     await ready()
+    openDinner('one')
     expect(screen.getByRole('button', { name: 'Start cooking Tacos' })).toBeDisabled()
     server.write((state) => ({ ...state, meals: state.meals.map((meal) => ({ ...meal, safetyReview: 'approved' })) }))
     await focus()
@@ -364,10 +383,12 @@ describe('shared household app', () => {
     const server = serve(library())
     render(<App household={household} />)
     await ready()
+    go('Recipes')
     server.fail = (method) => method === 'POST' ? 500 : undefined
     fireEvent.change(screen.getByLabelText('Meal name Soup'), { target: { value: 'Stew' } })
     await screen.findByText(/Your last change is not saved yet/)
-    for (const [label, value, button] of [['Diner name', 'Ben', 'Add diner'], ['Hard restriction', 'Peanuts', 'Add restriction'], ['Meal name', 'Curry', 'Add meal']]) {
+    for (const [screenName, label, value, button] of [['Recipes', 'Meal name', 'Curry', 'Add meal'], ['Household', 'Diner name', 'Ben', 'Add diner'], ['Household', 'Hard restriction', 'Peanuts', 'Add restriction']] as const) {
+      go(screenName)
       const input = screen.getByLabelText(label)
       fireEvent.change(input, { target: { value } })
       input.focus()
@@ -403,6 +424,7 @@ describe('shared household app', () => {
     const waiting: (() => void)[] = []
     vi.stubGlobal('fetch', async (input: string, init: RequestInit) => { await new Promise<void>((resolve) => { waiting.push(resolve) }); return fetchNow(input, init) })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm repair' }))
+    go('Recipes')
     fireEvent.change(screen.getByLabelText('Meal name Soup'), { target: { value: 'Stew' } })
     await waitFor(() => expect(waiting).toHaveLength(2))
     await act(async () => { waiting[0]() })
@@ -432,6 +454,7 @@ describe('shared household app', () => {
     const server = serve(state)
     render(<App household={household} />)
     await ready()
+    go('Plan')
     fireEvent.click(screen.getByRole('button', { name: 'Preview weekly plan' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm weekly plan' }))
     await screen.findByText('Weekly plan confirmed.')

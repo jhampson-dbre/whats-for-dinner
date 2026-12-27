@@ -9,8 +9,10 @@ vi.mock('@supabase/supabase-js', () => ({ createClient }))
 
 import handler from '../api/records'
 import App from '../src/App'
+import { confirmTrip, setAvailability, shoppingHistory, shoppingList } from '../src/domain/shoppingList'
 import type { AppStateV4 } from '../src/state/schema'
 import { createSharedHousehold } from '../src/state/sharedHousehold'
+import { changeDinner, go, openDinner } from '../src/test/screens'
 
 const householdId = '31a95af5-89dc-4858-9546-5c039852f63a'
 const users = { creator: '11111111-1111-4111-8111-111111111111', member: '22222222-2222-4222-8222-222222222222' }
@@ -29,7 +31,7 @@ describe('shared household across the app, API, and database', () => {
     vi.stubEnv('SUPABASE_SECRET_KEY', 'server-only-key')
     db = new PGlite()
     await db.exec('create role anon; create role authenticated; create role service_role; create schema auth; create table auth.users (id uuid primary key)')
-    for (const name of ['20260927000000_household_access.sql', '20260927000001_household_records.sql']) await db.exec(await readFile(resolve('supabase/migrations', name), 'utf8'))
+    for (const name of ['20260927000000_household_access.sql', '20260927000001_household_records.sql', '20260927000002_household_backup.sql', '20261227000000_tablet_codes.sql', '20261227000001_shopping_trips.sql']) await db.exec(await readFile(resolve('supabase/migrations', name), 'utf8'))
     await db.query('insert into public.households(id) values ($1)', [householdId])
     for (const [role, id] of Object.entries(users)) {
       await db.query('insert into auth.users(id) values ($1)', [id])
@@ -57,6 +59,7 @@ describe('shared household across the app, API, and database', () => {
     await waitFor(() => expect(store.getSnapshot().save).not.toBe('pending'), slow)
     return store.getSnapshot().save
   }
+  const press = async (slotId: string, name: RegExp) => { openDinner(slotId); fireEvent.click(screen.getByRole('button', { name })); await saved() }
   const library = (state: AppStateV4): AppStateV4 => ({
     ...state,
     meals: ['chili', 'soup', 'pasta'].map((id) => ({ id, name: id, active: true, recipeIds: [`${id}-recipe`], ...(id === 'chili' && { plannedLeftoverDinner: true }) })),
@@ -69,29 +72,28 @@ describe('shared household across the app, API, and database', () => {
 
     render(<App household={as('creator')} />)
     await saved()
+    go('Household')
     fireEvent.change(screen.getByLabelText('Diner name'), { target: { value: 'Ava' } })
     fireEvent.click(screen.getByRole('button', { name: 'Add diner' }))
     await saved()
+    go('Plan')
     fireEvent.click(screen.getByRole('button', { name: 'Preview weekly plan' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm weekly plan' }))
     await screen.findByText('Weekly plan confirmed.', undefined, slow)
     await member.refresh()
-    const { id: planId, slots } = member.getSnapshot().state!.plans[0]
+    const { slots } = member.getSnapshot().state!.plans[0]
     expect(slots).toHaveLength(7)
     const leftovers = slots.find((slot) => slot.leftoverFromSlotId)!
     const source = slots.find((slot) => slot.id === leftovers.leftoverFromSlotId)!
 
-    fireEvent.change(screen.getByLabelText('Plan for shopping'), { target: { value: planId } })
-    fireEvent.click(screen.getByRole('button', { name: 'Shopping done' }))
-    await screen.findByText('Shopping completion recorded.', undefined, slow)
+    go('Shop')
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm shopping trip' }))
+    await screen.findByText(/^Trip 1 is recorded\./, undefined, slow)
 
-    const row = () => screen.getAllByRole('listitem').find((item) => item.textContent?.startsWith(`${source.date}: chili`))!
-    const press = (name: RegExp) => fireEvent.click([...row().querySelectorAll('button')].find((button) => name.test(button.textContent ?? ''))!)
-    press(/^Start cooking/)
-    await saved()
-    press(/^Dinner’s ready/)
-    await saved()
-    press(/^Add feedback/)
+    await press(source.id, /^Start cooking/)
+    await press(source.id, /^Dinner’s ready/)
+    await press(source.id, /^Add feedback/)
+    fireEvent.change(screen.getByLabelText('Leftover coverage'), { target: { value: 'none' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save feedback' }))
     await screen.findByText(/A later dinner needs a replacement/, undefined, slow)
     fireEvent.change(screen.getByLabelText(/^New dinner for/), { target: { value: 'meal:soup' } })
@@ -135,6 +137,7 @@ describe('shared household across the app, API, and database', () => {
     }))).toBe('saved')
     render(<App household={as('creator')} />)
     await saved()
+    go('Plan')
     fireEvent.click(screen.getByLabelText('Stop planning leftovers from it'))
     fireEvent.change(screen.getByLabelText('New dinner for Tuesday'), { target: { value: 'meal:soup' } })
     fireEvent.change(screen.getByLabelText(/Friday, August 21\? It wasn’t recorded/), { target: { value: 'meal:pasta' } })
@@ -142,12 +145,10 @@ describe('shared household across the app, API, and database', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save all choices' }))
     await screen.findByText('All choices saved. The dinners are replaced.', undefined, slow)
 
-    const row = (date: string) => screen.getAllByRole('listitem').find((item) => item.textContent?.startsWith(`${date}: `) && item.querySelector('button'))!
-    const press = async (date: string, name: RegExp) => { fireEvent.click([...row(date).querySelectorAll('button')].find((button) => name.test(button.textContent ?? ''))!); await saved() }
-    await press('2026-08-14', /^Start cooking/)
-    await press('2026-08-20', /^Start cooking/)
-    await press('2026-08-21', /^Start cooking/)
-    await press('2026-08-22', /^Dinner’s ready/)
+    await press('old', /^Start cooking/)
+    await press('thu', /^Start cooking/)
+    await press('fri', /^Start cooking/)
+    await press('sat', /^Dinner’s ready/)
     await member.refresh()
     const shared = member.getSnapshot().state!
     const slot = (id: string) => shared.plans[0].slots.find((item) => item.id === id)!
@@ -165,29 +166,22 @@ describe('shared household across the app, API, and database', () => {
     expect(await edit(member, week)).toBe('saved')
     render(<App household={as('creator')} />)
     await saved()
-    const dinner = (date: string) => screen.getAllByRole('listitem').find((item) => item.textContent?.startsWith(`${date}:`))!
-    const press = async (date: string, name: RegExp) => { fireEvent.click([...dinner(date).querySelectorAll('button')].find((button) => name.test(button.textContent ?? ''))!); await saved() }
-    await press('2026-08-17', /^Start cooking/)
-    await press('2026-08-17', /^Dinner’s ready/)
-    await press('2026-08-17', /^Add feedback/)
+    await press('one', /^Start cooking/)
+    await press('one', /^Dinner’s ready/)
+    await press('one', /^Add feedback/)
     fireEvent.change(screen.getByLabelText('Leftover coverage'), { target: { value: 'more-than-one' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save feedback' }))
     await screen.findByText('Dinner feedback recorded.', undefined, slow)
 
-    const repair = (slotId: string) => {
-      fireEvent.change(screen.getByLabelText('Plan to repair'), { target: { value: 'plan' } })
-      fireEvent.change(screen.getByLabelText('Date to repair'), { target: { value: slotId } })
-      fireEvent.click(screen.getByRole('button', { name: 'Plans changed' }))
-    }
-    repair('three')
+    changeDinner('three')
     fireEvent.click(screen.getByRole('button', { name: 'Use confirmed leftovers' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm repair' }))
     await screen.findByText('Plan repair confirmed.', undefined, slow)
-    repair('four')
+    changeDinner('four')
     expect(screen.queryByRole('button', { name: 'Use confirmed leftovers' })).not.toBeInTheDocument()
-    await press('2026-08-19', /^Dinner’s ready/)
+    await press('three', /^Dinner’s ready/)
 
-    repair('four')
+    changeDinner('four')
     await member.refresh()
     const slot = member.getSnapshot().state!.plans[0].slots[2]
     expect(slot).toMatchObject({ mealId: 'chili', leftoverLotIds: [expect.any(String)], dinnerReadyAt: expect.any(String) })
@@ -200,9 +194,7 @@ describe('shared household across the app, API, and database', () => {
     render(<App household={as('creator')} />)
     await saved()
     const repair = async (choice: string) => {
-      fireEvent.change(screen.getByLabelText('Plan to repair'), { target: { value: 'plan' } })
-      fireEvent.change(screen.getByLabelText('Date to repair'), { target: { value: 'three' } })
-      fireEvent.click(screen.getByRole('button', { name: 'Plans changed' }))
+      changeDinner('three')
       fireEvent.click(screen.getByRole('button', { name: choice }))
       fireEvent.click(screen.getByRole('button', { name: 'Confirm repair' }))
       await screen.findByText('Plan repair confirmed.', undefined, slow)
@@ -219,11 +211,11 @@ describe('shared household across the app, API, and database', () => {
     await edit(member, week)
     render(<App household={as('creator')} />)
     await saved()
+    go('Recipes')
     fireEvent.click(screen.getByLabelText('Plan one leftover dinner for chili'))
     expect(await screen.findByText(/still covers a planned leftover dinner/)).toBeInTheDocument()
     expect(screen.getByLabelText('Plan one leftover dinner for chili')).toBeChecked()
-    fireEvent.click(screen.getAllByRole('button', { name: 'Start cooking chili' })[0])
-    await saved()
+    await press('one', /^Start cooking/)
     await member.refresh()
     expect(member.getSnapshot().state!.plans[0].slots[0].cookingStartedAt).toBeTruthy()
   }, 90_000)
@@ -234,8 +226,10 @@ describe('shared household across the app, API, and database', () => {
     render(<App household={as('creator')} />)
     await saved()
     await edit(member, (state) => ({ ...state, meals: state.meals.map((meal) => meal.id === 'soup' ? { ...meal, name: 'lentil soup' } : meal) }))
+    go('Recipes')
     fireEvent.change(screen.getByLabelText('Meal name soup'), { target: { value: 'tomato soup' } })
     expect(await screen.findByRole('alert', undefined, slow)).toHaveTextContent('Meal: tomato soup')
+    expect(screen.getByRole('alert')).toHaveTextContent('member@example.com changed your household first')
     expect(screen.getByLabelText('Meal name lentil soup')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Use the household’s version' }))
     await saved()
@@ -243,6 +237,27 @@ describe('shared household across the app, API, and database', () => {
     await db.query('delete from public.household_memberships where household_id = $1 and user_id = $2', [householdId, users.member])
     await member.refresh()
     expect(member.getSnapshot()).toMatchObject({ access: 'revoked', state: undefined })
+  }, 90_000)
+
+  it('keeps shopping open across trips for everyone, including a list confirmed the older way', async () => {
+    const member = await join()
+    await edit(member, week)
+    const row = (state: AppStateV4, label: string) => shoppingList(state, 'plan').rows.find((item) => item.label === label)!
+    const mark = (label: string, availability: 'available' | 'skipped' | 'unavailable') => (state: AppStateV4) => setAvailability(state, 'plan', row(state, label).id, availability)
+    expect(await edit(member, mark('1 cup soup base', 'available'))).toBe('saved')
+    expect(await edit(member, (state) => confirmTrip(state, 'plan', '2026-08-16T10:00:00.000Z'))).toBe('saved')
+    expect(await edit(member, mark('soup garnish', 'unavailable'))).toBe('saved')
+    expect(await edit(member, (state) => confirmTrip(state, 'plan', '2026-08-18T10:00:00.000Z'))).toBe('saved')
+    const state = (await join()).getSnapshot().state!
+    expect(shoppingHistory(state, 'plan').map((trip) => trip.rows.filter((item) => item.status !== 'open').map((item) => [item.label, item.status]))).toEqual([
+      [['1 cup soup base', 'checked']], [['1 cup soup base', 'checked'], ['soup garnish', 'unavailable']],
+    ])
+
+    const older = { confirmedAt: '2026-08-16T10:00:00.000Z', partial: false, skippedIncompleteMealIds: [], items: [{ id: 'old_0', label: '1 cup chili base', sourceLines: ['1 cup chili base'], sourceSlotIds: ['old-one'], mealIds: ['chili'], perishable: false, availability: 'available' as const }] }
+    expect(await edit(member, (current) => ({ ...current, plans: [...current.plans, { id: 'older', confirmed: true, slots: [{ id: 'old-one', date: '2026-08-10', mealId: 'chili', recipeId: 'chili-recipe' }], shopping: older }] }))).toBe('saved')
+    expect(await edit(member, (current) => setAvailability(current, 'older', shoppingList(current, 'older').rows[0].id, 'skipped'))).toBe('saved')
+    const [first] = shoppingHistory((await join()).getSnapshot().state!, 'older')
+    expect(first).toMatchObject({ confirmedAt: older.confirmedAt, rows: [{ label: '1 cup chili base', status: 'checked' }] })
   }, 90_000)
 
   it('returns a repair’s reason exactly as it was saved', async () => {
