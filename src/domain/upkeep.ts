@@ -11,7 +11,7 @@ type SafetyReview = NonNullable<Meal['safetyReview']>
 const sameText = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 const withHousehold = (state: AppStateV4, change: Partial<Household>): AppStateV4 => ({ ...state, household: { ...state.household, ...change } })
 /** What was confirmed no longer describes the meal. A refusal still stands. */
-const recheck = (meal: Meal): Meal => ({ ...meal, safetyReview: meal.safetyReview === 'rejected' ? 'rejected' : 'unknown' })
+export const recheck = (meal: Meal): Meal => ({ ...meal, safetyReview: meal.safetyReview === 'rejected' ? 'rejected' : 'unknown' })
 const recheckAll = (meals: Meal[]) => meals.map(recheck)
 
 /** A meal's recipes, with its usual one first. */
@@ -143,19 +143,25 @@ export function recipeFields(meal?: Meal, recipe?: Recipe): RecipeFields {
   }
 }
 
-type Edited = { kind: 'saved'; state: AppStateV4 } | { kind: 'problems'; problems: FieldProblems } | { kind: 'changed-meanwhile'; fields: (keyof RecipeFields)[] }
+type Edited = { kind: 'saved'; state: AppStateV4; start: FormStart } | { kind: 'problems'; problems: FieldProblems } | { kind: 'changed-meanwhile'; fields: (keyof RecipeFields)[] }
+
+/** What a form started with, and what its last save would have left if nobody could tell whether it landed. */
+export type FormStart = { base: RecipeFields; sent?: RecipeFields }
 
 /** What a form edits. It adds at most one recipe, `newRecipeId`, however often it is saved. */
 export type EditTarget = { mealId?: string; recipeId?: string; newRecipeId: string }
 
 /**
- * Saves only the fields that differ from `base`, which is what the form started with. Refuses when someone else
+ * Saves only the fields that differ from what the form started with. Refuses when someone else
  * has changed one of those same fields since. A meal without a recipe gets one as soon as it has recipe details.
  */
-export function editRecipe(state: AppStateV4, target: EditTarget, base: RecipeFields, fields: RecipeFields, fresh: Fresh): Edited {
+export function editRecipe(state: AppStateV4, target: EditTarget, { base: first, sent }: FormStart, fields: RecipeFields, fresh: Fresh): Edited {
   const meal = state.meals.find((item) => item.id === target.mealId)
   const recipe = state.recipes.find((item) => item.id === (target.recipeId ?? target.newRecipeId))
   const now = recipeFields(meal, recipe)
+  // A field that holds what this form sent was changed by this form, not by someone else.
+  const landed = (key: keyof RecipeFields) => sent && now[key] === sent[key] && !(key === 'title' && !target.recipeId)
+  const base = { ...first, ...Object.fromEntries((Object.keys(first) as (keyof RecipeFields)[]).filter(landed).map((key) => [key, now[key]])) }
   const keys = (Object.keys(fields) as (keyof RecipeFields)[]).filter((key) => fields[key] !== base[key])
   const clashes = keys.filter((key) => now[key] !== base[key] && now[key] !== fields[key])
   if (clashes.length) return { kind: 'changed-meanwhile', fields: clashes }
@@ -200,12 +206,13 @@ export function editRecipe(state: AppStateV4, target: EditTarget, base: RecipeFi
   const checked = changed.has('ingredients') && owner ? withMeal(edited, owner.id, recheck) : edited
   // Leftovers belong to the whole meal, so every version goes back to one batch.
   const next = meal && changed.has('leftovers') && !fields.leftovers ? singleBatch(checked, mealRecipes(checked, meal), fresh) : checked
-  if (!meal) return { kind: 'saved', state: next }
-  return { kind: 'saved', state: withMeal(next, meal.id, (before) => {
+  const done = (result: AppStateV4): Edited => ({ kind: 'saved', state: result, start: { base, sent: recipeFields(result.meals.find((item) => item.id === meal?.id), result.recipes.find((item) => item.id === (recipe ?? created)?.id)) } })
+  if (!meal) return done(next)
+  return done(withMeal(next, meal.id, (before) => {
     const after = created ? recheck(before) : { ...before }
     if (changed.has('name')) after.name = fields.name.trim()
     if (created) after.recipeIds = [...(before.recipeIds ?? []), created.id]
     if (changed.has('leftovers')) { if (fields.leftovers) after.plannedLeftoverDinner = true; else delete after.plannedLeftoverDinner }
     return after
-  }) }
+  }))
 }

@@ -146,6 +146,18 @@ describe('one meal', () => {
     await waitFor(() => expect(screen.queryByLabelText('Recipe title')).not.toBeInTheDocument())
   })
 
+  it('keeps a refusal when a backup with other restrictions is imported', async () => {
+    start((state) => { planned(state); state.household.hardRestrictions.push({ id: 'nuts', label: 'Nuts' }) })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const backup = createEmptyAppState()
+    planned(backup)
+    backup.meals[0].safetyReview = 'rejected'
+    go('Household')
+    fireEvent.change(screen.getByLabelText('Import backup'), { target: { files: [{ text: async () => JSON.stringify(backup) }] } })
+    await screen.findByText('Backup imported.')
+    expect(saved().meals.map((meal) => meal.safetyReview)).toEqual(['rejected', 'unknown'])
+  })
+
   it('cancels an edit without saving', () => {
     start(planned)
     fillRecipe('Tacos', { 'Meal name': 'Fish tacos' })

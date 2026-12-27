@@ -449,6 +449,50 @@ describe('shared household app', () => {
     expect(server.state().recipes.find((recipe) => recipe.id === 'soup-recipe')?.instructions).toEqual(['Simmer slowly'])
   })
 
+  it('lets nobody type while a recipe is being saved, and goes on from a save that was retried', async () => {
+    const server = serve(library())
+    render(<App household={household} />)
+    await ready()
+    const method = () => screen.getByLabelText('Method, one step per line')
+    const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fillRecipe('Soup', { 'Method, one step per line': 'Simmer' })
+    server.fail = (verb) => verb === 'POST' ? 500 : undefined
+    save()
+    expect(method().closest('[inert]')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
+    await screen.findByText(/This is not saved/)
+    expect(method().closest('[inert]')).toBeNull()
+    server.fail = undefined
+    fireEvent.click(screen.getByRole('button', { name: 'Try saving again' }))
+    await ready()
+    fireEvent.change(method(), { target: { value: 'Simmer\nServe' } })
+    save()
+    await screen.findByRole('button', { name: 'Edit meal and recipe' })
+    expect(server.state().recipes.find((recipe) => recipe.id === 'soup-recipe')?.instructions).toEqual(['Simmer', 'Serve'])
+  })
+
+  it('says so when an edit is refused after its form was left', async () => {
+    const server = serve(library())
+    render(<App household={household} />)
+    await ready()
+    fillRecipe('Soup', { 'Hands-on minutes': '35' })
+    server.write((state) => ({ ...state, recipes: state.recipes.map((recipe) => recipe.id === 'soup-recipe' ? { ...recipe, prepMinutes: 10 } : recipe) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    go('Household')
+    expect(await screen.findByText('Your changes to Soup were not saved. Open it and make them again.')).toBeInTheDocument()
+  })
+
+  it('still saves an edit when another change is made while it checks for updates', async () => {
+    const server = serve(library())
+    render(<App household={household} />)
+    await ready()
+    fillRecipe('Soup', { 'Hands-on minutes': '35' })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    addMeal('Curry')
+    await waitFor(() => expect(server.state().recipes.find((recipe) => recipe.id === 'soup-recipe')?.prepMinutes).toBe(35))
+    expect(server.state().meals.map((meal) => meal.name)).toContain('Curry')
+  })
+
   it('checks the meal that has a recipe now, and keeps the form when its recipe joins a meal', async () => {
     const state = library()
     state.household.hardRestrictions.push({ id: 'nuts', label: 'Nuts' })

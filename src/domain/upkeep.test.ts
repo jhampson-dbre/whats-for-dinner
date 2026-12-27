@@ -24,7 +24,7 @@ const reviews = (state: AppStateV4) => state.meals.map((meal) => meal.safetyRevi
 /** Edits the usual chili recipe, or a meal that has no recipe. */
 function edit(state: AppStateV4, change: Partial<RecipeFields>, before = state, mealId = 'chili', recipeId: string | undefined = mealId === 'chili' ? 'chili-r' : undefined) {
   const base = recipeFields(before.meals.find((meal) => meal.id === mealId), before.recipes.find((recipe) => recipe.id === recipeId))
-  return editRecipe(state, { mealId, recipeId, newRecipeId: 'new-r' }, base, { ...base, ...change }, fresh)
+  return editRecipe(state, { mealId, recipeId, newRecipeId: 'new-r' }, { base }, { ...base, ...change }, fresh)
 }
 function saved(result: ReturnType<typeof edit>): AppStateV4 {
   if (result.kind !== 'saved') throw new Error(JSON.stringify(result))
@@ -92,6 +92,20 @@ describe('recipe edits', () => {
     const next = saved(edit(state, { method: 'Add peanuts' }, undefined, 'soup'))
     expect(next.meals[1].safetyReview).toBe('unknown')
     expect(saved(edit(next, { method: 'Add peanuts' }, state, 'soup'))).toEqual(next)
+  })
+
+  it('does not take its own earlier save for someone else’s', () => {
+    const state = household()
+    const base = recipeFields(state.meals[0], state.recipes[0])
+    const target = { mealId: 'chili', recipeId: 'chili-r', newRecipeId: 'new-r' }
+    const first = editRecipe(state, target, { base }, { ...base, method: 'Simmer \n', prep: '25' }, fresh)
+    if (first.kind !== 'saved') throw new Error(first.kind)
+    const again = editRecipe(first.state, target, first.start, { ...base, method: 'Simmer\nServe' }, fresh)
+    // Hands-on minutes were put back to what they were.
+    expect(saved(again).recipes[0]).toMatchObject({ instructions: ['Simmer', 'Serve'], prepMinutes: 20 })
+    const theirs = structuredClone(first.state)
+    theirs.recipes[0].instructions = ['Bake']
+    expect(editRecipe(theirs, target, first.start, { ...base, method: 'Simmer\nServe' }, fresh)).toMatchObject({ kind: 'changed-meanwhile' })
   })
 
   it('checks the meal that has the recipe now when it moved during the edit', () => {

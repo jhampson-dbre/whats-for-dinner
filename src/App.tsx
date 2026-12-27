@@ -18,7 +18,7 @@ import { adaptSharedMeal, previewRepair, type RepairPreview } from './domain/rep
 import { confirmFailedLeftover, leftoversUncovered, unresolvedFailedLeftovers } from './domain/failedLeftovers'
 import { FailedLeftoverRepair, type ReadyRepair } from './FailedLeftoverRepair'
 import { classifyRecovery, correctedOutcomes, householdAcceptance, type NeutralReason } from './domain/outcomes'
-import { addDiner, addMeal, dinerNameProblem, editRecipe, linkRecipe, mealCompatible, mealNameProblem, mealRecipes, plannedDinners, recipeMeal, removeDiner, removeRestriction, renameDiner, restoreDiner, reviewMeal, saveRestriction, setMealActive, type Fresh, type RecipeFields } from './domain/upkeep'
+import { addDiner, addMeal, dinerNameProblem, editRecipe, linkRecipe, mealCompatible, mealNameProblem, mealRecipes, plannedDinners, recheck, recipeMeal, removeDiner, removeRestriction, renameDiner, restoreDiner, reviewMeal, saveRestriction, setMealActive, type FormStart, type Fresh, type RecipeFields } from './domain/upkeep'
 import { SharedHousehold, SharedSaveStatus, type Shared } from './SharedHousehold'
 import type { CommitResult, HouseholdSession } from './state/sharedHousehold'
 import { Shell } from './ui/Shell'
@@ -319,7 +319,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
         try {
           const imported = importAppState(raw)
           if (!window.confirm('Replace all current app data with this backup?')) return
-          const next: AppStateV4 = sameRestrictions(state.household.hardRestrictions, imported.household.hardRestrictions) ? imported : { ...imported, meals: imported.meals.map((meal) => ({ ...meal, safetyReview: 'unknown' })) }
+          const next: AppStateV4 = sameRestrictions(state.household.hardRestrictions, imported.household.hardRestrictions) ? imported : { ...imported, meals: imported.meals.map(recheck) }
           const saved = commit(next).saved
           setMessage(saved ? 'Backup imported.' : 'Loaded but not saved locally.')
         } catch {
@@ -411,18 +411,18 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   const fieldNames: Record<keyof RecipeFields, string> = { name: 'meal name', title: 'recipe title', prep: 'hands-on minutes', cook: 'cooking minutes', makes: 'amount it makes', ingredients: 'ingredients', method: 'method', slowCooker: 'slow-cooker mark', leftovers: 'extra dinner mark' }
   const fresh = (): Fresh => ({ newId: () => crypto.randomUUID(), now: new Date().toISOString() })
   const unsavedEdit = { reason: 'This is not saved. Finish with the notice at the top of the page, then save again. What you typed here is kept.', noticed: true as const }
-  const applyEdit = (target: Parameters<MealActions['onEdit']>[0], base: RecipeFields, fields: RecipeFields): { stopped: Stopped } | { done: string } => {
-    const edited = editRecipe(state, target, base, fields, fresh())
+  const applyEdit = (target: Parameters<MealActions['onEdit']>[0], start: FormStart, fields: RecipeFields): { stopped: Stopped } | { done: string; start: FormStart } => {
+    const edited = editRecipe(state, target, start, fields, fresh())
     if (edited.kind === 'problems') return { stopped: { problems: edited.problems } }
     if (edited.kind === 'changed-meanwhile') return { stopped: { reason: `Someone else changed the ${new Intl.ListFormat('en').format(edited.fields.map((key) => fieldNames[key]))} while you were editing, so nothing was saved. Copy what you need, then cancel to see the latest version.` } }
     if (full(edited.state.recipes.length - 1, 1000)) return { stopped: { reason: 'Recipe storage is full.' } }
-    if (JSON.stringify(edited.state) === JSON.stringify(state)) return { done: 'Nothing changed.' }
+    if (JSON.stringify(edited.state) === JSON.stringify(state)) return { done: 'Nothing changed.', start }
     const result = commit(edited.state)
     if (!result.applied) return { stopped: result.reason ? { reason: result.reason } : unsavedEdit }
     const saved = edited.state.recipes.find((recipe) => recipe.id === target.recipeId)
     const mealId = (saved && recipeMeal(edited.state, saved)?.id) ?? target.mealId
     const affected = mealId ? plannedDinners(edited.state, mealId).filter(({ plan, slot }) => dinnerIssues(edited.state, plan, slot).length) : []
-    return { done: `Changes made.${mealId && needsCheck(edited.state, mealId) ? ' Check its compatibility before planning it.' : ''}${affected.length ? ` These dinners are marked in Plan: ${datesOf(affected)}.` : ''}` }
+    return { start: edited.start, done: `Changes made.${mealId && needsCheck(edited.state, mealId) ? ' Check its compatibility before planning it.' : ''}${affected.length ? ` These dinners are marked in Plan: ${datesOf(affected)}.` : ''}` }
   }
   const latestApplyEdit = useRef(applyEdit)
   useEffect(() => { latestApplyEdit.current = applyEdit })
@@ -431,7 +431,9 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     if (!shared) return finish(applyEdit(...edit))
     const { household } = shared
     // A whole form is a lot to lose. Start from the latest version, and keep the form until the server has it.
-    return household.refresh().then(async (current) => {
+    return (async () => {
+      // Another change saved here in the meantime interrupts the check, so check once more after it.
+      const current = await household.refresh() || (!household.getSnapshot().refreshFailed && await household.settled() === 'saved' && await household.refresh())
       if (!current) {
         if (household.getSnapshot().save === 'saved') return { reason: 'Could not check for other people’s changes, so nothing was saved. Try again.' }
         setBlocked((count) => count + 1)
@@ -439,9 +441,11 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
       }
       const result = latestApplyEdit.current(...edit)
       if ('stopped' in result) return result.stopped
-      return await household.settled() === 'saved' ? finish(result) : unsavedEdit
-    })
+      return await household.settled() === 'saved' ? finish(result) : { ...unsavedEdit, start: result.start }
+    })()
   }
+  // An edit held as unsaved already has its own notice, and may still be saved from there.
+  const editLost: MealActions['onEditLost'] = (name, stopped) => { if (!stopped.start) setMessage(`Your changes to ${name} were not saved. Open it and make them again.`) }
   const moveRecipe: MealActions['onLink'] = (recipe, mealId) => {
     const target = state.meals.find((meal) => meal.id === mealId)
     if (mealId && !target) return
@@ -682,7 +686,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
         }} />}
       {destination === 'Recipes' && (shownMeal || looseRecipe
         ? <MealView key={`${entry?.kind} ${entry?.id}`} state={state} meal={shownMeal} recipeId={entry?.kind === 'meal' ? entry.recipeId : looseRecipe?.id} actions={{
-          onBack: () => navigate('Recipes'), onChooseRecipe: (recipeId) => openMeal(shownMeal!.id, recipeId), onEdit: saveEdit,
+          onBack: () => navigate('Recipes'), onChooseRecipe: (recipeId) => openMeal(shownMeal!.id, recipeId), onEdit: saveEdit, onEditLost: editLost,
           onReview: (review) => { if (commit(reviewMeal(state, shownMeal!.id, review)).applied) { setMessage(review === 'approved' ? 'Compatibility confirmed.' : 'Marked as not compatible. It won’t be planned.'); requestFocus('edit-recipe') } },
           onActive: changeActive, onLink: moveRecipe, onNewMeal: makeMeal, onRecovery: changeRecovery, onAdapt: saveAdaptation,
           onOpenPlan: (planId, slotId) => { navigate('Plan'); setWeekId(planId); requestFocus(`change-${slotId}`) }, onFocus: requestFocus,

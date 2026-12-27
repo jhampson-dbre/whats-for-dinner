@@ -234,3 +234,4 @@ section.surface > [role='status']:not(:empty) { margin-top: 20px; }
   .action-dock button { flex: 1; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; } }
+.form-fields { display: contents; }

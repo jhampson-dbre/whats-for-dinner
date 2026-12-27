@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { handsOnMinutes, leftoverConsumer } from '../domain/dinnerIssues'
 import { scaledIngredientLine } from '../domain/grocery'
-import { mealCompatible, mealRecipes, plannedDinners, recipeFields, type FieldProblems, type Meal, type Recipe, type RecipeFields, type EditTarget } from '../domain/upkeep'
+import { mealCompatible, mealRecipes, plannedDinners, recipeFields, type FieldProblems, type Meal, type Recipe, type RecipeFields, type EditTarget, type FormStart } from '../domain/upkeep'
 import type { AppStateV4 } from '../state/schema'
 import { fullDate } from '../ui/dates'
 import { Icon } from '../ui/Icon'
@@ -9,14 +9,16 @@ import { Icon } from '../ui/Icon'
 export type AdaptationDraft = { recipeId: string; dinerId: string; issue: string; name: string; checks: Record<keyof typeof adaptationChecks, boolean> }
 const adaptationChecks = { solvesIssue: 'Solves the issue', coordinatedCooking: 'One coordinated cooking session', noSecondEntree: 'No second entree', noUnplannedProtein: 'No unplanned non-staple protein', noSeparateTimeline: 'No separate timeline', noExtraEffort: 'No needless extra effort' }
 
-/** `noticed` means that the notice at the top of the page has the explanation, and the focus. */
-export type Stopped = { problems?: FieldProblems; reason?: string; noticed?: true }
+/** `start` is there when the change is held as unsaved, so it may still land. `noticed` means that the notice at the top of the page has the explanation, and the focus. */
+export type Stopped = { problems?: FieldProblems; reason?: string; noticed?: true; start?: FormStart }
 
 export type MealActions = {
   onBack: () => void
   onChooseRecipe: (recipeId: string) => void
   /** Saves an edit. Gives what stopped it, or undefined once it is saved. */
-  onEdit: (target: EditTarget, base: RecipeFields, fields: RecipeFields) => Stopped | undefined | Promise<Stopped | undefined>
+  onEdit: (target: EditTarget, start: FormStart, fields: RecipeFields) => Stopped | undefined | Promise<Stopped | undefined>
+  /** The form was left before its save was refused. */
+  onEditLost: (name: string, stopped: Stopped) => void
   onReview: (review: 'approved' | 'rejected') => void
   onActive: (active: boolean) => void
   /** Moves a recipe to a meal, or to none. */
@@ -28,25 +30,26 @@ export type MealActions = {
   onFocus: (id: string) => void
 }
 
-function Editor({ meal, recipe, onSave, onSaved, onCancel }: { meal?: Meal; recipe?: Recipe; onSave: MealActions['onEdit']; onSaved: () => void; onCancel: () => void }) {
+function Editor({ meal, recipe, onSave, onLost, onSaved, onCancel }: { meal?: Meal; recipe?: Recipe; onSave: MealActions['onEdit']; onLost: MealActions['onEditLost']; onSaved: () => void; onCancel: () => void }) {
   // What the form started with. It stays about the same meal and recipe, and only fields that differ are saved,
   // so another person's changes are kept.
   const [{ base, target }] = useState(() => ({ base: recipeFields(meal, recipe), target: { mealId: meal?.id, recipeId: recipe?.id, newRecipeId: crypto.randomUUID() } }))
+  const [start, setStart] = useState<FormStart>({ base })
   const [fields, setFields] = useState(base)
   const [stopped, setStopped] = useState<Stopped>()
   const [saving, setSaving] = useState(false)
   const form = useRef<HTMLFormElement>(null)
   useEffect(() => { form.current?.querySelector('input')?.focus() }, [])
   useEffect(() => { if (stopped && !stopped.noticed) (form.current?.querySelector<HTMLElement>('[aria-invalid]') ?? form.current?.querySelector<HTMLElement>('[role="alert"]'))?.focus() }, [stopped])
-  const finish = (result: Stopped | undefined) => { setSaving(false); if (result) setStopped(result); else onSaved() }
+  const finish = (result: Stopped | undefined) => { setSaving(false); if (result?.start) setStart(result.start); if (result) setStopped(result); else onSaved() }
   const save = (event: FormEvent) => {
     event.preventDefault()
     if (saving) return
-    const result = onSave(target, base, fields)
+    const result = onSave(target, start, fields)
     if (!(result instanceof Promise)) { finish(result); return }
     setSaving(true)
     // The form may be gone by then, for example because someone opened another screen.
-    void result.then((value) => { if (form.current) finish(value) })
+    void result.then((value) => { if (form.current) finish(value); else if (value) onLost(meal?.name ?? recipe?.title ?? '', value) })
   }
   const problem = (key: keyof RecipeFields) => stopped?.problems?.[key]
   const invalid = (key: keyof RecipeFields) => problem(key) ? { 'aria-invalid': true, 'aria-describedby': `problem-${key}` } : {}
@@ -58,6 +61,8 @@ function Editor({ meal, recipe, onSave, onSaved, onCancel }: { meal?: Meal; reci
   }
   return <form className="surface upkeep-form" aria-label={`Edit ${meal?.name ?? recipe?.title}`} noValidate onSubmit={save} ref={form}>
     {stopped && <p className="field-error" role="alert" tabIndex={-1}>{stopped.reason ?? 'Fix the marked fields. Nothing has been saved.'}</p>}
+    {/* Nothing may be typed after Save is pressed, because the form closes once that is saved. */}
+    <div className="form-fields" inert={saving}>
     {target.mealId && field('name', 'Meal name')}
     {target.recipeId && field('title', 'Recipe title')}
     <div className="number-fields">{field('prep', 'Hands-on minutes', 'minutes')}{field('cook', 'Cooking minutes', 'minutes')}{field('makes', 'Makes')}</div>
@@ -66,7 +71,8 @@ function Editor({ meal, recipe, onSave, onSaved, onCancel }: { meal?: Meal; reci
     {field('method', 'Method, one step per line', 'list')}
     <label className="check-label"><input type="checkbox" checked={fields.slowCooker} onChange={(event) => setFields({ ...fields, slowCooker: event.target.checked })} /><span>Slow-cooker recipe we can start before a hands-off night</span></label>
     {target.mealId && <label className="check-label"><input type="checkbox" checked={fields.leftovers} onChange={(event) => setFields({ ...fields, leftovers: event.target.checked })} /><span>Makes one extra dinner to plan as leftovers</span></label>}
-    <p className="actions"><button className="primary" aria-disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button><button type="button" onClick={onCancel}>Cancel</button></p>
+    </div>
+    <p className="actions"><button className="primary" aria-disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>{!saving && <button type="button" onClick={onCancel}>Cancel</button>}</p>
   </form>
 }
 
@@ -145,7 +151,7 @@ export function MealView({ state, meal, recipeId, actions }: { state: AppStateV4
   const recipe = recipes.find((item) => item.id === recipeId) ?? recipes[0]
   const close = () => { setEditing(undefined); actions.onFocus('edit-recipe') }
   const back = <p><button className="text-button back" onClick={actions.onBack}><Icon name="back" />All recipes</button></p>
-  if (editing) return <Editor meal={meal} recipe={recipe} onCancel={close} onSaved={close} onSave={actions.onEdit} />
+  if (editing) return <Editor meal={meal} recipe={recipe} onCancel={close} onSaved={close} onSave={actions.onEdit} onLost={actions.onEditLost} />
 
   const edit = <button id="edit-recipe" onClick={() => setEditing({ recipeId })}>{!meal ? 'Edit recipe' : recipe ? 'Edit meal and recipe' : 'Edit or add a recipe'}</button>
   if (!meal) return <>
