@@ -1,4 +1,4 @@
-import { useReducer, useState, type ChangeEvent } from 'react'
+import { useEffect, useReducer, useRef, useState, type ChangeEvent } from 'react'
 import {
   createEmptyAppState,
   exportAppState,
@@ -7,6 +7,7 @@ import {
   saveAppState,
   type LoadResult,
 } from './state/storage'
+import { validSharedState } from './state/records'
 import { appStateV4Schema, type AppStateV4 } from './state/schema'
 import { mealEligibility } from './domain/mealEligibility'
 import { buildWeeklyPlan, effectiveCapacity } from './domain/weeklyPlan'
@@ -14,10 +15,19 @@ import { buildGroceryList, recipeUsesUnavailableIngredient, unavailableShoppingT
 import { adaptSharedMeal, missingLeftoverDependencies, previewRepair, type RepairPreview } from './domain/repair'
 import { classifyRecovery, correctedOutcomes, householdAcceptance, type NeutralReason } from './domain/outcomes'
 import { readRecipeKeeperZip, type RecipeKeeperCandidate } from './import/recipeKeeper'
+import { SharedHousehold, SharedSaveStatus, type Shared } from './SharedHousehold'
+import type { CommitResult, HouseholdSession } from './state/sharedHousehold'
 import './app.css'
 
 type Action = { type: 'replace'; state: AppStateV4 }
 type FeedbackChoice = 'accepted' | 'rejected' | NeutralReason
+
+const refusals: Record<Exclude<Extract<CommitResult, { accepted: false }>['reason'], 'blocked'>, string> = {
+  stale: 'Your household changed. Check the latest version, then try again.',
+  invalid: 'Changes are invalid and were not applied.',
+  removal: 'Shared household records cannot be deleted, so nothing was changed.',
+  'too-large': 'That is too much to save at once, so nothing was changed.',
+}
 
 function reducer(_state: AppStateV4, action: Action): AppStateV4 {
   return action.state
@@ -49,6 +59,13 @@ function shoppingControls(state: AppStateV4, planId: string) {
   const itemId = (item: NonNullable<typeof shopping>['items'][number]) => item.id ?? groceries.find((candidate) => candidate.label === item.label && candidate.sourceLines.join('\n') === item.sourceLines.join('\n') && candidate.mealIds.join('\n') === item.mealIds.join('\n'))?.id
   const itemIds = (matches: (item: NonNullable<typeof shopping>['items'][number]) => boolean) => new Set(shopping?.items.flatMap((item) => { const id = itemId(item); return matches(item) && id ? [id] : [] }) ?? [])
   return { unavailable: itemIds((item) => item.availability === 'unavailable'), skipped: itemIds((item) => item.availability === 'skipped'), perishable: itemIds((item) => item.perishable), skippedIncompleteMeals: new Set(shopping?.skippedIncompleteMealIds) }
+}
+
+/** The records API refuses any save on linked leftover dinners whose meal is no longer marked to cover one. */
+function unmarksPlannedLeftovers(before: AppStateV4, next: AppStateV4): boolean {
+  const unmarked = new Set(before.meals.filter((meal) => meal.plannedLeftoverDinner && !next.meals.find((item) => item.id === meal.id)?.plannedLeftoverDinner).map((meal) => meal.id))
+  return next.plans.some((plan) => plan.slots.some((slot) => slot.leftoverFromSlotId && slot.mealId && unmarked.has(slot.mealId)
+    && [slot, plan.slots.find((source) => source.id === slot.leftoverFromSlotId)].some((item) => !item?.dinnerReadyAt || !item.feedbackDismissed)))
 }
 
 function sameRestrictions(a: AppStateV4['household']['hardRestrictions'], b: AppStateV4['household']['hardRestrictions']): boolean {
@@ -129,16 +146,23 @@ function Recovery({ recovery }: { recovery: Extract<LoadResult, { kind: 'recover
   )
 }
 
-export default function App() {
+/** With a signed-in household the app uses shared records. Without one it uses this browser's own saved data. */
+export default function App({ household }: { household?: HouseholdSession }) {
+  if (household) return <SharedHousehold key={household.householdId} session={household}>{(shared) => <ReadyApp initialState={shared.snapshot.state} shared={shared} />}</SharedHousehold>
+  return <BrowserApp />
+}
+
+function BrowserApp() {
   const [loaded] = useState(() => loadAppState(localStorage))
   if (loaded.kind === 'recovery') return <Recovery recovery={loaded} />
 
   return <ReadyApp initialState={loaded.state} initialUnsaved={loaded.unsaved} />
 }
 
-function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppStateV4; initialUnsaved?: boolean }) {
+function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialState: AppStateV4; initialUnsaved?: boolean; shared?: Shared }) {
   const initialFailedLeftover = unresolvedFailedLeftovers(initialState)[0]
-  const [state, dispatch] = useReducer(reducer, initialState)
+  const [browserState, dispatch] = useReducer(reducer, initialState)
+  const state = shared?.snapshot.state ?? browserState
   const [initialShoppingControls] = useState(() => shoppingControls(initialState, ''))
   const [saveStatus, setSaveStatus] = useState<'saved' | 'unsaved'>(initialUnsaved ? 'unsaved' : 'saved')
   const [message, setMessage] = useState('')
@@ -190,10 +214,50 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
   const [reviewNeeded, setReviewNeeded] = useState<Set<string>>(() => new Set())
   const currentReviewSlotIds = currentReviewSlots(state)
 
-  const commit = (next: AppStateV4, markReview = true) => {
-    if (!appStateV4Schema.safeParse(next).success) { setSaveStatus('unsaved'); setMessage('Changes are invalid and were not applied.'); return { saved: false as const, error: new Error('Invalid app state.') } }
-    const result = saveAppState(localStorage, next)
-    setSaveStatus(result.saved ? 'saved' : 'unsaved')
+  // Only one browser's saved document has size limits. Shared records do not.
+  const full = (count: number, limit: number) => !shared && count >= limit
+  const valid = (next: AppStateV4) => shared ? validSharedState(next) : appStateV4Schema.safeParse(next).success
+  const serverVersion = shared?.snapshot.serverVersion
+  const [shown, setShown] = useState({ serverVersion, state })
+  if (shown.state !== state) {
+    setShown({ serverVersion, state })
+    if (shown.serverVersion !== serverVersion) {
+      // Someone else's version replaced this one, so nothing worked out from the old one may be confirmed.
+      const slotIn = (from: AppStateV4, planId?: string, slotId?: string) => JSON.stringify(from.plans.find((plan) => plan.id === planId)?.slots.find((slot) => slot.id === slotId))
+      const unchanged = (planId?: string, slotId?: string) => slotIn(state, planId, slotId) !== undefined && slotIn(shown.state, planId, slotId) === slotIn(state, planId, slotId)
+      const shoppingBasis = (from: AppStateV4) => JSON.stringify([from.plans.find((plan) => plan.id === shoppingPlanId)?.shopping, buildGroceryList(from, shoppingPlanId)])
+      const feedbackBasis = (from: AppStateV4) => JSON.stringify(from.outcomes.filter((outcome) => outcome.planSlotId === feedbackTarget?.slotId))
+      const failed = unresolvedFailedLeftovers(state)[0]
+      setWeeklyPreview(undefined)
+      setRepairPreview(undefined)
+      setPerishableAcknowledged(false)
+      if (shoppingBasis(shown.state) !== shoppingBasis(state)) {
+        const controls = shoppingControls(state, shoppingPlanId)
+        setUnavailableItems(controls.unavailable); setSkippedItems(controls.skipped); setPerishableItems(controls.perishable); setSkippedIncompleteMeals(controls.skippedIncompleteMeals)
+      }
+      if (feedbackTarget && (!unchanged(feedbackTarget.planId, feedbackTarget.slotId) || feedbackBasis(shown.state) !== feedbackBasis(state))) { setFeedbackTarget(undefined); setFeedbackCorrectionId(undefined) }
+      // As after a reload: whatever still needs review is worked out from the new version.
+      setReviewNeeded(new Set())
+      if (failed) { setFailedLeftover({ sourceSlotId: failed.sourceSlotId }); setRepairPlanId(failed.planId); setRepairSlotId(failed.dependentSlotId); setRepairOpen(true) }
+      else if (failedLeftover || (repairSlotId && !unchanged(repairPlanId, repairSlotId))) { setFailedLeftover(undefined); setRepairPlanId(''); setRepairSlotId(undefined); setRepairOpen(false) }
+      setMessage('Your household changed. Check the latest version before you confirm anything.')
+    }
+  }
+
+  /** Counts attempts to change something else while an unsaved change waits, so that its notice comes back into view. */
+  const [blocked, setBlocked] = useState(0)
+  /** `applied` is false when the change was refused and `state` stays as it was. */
+  const commit = (next: AppStateV4, markReview = true): { saved: boolean; applied: boolean } => {
+    let saved = true
+    if (shared) {
+      if (unmarksPlannedLeftovers(state, next)) { setMessage('This meal still covers a planned leftover dinner. Finish that dinner and its feedback, or change it, first.'); return { saved: false, applied: false } }
+      const result = shared.household.commit(next, state)
+      if (!result.accepted) { if (result.reason === 'blocked') setBlocked((count) => count + 1); else setMessage(refusals[result.reason]); return { saved: false, applied: false } }
+    } else {
+      if (!appStateV4Schema.safeParse(next).success) { setSaveStatus('unsaved'); setMessage('Changes are invalid and were not applied.'); return { saved: false, applied: false } }
+      saved = saveAppState(localStorage, next).saved
+      setSaveStatus(saved ? 'saved' : 'unsaved')
+    }
     setWeeklyPreview(undefined)
     setRepairPreview(undefined)
     const priorCurrent = currentReviewSlots(state)
@@ -203,8 +267,8 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
       const stale = new Set([...notices].filter((notice) => priorCurrent.has(notice) && !nextCurrent.has(notice)))
       return new Set([...notices].filter((notice) => !stale.has(notice)).concat([...affected].filter((notice) => !stale.has(notice))))
     })
-    dispatch({ type: 'replace', state: next })
-    return result
+    if (!shared) dispatch({ type: 'replace', state: next })
+    return { saved, applied: true }
   }
   const hydrateShoppingControls = (next: AppStateV4, planId = shoppingPlanId) => {
     const controls = shoppingControls(next, planId)
@@ -226,8 +290,8 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
     const slot = plan?.slots.find((item) => item.id === slotId)
     if (slot?.leftoverFromSlotId && !plan?.slots.find((item) => item.id === slot.leftoverFromSlotId)?.dinnerReadyAt) { setMessage('Mark the source dinner ready before serving leftovers.'); return }
     const now = new Date()
-    update((current) => ({ ...current, plans: current.plans.map((plan) => plan.id !== planId ? plan : { ...plan, slots: plan.slots.map((slot) => slot.id !== slotId || slot.dinnerReadyAt ? slot : { ...slot, dinnerReadyAt: now.toISOString(), feedbackEligibleAt: now.toISOString(), expectedDinerIds: current.household.diners.filter((diner) => diner.active).map((diner) => diner.id) }) }) }))
-    setMessage('Dinner recorded. Add feedback when you’re ready.')
+    const { applied } = update((current) => ({ ...current, plans: current.plans.map((plan) => plan.id !== planId ? plan : { ...plan, slots: plan.slots.map((slot) => slot.id !== slotId || slot.dinnerReadyAt ? slot : { ...slot, dinnerReadyAt: now.toISOString(), feedbackEligibleAt: now.toISOString(), expectedDinerIds: current.household.diners.filter((diner) => diner.active).map((diner) => diner.id) }) }) }))
+    if (applied) setMessage('Dinner recorded. Add feedback when you’re ready.')
   }
   const recordDinnerWithoutTiming = (planId: string, slotId: string) => {
     if (currentReviewSlotIds.has(`${planId}:${slotId}`) || reviewNeeded.has(`${planId}:${slotId}`)) return
@@ -235,19 +299,20 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
     const slot = plan?.slots.find((item) => item.id === slotId)
     if (!slot?.mealId || leftoverConsumer(slot) || slot.cookingStartedAt || slot.dinnerReadyAt || slot.date > new Date().toLocaleDateString('en-CA')) return
     const now = new Date()
-    update((current) => ({ ...current, plans: current.plans.map((plan) => plan.id !== planId ? plan : { ...plan, slots: plan.slots.map((slot) => slot.id !== slotId || slot.dinnerReadyAt ? slot : { ...slot, dinnerReadyAt: now.toISOString(), feedbackEligibleAt: now.toISOString(), expectedDinerIds: current.household.diners.filter((diner) => diner.active).map((diner) => diner.id) }) }) }))
-    setMessage('Dinner recorded without timing. Add feedback when you’re ready.')
+    const { applied } = update((current) => ({ ...current, plans: current.plans.map((plan) => plan.id !== planId ? plan : { ...plan, slots: plan.slots.map((slot) => slot.id !== slotId || slot.dinnerReadyAt ? slot : { ...slot, dinnerReadyAt: now.toISOString(), feedbackEligibleAt: now.toISOString(), expectedDinerIds: current.household.diners.filter((diner) => diner.active).map((diner) => diner.id) }) }) }))
+    if (applied) setMessage('Dinner recorded without timing. Add feedback when you’re ready.')
   }
   const addDiner = () => {
     const name = dinerName.trim()
     if (!name || name.length > 160 || state.household.diners.length >= 20) return
-    update((current) => ({ ...current, household: { ...current.household, diners: [...current.household.diners, { id: crypto.randomUUID(), name, active: true }] } }))
+    if (!update((current) => ({ ...current, household: { ...current.household, diners: [...current.household.diners, { id: crypto.randomUUID(), name, active: true }] } })).applied) return
     setDinerName('')
   }
   const addRestriction = () => {
     const label = restriction.trim()
     if (!label || label.length > 160 || state.household.hardRestrictions.length >= 50) return
-    update((current) => ({ ...current, household: { ...current.household, hardRestrictions: [...current.household.hardRestrictions, { id: crypto.randomUUID(), label, ...(restrictionDinerId && { dinerId: restrictionDinerId }) }] }, meals: current.meals.map((meal) => ({ ...meal, safetyReview: 'unknown' })) }))
+    const { applied } = update((current) => ({ ...current, household: { ...current.household, hardRestrictions: [...current.household.hardRestrictions, { id: crypto.randomUUID(), label, ...(restrictionDinerId && { dinerId: restrictionDinerId }) }] }, meals: current.meals.map((meal) => ({ ...meal, safetyReview: 'unknown' })) }))
+    if (!applied) return
     setRestriction('')
     setRestrictionDinerId('')
   }
@@ -255,12 +320,13 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
     if (!exceptionDate || (state.household.scheduleExceptions.length >= 100 && !state.household.scheduleExceptions.some((item) => item.date === exceptionDate))) return
     const note = exceptionNote.trim()
     if (note.length > 500) return
-    update((current) => {
+    const { applied } = update((current) => {
       const priorNote = [...current.household.scheduleExceptions].reverse().find((item) => item.date === exceptionDate && item.note)?.note
       const capacity = exceptionHandsOff ? { handsOff: true as const } : exceptionConstrained ? { constrained: true } : {}
       const nextNote = note || (Object.keys(capacity).length ? priorNote : undefined)
       return { ...current, household: { ...current.household, scheduleExceptions: [...current.household.scheduleExceptions.filter((item) => item.date !== exceptionDate), ...(nextNote || Object.keys(capacity).length ? [{ id: crypto.randomUUID(), date: exceptionDate, ...(nextNote && { note: nextNote }), ...capacity }] : [])] } }
     })
+    if (!applied) return
     setExceptionDate('')
     setExceptionNote('')
     setExceptionConstrained(false)
@@ -268,8 +334,9 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
   }
   const addMeal = () => {
     const name = mealName.trim()
-    if (!name || name.length > 160 || state.meals.length >= 500) return
-    update((current) => ({ ...current, meals: [...current.meals, { id: crypto.randomUUID(), name, active: true, safetyReview: 'unknown', ...(plannedLeftoverDinner && { plannedLeftoverDinner: true }) }] }))
+    if (!name || name.length > 160 || full(state.meals.length, 500)) return
+    const { applied } = update((current) => ({ ...current, meals: [...current.meals, { id: crypto.randomUUID(), name, active: true, safetyReview: 'unknown', ...(plannedLeftoverDinner && { plannedLeftoverDinner: true }) }] }))
+    if (!applied) return
     setMealName('')
     setPlannedLeftoverDinner(false)
   }
@@ -293,13 +360,13 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
     const verified = buildWeeklyPlan(withoutUnresolvedLeftoverReservations(state), planStartDate, optionalAction, plannedTakeoutDates)
     if (verified.kind !== 'plan') { setWeeklyPreview(verified); return }
     const overlaps = state.plans.filter((plan) => plan.confirmed && plan.slots.some((slot) => !slot.dinnerReadyAt && verified.slots.some((preview) => preview.date === slot.date)))
-    const replaceable = overlaps.every((plan) => {
+    const replaceable = !shared && overlaps.every((plan) => {
       const slotIds = new Set(plan.slots.map((slot) => slot.id))
       return !plan.slots.some((slot) => slot.cookingStartedAt || slot.dinnerReadyAt || slot.leftoverLotIds?.length || slot.leftoverDependencyIds?.length) && !plan.shopping && !plan.repairRevisions?.some((revision) => revision.kind !== 'takeout' || revision.takeoutContext !== 'planned') && !state.outcomes.some((outcome) => outcome.planId === plan.id || Boolean(outcome.planSlotId && slotIds.has(outcome.planSlotId))) && !state.leftoverLots.some((lot) => lot.sourcePlanId === plan.id || Boolean(lot.sourceSlotId && slotIds.has(lot.sourceSlotId)))
     })
     const replacements = replaceable ? new Set(overlaps.map((plan) => plan.id)) : new Set<string>()
     if (overlaps.length && !replaceable) { setRepairPlanId(''); setRepairSlotId(undefined); setRepairOpen(false); setWeeklyPreview(undefined); setMessage('Choose the overlapping confirmed plan and unfinished date explicitly before confirming a new plan.'); return }
-    if (state.plans.length - replacements.size >= 100) return
+    if (full(state.plans.length - replacements.size, 100)) return
     if (replacements.size && !window.confirm(`Replace the existing untouched weekly plan(s)?${overlaps.some((plan) => plan.repairRevisions?.some((revision) => revision.kind === 'takeout' && revision.takeoutContext === 'planned')) ? ' Planned takeout choices will also be replaced.' : ''}`)) { setMessage('Weekly plan replacement was cancelled.'); return }
     const planId = crypto.randomUUID()
     const slotIds = verified.slots.map(() => crypto.randomUUID())
@@ -313,8 +380,8 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
       slots: verified.slots.map((slot, index) => ({ id: slotIds[index], date: slot.date, ...(!takeoutDates.has(slot.date) && { mealId: slot.mealId }), ...(!takeoutDates.has(slot.date) && slot.recipeId && { recipeId: slot.recipeId }), ...(!takeoutDates.has(slot.date) && slot.leftoverFrom !== undefined && { leftoverFromSlotId: slotIds[slot.leftoverFrom] }), score: slot.score, confidence: slot.confidence, scoreReasons: slot.reasons })),
       ...(plannedTakeoutDates.length && { repairRevisions: verified.slots.flatMap((slot, index) => takeoutDates.has(slot.date) ? [{ id: crypto.randomUUID(), createdAt: new Date().toISOString(), slotId: slotIds[index], kind: 'takeout' as const, takeoutContext: 'planned' as const }] : []) }),
     }] }
-    if (!appStateV4Schema.safeParse(next).success) { commit(next); return }
-    commit(next)
+    if (!valid(next)) { commit(next); return }
+    if (!commit(next).applied) return
     hydrateShoppingControls(next)
     setWeeklyPreview(undefined)
     setMessage('Weekly plan confirmed.')
@@ -391,13 +458,14 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
     const targetMeal = destination === 'existing' ? state.meals.find((meal) => meal.id === existingMealId) : undefined
     if (destination === 'existing' && !targetMeal) { setMessage('Choose an existing meal first.'); return }
     if (destination === 'new' && candidate.title.length > 160) { setMessage('Save recipe only or choose an existing meal; this title is too long for a new meal.'); return }
-    if (state.recipes.length >= 1000) { setMessage('Recipe storage is full; remove a recipe before importing.'); return }
-    if (destination === 'new' && state.meals.length >= 500) { setMessage('Meal storage is full; save recipe only or choose an existing meal.'); return }
+    if (full(state.recipes.length, 1000)) { setMessage('Recipe storage is full; remove a recipe before importing.'); return }
+    if (destination === 'new' && full(state.meals.length, 500)) { setMessage('Meal storage is full; save recipe only or choose an existing meal.'); return }
     if (targetMeal && (targetMeal.recipeIds?.length ?? 0) >= 50) { setMessage('That meal already has the maximum number of recipes.'); return }
     if (!window.confirm(`Save ${candidate.title}?`)) return
     const recipeId = crypto.randomUUID(); const mealId = targetMeal?.id ?? (destination === 'new' ? crypto.randomUUID() : undefined)
     const recipe = { id: recipeId, externalId: candidate.externalId, title: candidate.title, ...(mealId && { mealId }), source: { provider: 'Recipe Keeper', ...(candidate.source && { reference: candidate.source }) }, ...(candidate.category && { category: candidate.category }), ...(candidate.prepMinutes !== undefined && { prepMinutes: candidate.prepMinutes }), ...(candidate.cookMinutes !== undefined && { cookMinutes: candidate.cookMinutes }), ...(candidate.yield && { yield: candidate.yield }), ...(candidate.ingredients && { ingredients: candidate.ingredients }), ...(candidate.instructions && { instructions: candidate.instructions }) }
-    update((current) => ({ ...current, recipes: [...current.recipes, recipe], meals: destination === 'new' ? [...current.meals, { id: mealId!, name: candidate.title, active: true, ...(newToHousehold && { provisional: true }), safetyReview: 'unknown', recipeIds: [recipeId] }] : targetMeal ? current.meals.map((meal) => meal.id === targetMeal.id ? { ...meal, recipeIds: [...(meal.recipeIds ?? []), recipeId], safetyReview: 'unknown' } : meal) : current.meals }))
+    const { applied } = update((current) => ({ ...current, recipes: [...current.recipes, recipe], meals: destination === 'new' ? [...current.meals, { id: mealId!, name: candidate.title, active: true, ...(newToHousehold && { provisional: true }), safetyReview: 'unknown', recipeIds: [recipeId] }] : targetMeal ? current.meals.map((meal) => meal.id === targetMeal.id ? { ...meal, recipeIds: [...(meal.recipeIds ?? []), recipeId], safetyReview: 'unknown' } : meal) : current.meals }))
+    if (!applied) return
     setMessage(destination === 'recipe' ? 'Recipe saved without a meal.' : 'Recipe saved. Confirm compatibility before planning.')
     const remainingCandidates = candidates.filter((item) => item.externalId !== candidate.externalId)
     setCandidates(remainingCandidates); setSelectedCandidate(remainingCandidates[0]?.externalId ?? ''); setNewToHousehold(false)
@@ -430,6 +498,7 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
     try { setRepairPreview(previewRepair(state, repairPlan, { slotId: repairTarget.id, kind, ...(mealId && { mealId }), ...(recipeId && { recipeId }), ...(swapSlotId && { swapSlotId }), ...(leftoverLotId && { leftoverLotId }), ...(adaptationId && { adaptationId }), ...(kind === 'takeout' && { takeoutContext }) })) }
     catch (error) { setRepairPreview(undefined); setMessage(error instanceof Error ? error.message : 'That repair is no longer valid.') }
   }
+  // In shared mode the dinner's link is what marks leftovers as used, so using or releasing them leaves the lot itself alone.
   const confirmRepair = () => {
     if (!repairPreview) return
     if (!repairPlan || !repairTarget) return
@@ -442,9 +511,9 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
     const sourceRecipeId = failedLeftover && repairPlan.slots.find((slot) => slot.id === failedLeftover.sourceSlotId)?.recipeId
     const priorOutcome = correctedOutcomes(state.outcomes).find((outcome) => outcome.planId === repairPlan.id && outcome.planSlotId === repairTarget.id)
     const retroactiveTakeoutOutcome = verified.choice.kind === 'takeout' && repairTarget.dinnerReadyAt && priorOutcome ? { id: crypto.randomUUID(), planId: repairPlan.id, planSlotId: repairTarget.id, correctionOfOutcomeId: priorOutcome.id, recordedAt: new Date().toISOString(), dinnerReadyAt: repairTarget.dinnerReadyAt, acceptance: priorOutcome.acceptance, personFeedback: priorOutcome.personFeedback, recoveryClassification: classifyRecovery({ acceptance: priorOutcome.acceptance, repairKind: 'takeout', takeoutContext: verified.choice.takeoutContext }) } : undefined
-    const next: AppStateV4 = { ...state, recipes: failedLeftover?.multiplier ? state.recipes.map((recipe) => recipe.id === sourceRecipeId ? { ...recipe, leftoverQuantityMultiplier: failedLeftover.multiplier } : recipe) as AppStateV4['recipes'] : state.recipes, meals: failedLeftover?.remove ? state.meals.map((meal) => meal.id === repairPlan.slots.find((slot) => slot.id === failedLeftover.sourceSlotId)?.mealId ? { ...meal, plannedLeftoverDinner: undefined } : meal) : state.meals, plans: state.plans.map((plan) => { const repaired = verified.plans.find((item) => item.id === plan.id); const drafts = verified.revisionDrafts.filter((draft) => draft.planId === plan.id); return !repaired ? plan : { ...repaired, repairRevisions: [...(plan.repairRevisions ?? []), ...drafts.map((draft) => ({ id: crypto.randomUUID(), createdAt: new Date().toISOString(), slotId: draft.slotId, kind: draft.kind, ...(perishableRisk && { perishableDisposition: 'acknowledged-preservation-risk' as const }), ...(verified.choice.leftoverLotId && { leftoverLotId: verified.choice.leftoverLotId }), ...(verified.choice.adaptationId && { adaptationId: verified.choice.adaptationId }), ...(draft.kind === 'recovery' && verified.choice.kind !== 'recovery' && { reason: 'replan' }), ...(verified.choice.reason && { reason: verified.choice.reason }), ...(draft.kind === 'takeout' && verified.choice.takeoutContext && { takeoutContext: verified.choice.takeoutContext }) }))] } }), outcomes: retroactiveTakeoutOutcome ? [...state.outcomes, retroactiveTakeoutOutcome] : state.outcomes, leftoverLots: verified.leftoverLots }
-    if (!appStateV4Schema.safeParse(next).success) { setMessage('Changes are invalid and were not applied.'); return }
-    commit(next, false)
+    const next: AppStateV4 = { ...state, recipes: failedLeftover?.multiplier ? state.recipes.map((recipe) => recipe.id === sourceRecipeId ? { ...recipe, leftoverQuantityMultiplier: failedLeftover.multiplier } : recipe) as AppStateV4['recipes'] : state.recipes, meals: failedLeftover?.remove ? state.meals.map((meal) => meal.id === repairPlan.slots.find((slot) => slot.id === failedLeftover.sourceSlotId)?.mealId ? { ...meal, plannedLeftoverDinner: undefined } : meal) : state.meals, plans: state.plans.map((plan) => { const repaired = verified.plans.find((item) => item.id === plan.id); const drafts = verified.revisionDrafts.filter((draft) => draft.planId === plan.id); return !repaired ? plan : { ...repaired, repairRevisions: [...(plan.repairRevisions ?? []), ...drafts.map((draft) => ({ id: crypto.randomUUID(), createdAt: new Date().toISOString(), slotId: draft.slotId, kind: draft.kind, ...(perishableRisk && { perishableDisposition: 'acknowledged-preservation-risk' as const }), ...(verified.choice.leftoverLotId && { leftoverLotId: verified.choice.leftoverLotId }), ...(verified.choice.adaptationId && { adaptationId: verified.choice.adaptationId }), ...(draft.kind === 'recovery' && verified.choice.kind !== 'recovery' && { reason: 'replan' }), ...(verified.choice.reason && { reason: verified.choice.reason }), ...(draft.kind === 'takeout' && verified.choice.takeoutContext && { takeoutContext: verified.choice.takeoutContext }) }))] } }), outcomes: retroactiveTakeoutOutcome ? [...state.outcomes, retroactiveTakeoutOutcome] : state.outcomes, leftoverLots: shared ? state.leftoverLots.map((lot) => verified.leftoverLots.find((item) => item.id === lot.id)?.active === false && !verified.consumedLotIds.includes(lot.id) ? { ...lot, active: false } : lot) : verified.leftoverLots }
+    if (!valid(next)) { setMessage('Changes are invalid and were not applied.'); return }
+    if (!commit(next, false).applied) return
     const nextFailedLeftover = unresolvedFailedLeftovers(next)[0]
     setRepairPreview(undefined); setFailedLeftover(nextFailedLeftover && { sourceSlotId: nextFailedLeftover.sourceSlotId }); setRepairPlanId(nextFailedLeftover?.planId ?? ''); setRepairSlotId(nextFailedLeftover?.dependentSlotId); setRepairOpen(Boolean(nextFailedLeftover)); setReviewNeeded((notices) => { const next = new Set(notices); verified.revisionDrafts.forEach((draft) => next.delete(`${draft.planId}:${draft.slotId}`)); return next }); setMessage(nextFailedLeftover ? 'Another failed leftover dinner needs repair.' : 'Plan repair confirmed.')
   }
@@ -454,7 +523,8 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
     const normalRecipeId = meal?.recipeIds?.map((id) => state.recipes.find((recipe) => recipe.id === id)?.id).find(Boolean) ?? state.recipes.find((recipe) => recipe.mealId === meal?.id)?.id
     const recipe = state.recipes.find((item) => item.id === adaptationRecipeId)
     if (!result.valid || !meal || !adaptationName.trim() || !recipe || recipe.id === normalRecipeId || !(recipe.mealId === meal.id || meal.recipeIds?.includes(recipe.id))) { setMessage(result.reason ?? 'Choose a meal, distinct linked recipe, and adaptation name first.'); return }
-    update((current) => ({ ...current, meals: current.meals.map((item) => item.id !== adaptationMealId ? item : { ...item, adaptations: [...(item.adaptations ?? []), { id: crypto.randomUUID(), name: adaptationName.trim(), recipeId: adaptationRecipeId, dinerId: adaptationDinerId, issue: adaptationIssue.trim(), solvesIssue: true, coordinatedCooking: true, noSecondEntree: true, noUnplannedProtein: true, noSeparateTimeline: true, noExtraEffort: true }] }) }))
+    const { applied } = update((current) => ({ ...current, meals: current.meals.map((item) => item.id !== adaptationMealId ? item : { ...item, adaptations: [...(item.adaptations ?? []), { id: crypto.randomUUID(), name: adaptationName.trim(), recipeId: adaptationRecipeId, dinerId: adaptationDinerId, issue: adaptationIssue.trim(), solvesIssue: true, coordinatedCooking: true, noSecondEntree: true, noUnplannedProtein: true, noSeparateTimeline: true, noExtraEffort: true }] }) }))
+    if (!applied) return
     setAdaptationName(''); setAdaptationIssue(''); setAdaptationRecipeId(''); setMessage('Shared-meal adaptation saved.')
   }
   const linkRecovery = (mealId: string, recoveryMealId: string) => {
@@ -483,10 +553,11 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
     const effort = activeEffortMinutes === '' ? undefined : Number(activeEffortMinutes)
     const acceptance = householdAcceptance(feedback.map((item) => item.acceptance))
     const noCookingEvidence = leftoverConsumer(feedbackSlot) || !feedbackSlot.mealId
-    if (!noCookingEvidence && (leftoverCoverage === 'one' || leftoverCoverage === 'more-than-one') && state.leftoverLots.length >= 500) { setMessage('Leftover storage is full.'); return }
+    if (!noCookingEvidence && (leftoverCoverage === 'one' || leftoverCoverage === 'more-than-one') && full(state.leftoverLots.length, 500)) { setMessage('Leftover storage is full.'); return }
     const outcome = { id: crypto.randomUUID(), planId: feedbackPlan.id, planSlotId: feedbackSlot.id, ...(feedbackSlot.mealId && { mealId: feedbackSlot.mealId }), ...(feedbackSlot.recipeId && { recipeId: feedbackSlot.recipeId }), ...(feedbackCorrectionId && { correctionOfOutcomeId: feedbackCorrectionId }), ...((leftoverConsumer(feedbackSlot) || prior?.leftoverServing) && { leftoverServing: true as const }), recordedAt: new Date().toISOString(), ...(!noCookingEvidence && feedbackSlot.cookingStartedAt && { cookingStartedAt: feedbackSlot.cookingStartedAt, dinnerReadyAt: feedbackSlot.dinnerReadyAt }), ...(!noCookingEvidence && effort !== undefined && Number.isInteger(effort) && effort >= 0 && effort <= 10_080 && { activeEffortMinutes: effort }), acceptance, personFeedback: feedback, ...(!noCookingEvidence && { leftoverCoverage }), recoveryClassification: classifyRecovery({ acceptance, repairKind: revision?.kind, takeoutContext: revision?.takeoutContext }) }
     const dependentIds = !noCookingEvidence && leftoverCoverage !== 'one' && leftoverCoverage !== 'more-than-one' ? missingLeftoverDependencies(feedbackPlan, feedbackSlot.id) : []
-    update((current) => ({ ...current, outcomes: [...current.outcomes, outcome], leftoverLots: [...current.leftoverLots.map((lot) => feedbackCorrectionId && lot.sourcePlanId === feedbackPlan.id && lot.sourceSlotId === feedbackSlot.id ? { ...lot, active: false } : lot), ...(!noCookingEvidence && (leftoverCoverage === 'one' || leftoverCoverage === 'more-than-one') && current.leftoverLots.length < 500 ? [{ id: crypto.randomUUID(), sourcePlanId: feedbackPlan.id, sourceSlotId: feedbackSlot.id, ...(feedbackSlot.mealId && { sourceMealId: feedbackSlot.mealId }), dinnerCoverage: leftoverCoverage, active: true }] : [])], plans: current.plans.map((plan) => plan.id !== feedbackPlan.id ? plan : { ...plan, slots: plan.slots.map((slot) => slot.id === feedbackSlot.id ? { ...slot, feedbackDismissed: true } : slot) }) }))
+    const { applied } = update((current) => ({ ...current, outcomes: [...current.outcomes, outcome], leftoverLots: [...current.leftoverLots.map((lot) => feedbackCorrectionId && lot.sourcePlanId === feedbackPlan.id && lot.sourceSlotId === feedbackSlot.id ? { ...lot, active: false } : lot), ...(!noCookingEvidence && (leftoverCoverage === 'one' || leftoverCoverage === 'more-than-one') && !full(current.leftoverLots.length, 500) ? [{ id: crypto.randomUUID(), sourcePlanId: feedbackPlan.id, sourceSlotId: feedbackSlot.id, ...(feedbackSlot.mealId && { sourceMealId: feedbackSlot.mealId }), dinnerCoverage: leftoverCoverage, active: true }] : [])], plans: current.plans.map((plan) => plan.id !== feedbackPlan.id ? plan : { ...plan, slots: plan.slots.map((slot) => slot.id === feedbackSlot.id ? { ...slot, feedbackDismissed: true } : slot) }) }))
+    if (!applied) return
     setFeedbackTarget(undefined); setFeedbackCorrectionId(undefined); setPersonFeedback({}); setLeftoverCoverage('none'); setActiveEffortMinutes('')
     if (dependentIds[0]) { setRepairPlanId(feedbackPlan.id); setRepairSlotId(dependentIds[0]); setRepairOpen(true); setFailedLeftover({ sourceSlotId: feedbackSlot.id }); setMessage('Expected leftovers are insufficient. Choose and confirm the smallest repair.') } else setMessage('Dinner feedback recorded.')
   }
@@ -495,20 +566,36 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
     const next: AppStateV4 = { ...state, plans: state.plans.map((plan) => plan.id !== shoppingPlan.id ? plan : { ...plan, shopping: { confirmedAt: new Date().toISOString(), partial: groceries.incompleteMeals.length > 0, skippedIncompleteMealIds: [...skippedIncompleteMeals], items: groceries.items.map((item) => ({ id: item.id, label: item.label, sourceLines: item.sourceLines, sourceSlotIds: item.sourceSlotIds, mealIds: item.mealIds, perishable: perishableItems.has(item.id), availability: unavailableItems.has(item.id) ? 'unavailable' : skippedItems.has(item.id) ? 'skipped' : 'available' })) } }) }
     const confirmed = next.plans.find((plan) => plan.id === shoppingPlan.id)!
     const targets = [...new Set(confirmed.shopping!.items.flatMap((item) => unavailableShoppingTargets(next, confirmed.id, item)))]
-    if (!appStateV4Schema.safeParse(next).success) { setMessage('Changes are invalid and were not applied.'); return }
-    commit(next, false)
+    if (!valid(next)) { setMessage('Changes are invalid and were not applied.'); return }
+    if (!commit(next, false).applied) return
     setReviewNeeded((notices) => new Set([...notices, ...targets.map((slotId) => `${confirmed.id}:${slotId}`)]))
     if (targets.length === 1) { setRepairPlanId(confirmed.id); setRepairSlotId(targets[0]); setRepairOpen(true); setMessage('Unavailable ingredients need a confirmed repair.') }
     else if (targets.length > 1) { setRepairPlanId(confirmed.id); setRepairSlotId(undefined); setRepairOpen(false); setMessage('Unavailable ingredients need review; choose an affected date.') }
     else setMessage('Shopping completion recorded.')
+  }
+  const confirmations = { week: confirmWeeklyPlan, repair: confirmRepair, shopping: confirmShopping }
+  const latestConfirmations = useRef(confirmations)
+  const confirming = useRef(false)
+  useEffect(() => { latestConfirmations.current = confirmations })
+  /** Confirms only against the household's current version. The check can take a moment, so read the controls after it. */
+  const confirmCurrent = (action: keyof typeof confirmations) => {
+    if (!shared) { confirmations[action](); return }
+    if (confirming.current) return
+    confirming.current = true
+    void shared.household.refresh().then((current) => {
+      if (shared.household.getSnapshot().serverVersion !== serverVersion) return
+      if (current) latestConfirmations.current[action]()
+      else if (!['saved', 'pending'].includes(shared.household.getSnapshot().save)) setBlocked((count) => count + 1)
+      else setMessage('Could not check for changes, so nothing was confirmed. Try again.')
+    }).finally(() => { confirming.current = false })
   }
 
   return (
     <main className="shell">
       <h1>What’s for dinner?</h1>
       <p>Build a small household meal library to start.</p>
-      <p aria-live="polite">{saveStatus === 'saved' ? 'Changes saved locally.' : 'Changes are not saved locally.'}</p>
-      {message && <p role="status">{message}</p>}
+      {shared ? <SharedSaveStatus shared={shared} blocked={blocked} onDropped={() => setMessage('Your unsaved change was dropped.')} /> : <p aria-live="polite">{saveStatus === 'saved' ? 'Changes saved locally.' : 'Changes are not saved locally.'}</p>}
+      {message && (!shared || shared.snapshot.save === 'saved') && <p role="status">{message}</p>}
       <section aria-labelledby="household-heading">
         <h2 id="household-heading">Household</h2>
         <form className="actions" onSubmit={(event) => { event.preventDefault(); addDiner() }}>
@@ -539,7 +626,7 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
           <h3>Weekly plan preview</h3>
           {weeklyPreview.kind === 'plan' ? <><ol>{weeklyPreview.slots.map((slot) => <li key={slot.date}><strong>{slot.date}</strong>: {plannedTakeoutDates.includes(slot.date) ? 'Takeout' : state.meals.find((meal) => meal.id === slot.mealId)?.name} {slot.leftoverFrom !== undefined && '(planned leftovers)'} <button onClick={() => togglePlannedTakeout(slot.date)}> {plannedTakeoutDates.includes(slot.date) ? 'Use planned meal' : `Plan takeout for ${slot.date}`}</button><br /><small>{slot.confidence} · {slot.score} reliability points. {slot.reasons.join(' ')}</small></li>)}</ol>
             {weeklyPreview.optional && <div><p>Optional unfamiliar meal: {state.meals.find((meal) => meal.id === weeklyPreview.optional?.mealId)?.name}. No action keeps familiar fallback {state.meals.find((meal) => meal.id === weeklyPreview.optional?.fallbackMealId)?.name}.</p><p className="actions"><button onClick={() => chooseOptionalMeal('use')}>Use this meal</button><button onClick={() => chooseOptionalMeal('adapt')}>Make it work for us</button><button onClick={() => chooseOptionalMeal('reject')}>Not for us</button></p>{optionalAction !== 'fallback' && <p>{optionalAction === 'adapt' && !state.meals.find((meal) => meal.id === weeklyPreview.optional?.mealId)?.adaptations?.length ? 'No saved shared adaptation is available, so the familiar fallback remains selected.' : optionalAction === 'reject' ? 'The familiar fallback remains selected.' : weeklyPreview.slots.some((slot) => slot.mealId === weeklyPreview.optional?.mealId) ? 'Your chosen unfamiliar meal is in this preview.' : 'That unfamiliar meal cannot fit the first cooking night, so the familiar fallback remains selected.'}</p>}</div>}
-            <button onClick={confirmWeeklyPlan} disabled={state.plans.length >= 100 && !state.plans.some((plan) => plan.confirmed && plan.slots.some((slot) => !slot.dinnerReadyAt && weeklyPreview.slots.some((preview) => preview.date === slot.date)))}>Confirm weekly plan</button></> : <>{!(weeklyPreview.kind === 'no-eligible' && weeklyPreview.blockedDates.length) && <p>{weeklyPreview.nextStep}</p>}{weeklyPreview.kind === 'no-eligible' && weeklyPreview.blockedDates.map((blocked) => <p key={blocked.date}><strong>{blocked.date} needs a {blocked.capacity === 'hands-off' ? 'hands-off' : blocked.capacity === 'constrained' ? 'quick-cook' : 'eligible'} dinner.</strong> {blocked.capacity === 'hands-off' ? 'Mark a slow-cooker recipe, plan leftovers, change this schedule exception to quick-cook, or plan takeout.' : blocked.capacity === 'constrained' ? 'Change this schedule exception to normal, choose a meal that takes 30 minutes hands-on or less, or plan takeout.' : 'Choose an eligible meal, or plan takeout.'}</p>)}<p className="actions">{weeklyPreview.kind === 'no-eligible' && weeklyPreview.blockedDates.map((blocked) => <button key={blocked.date} onClick={() => togglePlannedTakeout(blocked.date)}>{plannedTakeoutDates.includes(blocked.date) ? 'Use planned meal' : `Plan takeout for ${blocked.date}`}</button>)}</p></>}
+            <button onClick={() => confirmCurrent('week')} disabled={full(state.plans.length, 100) && !state.plans.some((plan) => plan.confirmed && plan.slots.some((slot) => !slot.dinnerReadyAt && weeklyPreview.slots.some((preview) => preview.date === slot.date)))}>Confirm weekly plan</button></> : <>{!(weeklyPreview.kind === 'no-eligible' && weeklyPreview.blockedDates.length) && <p>{weeklyPreview.nextStep}</p>}{weeklyPreview.kind === 'no-eligible' && weeklyPreview.blockedDates.map((blocked) => <p key={blocked.date}><strong>{blocked.date} needs a {blocked.capacity === 'hands-off' ? 'hands-off' : blocked.capacity === 'constrained' ? 'quick-cook' : 'eligible'} dinner.</strong> {blocked.capacity === 'hands-off' ? 'Mark a slow-cooker recipe, plan leftovers, change this schedule exception to quick-cook, or plan takeout.' : blocked.capacity === 'constrained' ? 'Change this schedule exception to normal, choose a meal that takes 30 minutes hands-on or less, or plan takeout.' : 'Choose an eligible meal, or plan takeout.'}</p>)}<p className="actions">{weeklyPreview.kind === 'no-eligible' && weeklyPreview.blockedDates.map((blocked) => <button key={blocked.date} onClick={() => togglePlannedTakeout(blocked.date)}>{plannedTakeoutDates.includes(blocked.date) ? 'Use planned meal' : `Plan takeout for ${blocked.date}`}</button>)}</p></>}
           {weeklyPreview.excluded.length > 0 && <details><summary>{weeklyPreview.excluded.length} meal exclusions</summary><ul>{weeklyPreview.excluded.map((item) => <li key={`${item.mealId}-${item.reason}`}>{state.meals.find((meal) => meal.id === item.mealId)?.name}: {item.reason}</li>)}</ul></details>}
         </div>}
         {state.plans.filter((plan) => plan.confirmed).map((plan) => <div key={plan.id}><h3>Current weekly plan</h3><ol>{plan.slots.map((slot) => {
@@ -569,7 +656,7 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
         {!shoppingPlan.shopping && groceries.incompleteMeals.map((meal) => <label key={meal.mealId}><input aria-label={`Ingredients unavailable or skipped for ${meal.mealName}`} type="checkbox" checked={skippedIncompleteMeals.has(meal.mealId)} onChange={(event) => { setRepairPreview(undefined); setSkippedIncompleteMeals((current) => { const next = new Set(current); if (event.target.checked) next.add(meal.mealId); else next.delete(meal.mealId); return next }) }} /> Ingredients unavailable/skipped for {meal.mealName}</label>)}
         <ul>{shoppingItems.map((item) => <li key={item.id}><label><input aria-label={`Unavailable ${item.label}`} type="checkbox" checked={shoppingPlan.shopping ? ('availability' in item && item.availability === 'unavailable') : unavailableItems.has(item.id)} onChange={(event) => { setRepairPreview(undefined); setUnavailableItems((current) => { const next = new Set(current); if (event.target.checked) { next.add(item.id); setSkippedItems((skipped) => { const nextSkipped = new Set(skipped); nextSkipped.delete(item.id); return nextSkipped }) } else next.delete(item.id); return next }) }} /> {item.label}</label><label><input aria-label={`Skip ${item.label}`} type="checkbox" checked={shoppingPlan.shopping ? ('availability' in item && item.availability === 'skipped') : skippedItems.has(item.id)} onChange={(event) => { setRepairPreview(undefined); setSkippedItems((current) => { const next = new Set(current); if (event.target.checked) { next.add(item.id); setUnavailableItems((unavailable) => { const nextUnavailable = new Set(unavailable); nextUnavailable.delete(item.id); return nextUnavailable }) } else next.delete(item.id); return next }) }} /> Skip</label><label><input aria-label={`Perishable ${item.label}`} type="checkbox" checked={shoppingPlan.shopping ? ('perishable' in item && item.perishable) : perishableItems.has(item.id)} onChange={(event) => { setRepairPreview(undefined); setPerishableItems((current) => { const next = new Set(current); if (event.target.checked) next.add(item.id); else next.delete(item.id); return next }) }} /> Perishable</label><small> Sources: {item.sourceLines.join('; ')}</small></li>)}</ul>
         {shoppingItems.some((item) => 'manualQuantityAdjustment' in item && item.manualQuantityAdjustment) && <p>Manual quantity adjustment: unparsed ingredient quantities were not scaled.</p>}
-        <button disabled={groceries.incompleteMeals.some((meal) => !skippedIncompleteMeals.has(meal.mealId))} onClick={confirmShopping}>Shopping done</button>
+        <button disabled={groceries.incompleteMeals.some((meal) => !skippedIncompleteMeals.has(meal.mealId))} onClick={() => confirmCurrent('shopping')}>Shopping done</button>
         </fieldset>
         </>}
       </section>}
@@ -580,8 +667,8 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
         <button disabled={!repairTarget || Boolean(failedLeftover)} onClick={() => { setRepairOpen(true); setRepairPreview(undefined) }}>Plans changed</button>
         {repairOpen && repairTarget && <div className="repair-options"><button onClick={() => setRepairPreview(undefined)}>Just show me options</button><p>Choose one whole-household option for {state.meals.find((meal) => meal.id === repairTarget.mealId)?.name}.</p>
           {failedLeftover && (() => { const source = repairPlan?.slots.find((slot) => slot.id === failedLeftover.sourceSlotId); const recipe = state.recipes.find((item) => item.id === source?.recipeId) as (typeof state.recipes[number] & { leftoverQuantityMultiplier?: 1.5 | 2 }) | undefined; const multiplier = recipe?.leftoverQuantityMultiplier; return <p className="actions"><button onClick={() => { setFailedLeftover({ sourceSlotId: failedLeftover.sourceSlotId, remove: true }); showRepair('replan') }}>Remove leftover planning</button>{recipe && multiplier === undefined && <button onClick={() => { setFailedLeftover({ sourceSlotId: failedLeftover.sourceSlotId, multiplier: 1.5 }); showRepair('replan') }}>Increase recipe quantity to 1.5x</button>}{recipe && multiplier !== 2 && <button onClick={() => { setFailedLeftover({ sourceSlotId: failedLeftover.sourceSlotId, multiplier: 2 }); showRepair('replan') }}>Increase recipe quantity to 2x</button>}</p> })()}
-          {!failedLeftover && <p className="actions">{!repairTarget.dinnerReadyAt && <>{repairTarget.mealId && <button onClick={() => showRepair('replan')}>Replan with eligible meal</button>}{!leftoverConsumer(repairTarget) && repairMeal?.adaptations?.filter((adaptation) => adaptation.solvesIssue && adaptation.coordinatedCooking && adaptation.noSecondEntree && adaptation.noUnplannedProtein && adaptation.noSeparateTimeline && adaptation.noExtraEffort && adaptation.recipeId && adaptation.recipeId !== repairTarget.recipeId && adaptation.recipeId !== repairNormalRecipeId && state.recipes.some((recipe) => recipe.id === adaptation.recipeId && (recipe.mealId === repairTarget.mealId || repairMeal.recipeIds?.includes(recipe.id)))).map((adaptation) => <button key={adaptation.id} onClick={() => showRepair('simpler', repairTarget.mealId, adaptation.recipeId, undefined, undefined, adaptation.id)}>Use {adaptation.name}</button>)}{!repairSlotHasLeftoverLink(repairTarget.id) && repairPlan!.slots.filter((slot) => slot.id !== repairTarget.id && slot.mealId && !slot.dinnerReadyAt && !repairSlotHasLeftoverLink(slot.id)).map((slot) => <button key={slot.id} onClick={() => showRepair('swap', undefined, undefined, slot.id)}>Swap with {state.meals.find((meal) => meal.id === slot.mealId)?.name}</button>)}{state.leftoverLots.filter((lot) => lot.active !== false && (lot.dinnerCoverage === 'one' || lot.dinnerCoverage === 'more-than-one') && lot.sourceMealId).map((lot) => <button key={lot.id} onClick={() => showRepair('leftovers', lot.sourceMealId, undefined, undefined, lot.id)}>Use confirmed leftovers</button>)}{repairMeal?.recoveryMealIds?.map((mealId) => <button key={mealId} onClick={() => showRepair('recovery', mealId)}>Use recovery {state.meals.find((meal) => meal.id === mealId)?.name}</button>)}</>}<label>Takeout context<select value={takeoutContext} onChange={(event) => setTakeoutContext(event.target.value as typeof takeoutContext)}><option value="planned">Planned</option><option value="unforeseeable-disruption">Unforeseeable disruption</option><option value="predictable-planning-or-acceptance-failure">Predictable planning or acceptance failure</option></select></label><button onClick={() => showRepair('takeout')}>Choose takeout</button></p>}
-          {repairPreview && <div>{failedLeftover && <p>Future recipe preference cannot fix cooked food; the dependent dinner is being replanned.</p>}<p>Repair preview: {repairPreview.choice.adaptationId ? `${state.meals.find((meal) => meal.id === repairTarget.mealId)?.name} uses ${repairMeal?.adaptations?.find((adaptation) => adaptation.id === repairPreview.choice.adaptationId)?.name}` : `${state.meals.find((meal) => meal.id === repairTarget.mealId)?.name} becomes ${repairPreview.choice.kind === 'takeout' ? 'takeout' : state.meals.find((meal) => meal.id === repairPreview.plan.slots.find((slot) => slot.id === repairTarget.id)?.mealId)?.name}`}. Unaffected days stay unchanged.</p>{repairPreview.changedSlotIds.length > 0 && <ul>{repairPreview.revisionDrafts.map((draft) => { const before = state.plans.find((plan) => plan.id === draft.planId)?.slots.find((slot) => slot.id === draft.slotId); const after = repairPreview.plans.find((plan) => plan.id === draft.planId)?.slots.find((slot) => slot.id === draft.slotId); return <li key={`${draft.planId}:${draft.slotId}`}>{before?.date}: {state.meals.find((meal) => meal.id === before?.mealId)?.name ?? 'Takeout'} → {state.meals.find((meal) => meal.id === after?.mealId)?.name ?? 'Takeout'}{before?.leftoverFromSlotId !== after?.leftoverFromSlotId && ' (planned leftover dependency changed)'}{JSON.stringify(before?.leftoverLotIds ?? []) !== JSON.stringify(after?.leftoverLotIds ?? []) && ` (confirmed leftover lots: ${(before?.leftoverLotIds ?? []).join(', ') || 'none'} → ${(after?.leftoverLotIds ?? []).join(', ') || 'none'})`}</li> })}</ul>}{repairPreview.consumedLotIds.length > 0 && <p>Confirmed leftover lots consumed: {repairPreview.consumedLotIds.join(', ')}.</p>}{repairPreview.releasedLotIds.length > 0 && <p>Confirmed leftover lots released: {repairPreview.releasedLotIds.join(', ')}.</p>}{repairGroceryChanges && <><p>Grocery changes: {repairGroceryChanges.added.length ? `add ${repairGroceryChanges.added.join(', ')}` : 'no additions'}; {repairGroceryChanges.removed.length ? `remove ${repairGroceryChanges.removed.join(', ')}` : 'no removals'}.</p>{repairGroceryChanges.manual.length > 0 && <p>Manual quantity adjustment: {repairGroceryChanges.manual.join(', ')}.</p>}</>}{repairPreview.perishableRisks.length > 0 && <label><input aria-label="Acknowledge perishable grocery risk" type="checkbox" checked={perishableAcknowledged} onChange={(event) => setPerishableAcknowledged(event.target.checked)} /> I understand this replaces meals with confirmed perishables.</label>}<button onClick={confirmRepair}>Confirm repair</button></div>}
+          {!failedLeftover && <p className="actions">{!repairTarget.dinnerReadyAt && <>{repairTarget.mealId && <button onClick={() => showRepair('replan')}>Replan with eligible meal</button>}{!leftoverConsumer(repairTarget) && repairMeal?.adaptations?.filter((adaptation) => adaptation.solvesIssue && adaptation.coordinatedCooking && adaptation.noSecondEntree && adaptation.noUnplannedProtein && adaptation.noSeparateTimeline && adaptation.noExtraEffort && adaptation.recipeId && adaptation.recipeId !== repairTarget.recipeId && adaptation.recipeId !== repairNormalRecipeId && state.recipes.some((recipe) => recipe.id === adaptation.recipeId && (recipe.mealId === repairTarget.mealId || repairMeal.recipeIds?.includes(recipe.id)))).map((adaptation) => <button key={adaptation.id} onClick={() => showRepair('simpler', repairTarget.mealId, adaptation.recipeId, undefined, undefined, adaptation.id)}>Use {adaptation.name}</button>)}{!repairSlotHasLeftoverLink(repairTarget.id) && repairPlan!.slots.filter((slot) => slot.id !== repairTarget.id && slot.mealId && !slot.dinnerReadyAt && !repairSlotHasLeftoverLink(slot.id)).map((slot) => <button key={slot.id} onClick={() => showRepair('swap', undefined, undefined, slot.id)}>Swap with {state.meals.find((meal) => meal.id === slot.mealId)?.name}</button>)}{state.leftoverLots.filter((lot) => lot.active !== false && (lot.dinnerCoverage === 'one' || lot.dinnerCoverage === 'more-than-one') && lot.sourceMealId && !state.plans.some((plan) => plan.slots.some((slot) => slot.leftoverLotIds?.includes(lot.id)))).map((lot) => <button key={lot.id} onClick={() => showRepair('leftovers', lot.sourceMealId, undefined, undefined, lot.id)}>Use confirmed leftovers</button>)}{repairMeal?.recoveryMealIds?.map((mealId) => <button key={mealId} onClick={() => showRepair('recovery', mealId)}>Use recovery {state.meals.find((meal) => meal.id === mealId)?.name}</button>)}</>}<label>Takeout context<select value={takeoutContext} onChange={(event) => setTakeoutContext(event.target.value as typeof takeoutContext)}><option value="planned">Planned</option><option value="unforeseeable-disruption">Unforeseeable disruption</option><option value="predictable-planning-or-acceptance-failure">Predictable planning or acceptance failure</option></select></label><button onClick={() => showRepair('takeout')}>Choose takeout</button></p>}
+          {repairPreview && <div>{failedLeftover && <p>Future recipe preference cannot fix cooked food; the dependent dinner is being replanned.</p>}<p>Repair preview: {repairPreview.choice.adaptationId ? `${state.meals.find((meal) => meal.id === repairTarget.mealId)?.name} uses ${repairMeal?.adaptations?.find((adaptation) => adaptation.id === repairPreview.choice.adaptationId)?.name}` : `${state.meals.find((meal) => meal.id === repairTarget.mealId)?.name} becomes ${repairPreview.choice.kind === 'takeout' ? 'takeout' : state.meals.find((meal) => meal.id === repairPreview.plan.slots.find((slot) => slot.id === repairTarget.id)?.mealId)?.name}`}. Unaffected days stay unchanged.</p>{repairPreview.changedSlotIds.length > 0 && <ul>{repairPreview.revisionDrafts.map((draft) => { const before = state.plans.find((plan) => plan.id === draft.planId)?.slots.find((slot) => slot.id === draft.slotId); const after = repairPreview.plans.find((plan) => plan.id === draft.planId)?.slots.find((slot) => slot.id === draft.slotId); return <li key={`${draft.planId}:${draft.slotId}`}>{before?.date}: {state.meals.find((meal) => meal.id === before?.mealId)?.name ?? 'Takeout'} → {state.meals.find((meal) => meal.id === after?.mealId)?.name ?? 'Takeout'}{before?.leftoverFromSlotId !== after?.leftoverFromSlotId && ' (planned leftover dependency changed)'}{JSON.stringify(before?.leftoverLotIds ?? []) !== JSON.stringify(after?.leftoverLotIds ?? []) && ` (confirmed leftover lots: ${(before?.leftoverLotIds ?? []).join(', ') || 'none'} → ${(after?.leftoverLotIds ?? []).join(', ') || 'none'})`}</li> })}</ul>}{repairPreview.consumedLotIds.length > 0 && <p>Confirmed leftover lots consumed: {repairPreview.consumedLotIds.join(', ')}.</p>}{repairPreview.releasedLotIds.length > 0 && <p>Confirmed leftover lots released: {repairPreview.releasedLotIds.join(', ')}.</p>}{repairGroceryChanges && <><p>Grocery changes: {repairGroceryChanges.added.length ? `add ${repairGroceryChanges.added.join(', ')}` : 'no additions'}; {repairGroceryChanges.removed.length ? `remove ${repairGroceryChanges.removed.join(', ')}` : 'no removals'}.</p>{repairGroceryChanges.manual.length > 0 && <p>Manual quantity adjustment: {repairGroceryChanges.manual.join(', ')}.</p>}</>}{repairPreview.perishableRisks.length > 0 && <label><input aria-label="Acknowledge perishable grocery risk" type="checkbox" checked={perishableAcknowledged} onChange={(event) => setPerishableAcknowledged(event.target.checked)} /> I understand this replaces meals with confirmed perishables.</label>}<button onClick={() => confirmCurrent('repair')}>Confirm repair</button></div>}
         </div>}
       </section>}
       <section aria-labelledby="meals-heading">
@@ -590,7 +677,7 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
         <form className="actions" onSubmit={(event) => { event.preventDefault(); addMeal() }}>
           <label>Meal name<input maxLength={160} value={mealName} onChange={(event) => setMealName(event.target.value)} /></label>
           <label><input aria-label={`Plan one leftover dinner for ${mealName}`} type="checkbox" checked={plannedLeftoverDinner} onChange={(event) => setPlannedLeftoverDinner(event.target.checked)} /> Plan one leftover dinner</label>
-          <button disabled={state.meals.length >= 500}>Add meal</button>
+          <button disabled={full(state.meals.length, 500)}>Add meal</button>
         </form>
         {state.meals.length > 0 && state.household.diners.length > 0 && <form className="actions" onSubmit={(event) => { event.preventDefault(); saveAdaptation() }}>
           <label>Adapt meal<select value={adaptationMealId} onChange={(event) => { setAdaptationMealId(event.target.value); setAdaptationRecipeId('') }}><option value="">Choose a meal</option>{state.meals.map((meal) => <option key={meal.id} value={meal.id}>{meal.name}</option>)}</select></label>
@@ -624,11 +711,11 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
       </section>
       <p className="actions">
         <button onClick={() => download('whats-for-dinner-backup.json', exportAppState(state))}>Export backup</button>
-        <label>
+        {!shared && <><label>
           Import backup
           <input type="file" accept="application/json" onChange={onImport} />
         </label>
-        <button onClick={reset}>Reset data</button>
+        <button onClick={reset}>Reset data</button></>}
       </p>
       <section aria-labelledby="recipe-keeper-heading">
         <h2 id="recipe-keeper-heading">Recipe Keeper import</h2>

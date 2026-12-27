@@ -40,6 +40,17 @@ async function getSession(refresh = false): Promise<Session> {
 /** Current access token; throws a SessionError. Pass true after an API 401 to force one refresh. */
 export const getAccessToken = async (refresh = false) => (await getSession(refresh)).access_token
 
+/** Tokens for one person only: null once they are signed out or someone else has signed in. */
+export const accessTokenFor = (userId: string) => async (refresh = false): Promise<string | null> => {
+  try {
+    const session = await getSession(refresh)
+    return session.user.id === userId ? session.access_token : null
+  } catch (error) {
+    if (error instanceof SessionError && error.kind === 'signed-out') return null
+    throw error
+  }
+}
+
 async function request(query: string, body?: object, token?: string): Promise<Response> {
   try {
     return await fetch(`/api/households${query}`, {

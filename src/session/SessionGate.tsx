@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { HouseholdBar } from './HouseholdBar'
-import { connectWithCode, emailSignInLink, loadHousehold, SessionError, signOut, supabase, type Household } from './session'
+import { accessTokenFor, connectWithCode, emailSignInLink, loadHousehold, SessionError, signOut, supabase, type Household } from './session'
+import type { HouseholdSession } from '../state/sharedHousehold'
 import '../app.css'
 
 type State = { notice?: string } & (
@@ -13,15 +14,25 @@ const ended = 'You’ve been signed out.'
 const deadLink = () => new URLSearchParams(window.location.hash.slice(1)).has('error') ? 'That sign-in link has expired or was already used. Send a new one.' : undefined
 const unreachable = 'Can’t connect. Check the internet connection and try again.'
 
-export default function SessionGate({ children }: { children: ReactNode }) {
-  return supabase ? <Gate auth={supabase.auth}>{children}</Gate> : children
+type Children = (household?: HouseholdSession) => ReactNode
+
+/** Opens the app with the signed-in household, or without one when sign-in is not configured. */
+export default function SessionGate({ children }: { children: Children }) {
+  return supabase ? <Gate auth={supabase.auth}>{children}</Gate> : children()
 }
 
-function Gate({ auth, children }: { auth: NonNullable<typeof supabase>['auth']; children: ReactNode }) {
+function Gate({ auth, children }: { auth: NonNullable<typeof supabase>['auth']; children: Children }) {
   const [state, setState] = useState<State>({ status: 'loading' })
   const latest = useRef(0)
   const userId = useRef<string | null | undefined>(null) // null until the first check finishes
   const leaving = useRef(false)
+  const [unsaved, setUnsaved] = useState(false)
+  const [lost, setLost] = useState(false)
+
+  const onUnsaved = useCallback((change: 'unsaved' | 'settled' | 'lost') => {
+    setUnsaved(change === 'unsaved')
+    if (change === 'lost') setLost(true)
+  }, [])
 
   const check = useCallback(async () => {
     const turn = ++latest.current
@@ -46,7 +57,14 @@ function Gate({ auth, children }: { auth: NonNullable<typeof supabase>['auth']; 
         latest.current++
         userId.current = undefined
         setState({ status: 'signed-out', notice: leaving.current ? undefined : ended })
-      } else if (event === 'SIGNED_IN' && userId.current !== null && session?.user.id !== userId.current) setTimeout(check)
+      } else if (event === 'SIGNED_IN' && userId.current !== null && session?.user.id !== userId.current) {
+        // Someone else signed in, perhaps in another tab. Remove the last person's household before anything can fail.
+        if (userId.current) {
+          latest.current++
+          setState({ status: 'loading' })
+        }
+        setTimeout(check)
+      }
     })
     const recheck = () => { if (document.visibilityState === 'visible' && userId.current) void check() }
     document.addEventListener('visibilitychange', recheck)
@@ -69,9 +87,13 @@ function Gate({ auth, children }: { auth: NonNullable<typeof supabase>['auth']; 
     }
   }
 
+  // Kept apart from the other notices, which later checks replace, so that it stays until someone has read it.
+  const lostNotice = lost && <p role="alert">The last change made here may not have been saved. Check it before you carry on. <button type="button" onClick={() => setLost(false)}>OK</button></p>
+
   if (state.status === 'ready') return <Fragment key={state.household.userId}>
-    <HouseholdBar household={state.household} notice={state.notice} onRetry={check} onSignOut={leave} />
-    {children}
+    <HouseholdBar household={state.household} notice={state.notice} unsaved={unsaved} onRetry={check} onSignOut={leave} />
+    {lostNotice}
+    {children({ householdId: state.household.id, getAccessToken: accessTokenFor(state.household.userId), onUnsaved })}
   </Fragment>
 
   return <main className="shell">
@@ -84,6 +106,7 @@ function Gate({ auth, children }: { auth: NonNullable<typeof supabase>['auth']; 
     </>}
     {state.status === 'no-household' && <p>This account or tablet isn’t connected to a household. Ask the person who set up the household for a code.</p>}
     {state.notice && <p role="alert">{state.notice}</p>}
+    {lostNotice}
     {(state.status === 'signed-out' || state.status === 'no-household') && <CodeForm onConnected={check} />}
     {state.status === 'signed-out' && <EmailForm />}
     {state.status === 'no-household' && <button type="button" onClick={leave}>Sign out</button>}
