@@ -309,6 +309,7 @@ async function bindCreator(directory: string, household: string, user: string) {
 }
 
 async function inviteMember(directory: string, household: string, email: string, appUrl: string) {
+  if (email.toLowerCase().endsWith('@tablet.invalid')) fail('This placeholder address cannot receive an invite. After the creator is bound, they add this family member again and connect the tablet with a new code')
   const recovery = await checkRecoveryArchive(directory, household)
   if (!recovery.some((row) => row.role === 'member' && row.email === email)) fail('Email is not a recovered member')
   const url = new URL(appUrl)

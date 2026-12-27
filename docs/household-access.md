@@ -6,7 +6,7 @@ Install a [Docker-compatible container runtime](https://supabase.com/docs/guides
 
 On a machine without a container runtime, `npx vitest run tests/households.test.ts tests/household-migration.test.ts` exercises the API and migration in embedded PostgreSQL, but does not exercise Supabase Auth or PostgREST integration. Do not use `supabase db push` or `supabase db reset --linked` as a substitute for local verification.
 
-After local reset passes, preview migrations for the intended remote project with `npx supabase db push --dry-run`; apply them with `npx supabase db push` only during an authorized deployment. Set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` as server-only Vercel environment variables. Never use a `VITE_` prefix for the secret key. Enable email confirmation in Supabase Auth and keep anonymous sign-in disabled. Sign-up can stay open: a verified account has no household until it redeems an invitation.
+After local reset passes, preview migrations for the intended remote project with `npx supabase db push --dry-run`; apply them with `npx supabase db push` only during an authorized deployment. Apply migrations before deploying the code that uses them. Set `SUPABASE_URL` and `SUPABASE_SECRET_KEY` as server-only Vercel environment variables. Never use a `VITE_` prefix for the secret key. Enable email confirmation in Supabase Auth, keep double confirmation of email changes on (required: it stops a tablet account from moving to another address), and keep anonymous sign-in disabled. Sign-up can stay open: a verified account has no household until it redeems an invitation.
 
 An operator with the server secret can issue a creator link locally:
 
@@ -20,4 +20,23 @@ Deliver the printed link privately to the named address. It expires after 24 hou
 
 An active creator can `POST` `{"action":"invite","householdId":"<uuid>","email":"member@example.com"}` to issue a member token, then deliver it privately. The same `accept` action joins that household. `GET /api/households` lists the caller's live memberships; `GET /api/households?householdId=<uuid>` lists current members. A creator can `POST` `{"action":"revoke-member","householdId":"<uuid>","userId":"<uuid>"}` or `{"action":"revoke-invite","householdId":"<uuid>","inviteId":"<uuid>"}`. Member revocation also invalidates pending invitations for that member's email.
 
-The migration enables RLS and removes `anon` and `authenticated` table privileges and function execution. Only the server secret can use these tables or functions. Every API request verifies the Supabase access token with Auth; household actions check current membership. Future record endpoints must repeat that live check before each read or write and must not expose the server secret to the browser.
+## Sign-in and tablet codes
+
+Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` at build time to turn on sign-in. Both values are public. If either is missing, the app runs without sign-in and keeps its data on the device, as before. Signing in does not share dinner data yet: until the client uses the records API, each device still keeps its own. Add the app's address, with its trailing slash, to the allowed redirect URLs in Supabase Auth.
+
+- **Creator:** choose "Email me a sign-in link" and open the link in the same browser.
+- **Family tablet:** the creator opens Family, enters a name such as "Sam", and gets an 8-character code. Type it on the tablet under "I have a code". It works once, for 10 minutes. The tablet then stays signed in.
+- **Signed-out tablet:** the creator chooses "Connect a tablet" beside the same name for a new code.
+- **Lost tablet:** the creator chooses "Remove", which blocks the tablet's next server request, then adds the name again. A new code alone does not end old sessions.
+
+On an iPad, add the app to the Home Screen before entering the code, open it from there, and set a screen lock: anyone holding an unlocked, connected tablet can use the household. An emailed link opens in the browser, not in the Home Screen app.
+
+A named member is a normal membership with a `member_name`, held by a confirmed Auth account whose `tablet-<uuid>@tablet.invalid` address cannot receive mail. This is the one exception to email-bound invitations: whoever types a live code gets that member's session. The creator-only actions are `{"action":"add-member","householdId":"<uuid>","name":"Sam"}` and `{"action":"create-tablet-code","householdId":"<uuid>","userId":"<uuid>"}`. `{"action":"redeem-tablet-code","code":"ABCD-2345"}` is the only request accepted without an access token. Codes are stored only as hashes; do not log codes or sign-in token hashes.
+
+There is no attempt counter. A code has 40 random bits, works once, and lasts 10 minutes, so even 10,000 guesses per second for the whole window have about a 5 in 1,000,000 chance against one live code. A wrong guess costs one indexed lookup.
+
+Shared use needs a connection: with sign-in configured, a device that starts offline shows "Can't connect". Sign-in still needs a trial on the hosted project before family use, including email delivery, redirect addresses, and staying signed in on the actual tablet.
+
+## Database access
+
+The migration enables RLS and removes `anon` and `authenticated` table privileges and function execution. Only the server secret can use these tables or functions. Every API request except `redeem-tablet-code` verifies the Supabase access token with Auth; household actions check current membership. Future record endpoints must repeat that live check before each read or write and must not expose the server secret to the browser.
