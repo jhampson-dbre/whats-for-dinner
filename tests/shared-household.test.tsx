@@ -199,6 +199,15 @@ describe('shared household across the app, API, and database', () => {
     expect(member.getSnapshot()).toMatchObject({ access: 'revoked', state: undefined })
   }, 90_000)
 
+  it('returns a repair’s reason exactly as it was saved', async () => {
+    const member = await join()
+    await edit(member, week)
+    const reason = ' Doubled the batch:  2x “chili” — café
+(kept)  '
+    expect(await edit(member, (state) => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, repairRevisions: [{ id: 'fix', createdAt: '2026-08-17T00:00:00.000Z', slotId: 'three', kind: 'recovery', reason }] })) }))).toBe('saved')
+    expect((await join()).getSnapshot().state!.plans[0].repairRevisions![0].reason).toBe(reason)
+  }, 90_000)
+
   it('saves a new restriction for a library larger than one write', async () => {
     const member = await join()
     const meals = Array.from({ length: 140 }, (_, index) => ({ id: `meal${index}`, name: `Meal ${index}`, active: true, safetyReview: 'approved' as const }))
