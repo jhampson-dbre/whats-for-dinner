@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { changedRecords, toRecords, type RecordChange } from './state/records'
 import type { AppStateV4 } from './state/schema'
 import { createSharedHousehold, type HouseholdSession, type SharedHousehold as Household, type SharedSnapshot } from './state/sharedHousehold'
@@ -10,6 +10,8 @@ export function SharedHousehold({ session, children }: { session: HouseholdSessi
   const [household] = useState(() => createSharedHousehold(session))
   const snapshot = useSyncExternalStore(household.subscribe, household.getSnapshot)
 
+  // The parent may pass a new session object with a renewed token at any time.
+  useEffect(() => { household.renew(session) }, [household, session])
   useEffect(() => {
     void household.refresh()
     const onReturn = () => { if (document.visibilityState === 'visible' && household.getSnapshot().access === 'ready') void household.refresh() }
@@ -56,14 +58,17 @@ function describe(row: RecordChange, draft: AppStateV4): string {
 
 export function SharedSaveStatus({ shared: { household, snapshot }, onDropped }: { shared: Shared; onDropped: () => void }) {
   const { save, base, draft, refreshFailed } = snapshot
+  const alert = useRef<HTMLDivElement>(null)
+  // The page is long. Bring the notice into view, or an edit further down would just seem to vanish.
+  useEffect(() => { alert.current?.focus() }, [save])
   const drop = () => { void household.discardDraft().then((dropped) => { if (dropped) onDropped() }) }
   if (save === 'saved' || save === 'pending') return (
     <p aria-live="polite"><span>{save === 'saved' ? 'Saved for your household.' : 'Saving for your household…'}</span>{refreshFailed && <span> The last check for updates failed.</span>} <button disabled={save === 'pending'} onClick={() => void household.refresh()}>Check for updates</button></p>
   )
   return (
-    <div role="alert">
+    <div role="alert" tabIndex={-1} ref={alert}>
       {save === 'conflict' ? <>
-        <p>Someone else changed your household first, so your change was not saved. The household’s version is shown below. Your unsaved change:</p>
+        <p>Someone else changed your household first, so your change was not saved.{!refreshFailed && ' The household’s version is shown below.'} Your unsaved change:</p>
         <ul>{base && draft && [...new Set(changedRecords(toRecords(base), toRecords(draft)).map((row) => describe(row, draft)))].map((label) => <li key={label}>{label}</li>)}</ul>
       </> : <p>{save === 'rejected' ? 'Your last change cannot be saved as it is.' : save === 'signed-out' ? 'Your last change is not saved yet. Sign in again, then try saving again.' : 'Your last change is not saved yet.'} Finish with it before you change anything else.</p>}
       {refreshFailed && <p>The household’s latest version could not be loaded.</p>}

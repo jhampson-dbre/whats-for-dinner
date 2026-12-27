@@ -187,12 +187,62 @@ describe('shared household app', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Someone else changed your household first')
     expect(alert).toHaveTextContent('Meal: Bean tacos')
+    expect(alert).toHaveFocus()
     expect(screen.getByLabelText('Meal name Fish tacos')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Use the household’s version' }))
     await ready()
     expect(server.state().meals[0].name).toBe('Fish tacos')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('lets cooking start again once someone else has resolved a review', async () => {
+    const server = serve(planned())
+    render(<App household={household} />)
+    await ready()
+    fireEvent.change(screen.getByLabelText('Hard restriction'), { target: { value: 'Nuts' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
+    await ready()
+    expect(screen.getByRole('button', { name: 'Start cooking Tacos' })).toBeDisabled()
+    server.write((state) => ({ ...state, meals: state.meals.map((meal) => ({ ...meal, safetyReview: 'approved' })) }))
+    await focus()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Start cooking Tacos' })).toBeEnabled())
+  })
+
+  it('uses the newest session after signing in again', async () => {
+    serve(library())
+    const session = (token: string | null) => ({ householdId: household.householdId, getAccessToken: async () => token })
+    const view = render(<App household={session(null)} />)
+    await screen.findByText('Sign in again to see your household.')
+    view.rerender(<App household={session('renewed')} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await ready()
+  })
+
+  it('confirms once when the button is pressed twice', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const server = serve(planned())
+    render(<App household={household} />)
+    await ready()
+    await openRepair()
+    const button = screen.getByRole('button', { name: 'Confirm repair' })
+    fireEvent.click(button); fireEvent.click(button)
+    await screen.findByText('Plan repair confirmed.')
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(server.writes).toBe(1)
+  })
+
+  it('keeps planning after more weeks than one browser can hold', async () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const state = library()
+    for (let index = 0; index < 100; index += 1) state.plans.push({ id: `old${index}`, slots: [] })
+    const server = serve(state)
+    render(<App household={household} />)
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Preview weekly plan' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm weekly plan' }))
+    await screen.findByText('Weekly plan confirmed.')
+    expect(server.state().plans).toHaveLength(101)
   })
 
   it('removes household content when access is revoked', async () => {

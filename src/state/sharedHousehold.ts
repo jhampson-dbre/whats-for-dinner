@@ -17,7 +17,10 @@ export type SharedSnapshot = {
   revision?: number
   /** The unsaved change. Kept until it is saved or discarded. */
   draft?: AppStateV4
-  /** During a conflict, the version the draft was made from. `state` is then the household's version. */
+  /**
+   * During a conflict, the version the draft was made from. `state` is then the household's version,
+   * or `base` again while `refreshFailed` says that version could not be loaded.
+   */
   base?: AppStateV4
   /** Changes when `state` was replaced from the server. Previews and form controls built earlier are stale. */
   serverVersion: number
@@ -35,6 +38,7 @@ const timeoutMs = 30_000
 
 export function createSharedHousehold(session: HouseholdSession, fetcher: typeof fetch = (input, init) => fetch(input, init)) {
   let snapshot: SharedSnapshot = { access: 'loading', save: 'saved', serverVersion: 0, refreshFailed: false }
+  let { getAccessToken } = session
   let records = new Map<string, RecordChange>()
   let inFlight: { body: string; changes: RecordChange[] } | undefined
   let refreshing: Promise<boolean> | undefined
@@ -60,7 +64,7 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
 
   const request = async (path: string, body?: string): Promise<{ status: number; body?: Record<string, unknown> }> => {
     try {
-      const token = await session.getAccessToken()
+      const token = await getAccessToken()
       if (!token) return { status: 401 }
       const response = await fetcher(path, {
         method: body === undefined ? 'GET' : 'POST', body, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs),
@@ -141,7 +145,11 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
 
   const runRefresh = async (): Promise<boolean> => {
     if (snapshot.save === 'pending') await sending
-    if (snapshot.save !== 'saved' && snapshot.save !== 'conflict') return false
+    if (snapshot.save !== 'saved' && snapshot.save !== 'conflict') {
+      // Keep the unsaved draft and its base, but still find out if access was removed.
+      if ((await page('settings', 1)).status === 403) revoke()
+      return false
+    }
     const started = epoch
     if (snapshot.access === 'ready' && (snapshot.save === 'saved' || !snapshot.refreshFailed)) {
       const probe = await page('settings', 1, snapshot.revision)
@@ -164,25 +172,36 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
   /** Loads, or checks for other people's changes. True when `state` is known to be current. */
   const refresh = (): Promise<boolean> => refreshing ??= runRefresh().finally(() => { refreshing = undefined })
 
+  const accept = (next: AppStateV4, from: AppStateV4): CommitResult => {
+    if (from !== snapshot.state) return { accepted: false, reason: 'stale' }
+    const draft = withRecordIds(next)
+    if (!validSharedState(draft)) return { accepted: false, reason: 'invalid' }
+    const target = toRecords(draft)
+    if ([...toRecords(from).keys()].some((key) => !target.has(key))) return { accepted: false, reason: 'removal' }
+    if (!canSave(records, changedRecords(records, target))) return { accepted: false, reason: 'too-large' }
+    const alreadySending = snapshot.save === 'pending'
+    epoch += 1
+    publish({ state: draft, draft, base: undefined, save: 'pending' })
+    if (!alreadySending) sending = send()
+    return { accepted: true }
+  }
+
   return {
     getSnapshot: () => snapshot,
     subscribe: (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } },
     refresh,
+    /** Uses this session's token from now on. It must be the same person and household. */
+    renew: (next: HouseholdSession) => { getAccessToken = next.getAccessToken },
 
     /** Saves `next`, which must have been worked out from the `state` object passed as `from`. */
     commit(next: AppStateV4, from: AppStateV4): CommitResult {
       if (snapshot.access !== 'ready' || (snapshot.save !== 'saved' && snapshot.save !== 'pending')) return { accepted: false, reason: 'blocked' }
-      if (from !== snapshot.state) return { accepted: false, reason: 'stale' }
-      const draft = withRecordIds(next)
-      if (!validSharedState(draft)) return { accepted: false, reason: 'invalid' }
-      const target = toRecords(draft)
-      if ([...toRecords(from).keys()].some((key) => !target.has(key))) return { accepted: false, reason: 'removal' }
-      if (!canSave(records, changedRecords(records, target))) return { accepted: false, reason: 'too-large' }
-      const alreadySending = snapshot.save === 'pending'
-      epoch += 1
-      publish({ state: draft, draft, save: 'pending' })
-      if (!alreadySending) sending = send()
-      return { accepted: true }
+      return accept(next, from)
+    },
+
+    /** During a conflict, saves a change that was reviewed against the household's version, in place of the draft. */
+    reapply(next: AppStateV4, from: AppStateV4): CommitResult {
+      return snapshot.access === 'ready' && snapshot.save === 'conflict' && !snapshot.refreshFailed ? accept(next, from) : { accepted: false, reason: 'blocked' }
     },
 
     /** Repeats an uncertain save exactly, then picks up anything saved by others meanwhile. */

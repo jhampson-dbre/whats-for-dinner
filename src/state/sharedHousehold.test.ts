@@ -154,6 +154,36 @@ describe('shared household state', () => {
     expect(server.posts).toHaveLength(1)
   })
 
+  it('saves a reviewed change over a conflict, and keeps the draft if that change is refused', async () => {
+    const server = fakeServer(withMeal(createEmptyAppState(), 'meal', 'Soup'))
+    const store = await open(server)
+    server.write((state) => withMeal(state, 'theirs'))
+    edit(store, (state) => withMeal(state, 'meal', 'Chili'))
+    await settled(store)
+    const { state } = store.getSnapshot()
+    expect(store.reapply(withMeal(state!, 'meal', ' '), state!)).toEqual({ accepted: false, reason: 'invalid' })
+    expect(store.getSnapshot()).toMatchObject({ save: 'conflict' })
+    expect(store.getSnapshot().draft?.meals[0].name).toBe('Chili')
+
+    expect(store.reapply(withMeal(state!, 'meal', 'Chili'), state!)).toEqual({ accepted: true })
+    await settled(store)
+    expect(store.getSnapshot()).toMatchObject({ save: 'saved', base: undefined, revision: 2 })
+    expect(server.state().meals.map((meal) => meal.name).sort()).toEqual(['Chili', 'theirs'])
+  })
+
+  it('still notices revoked access while a failed save is waiting', async () => {
+    const server = fakeServer()
+    const store = await open(server)
+    server.next = () => Response.json({}, { status: 500 })
+    edit(store, (state) => withMeal(state, 'meal'))
+    await settled(store)
+    expect(await store.refresh()).toBe(false)
+    expect(store.getSnapshot()).toMatchObject({ save: 'failed' })
+    server.next = () => Response.json({}, { status: 403 })
+    await store.refresh()
+    expect(store.getSnapshot()).toMatchObject({ access: 'revoked', state: undefined, draft: undefined })
+  })
+
   it('retries an uncertain save with the same key, so a write that landed is not repeated', async () => {
     const server = fakeServer()
     const store = await open(server)
