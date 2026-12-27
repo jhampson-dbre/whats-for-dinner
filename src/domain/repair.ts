@@ -19,10 +19,6 @@ export function previewRepair(state: ReplanState, plan: Plan, choice: RepairChoi
   return { plan: result.plan, plans: result.plans, changedSlotIds: result.changedSlotIds, choice, leftoverLots: result.leftoverLots, revisionDrafts: result.revisionDrafts.map((draft) => ({ ...draft, kind: draft.kind === 'replan' ? 'recovery' : draft.kind })), releasedLotIds: result.releasedLotIds, consumedLotIds: result.consumedLotIds, perishableRisks: result.perishableRisks }
 }
 
-export function missingLeftoverDependencies(plan: Plan, sourceSlotId: string): string[] {
-  return plan.slots.filter((slot) => slot.leftoverFromSlotId === sourceSlotId && !slot.dinnerReadyAt).map((slot) => slot.id)
-}
-
 export function adaptSharedMeal(input: { dinerId?: string; issue?: string; name: string; solvesIssue: boolean; coordinatedCooking: boolean; secondEntree: boolean; unplannedProtein: boolean; separateTimeline: boolean; extraEffort: boolean }): { valid: boolean; reason?: string } {
   if (!input.dinerId || !input.issue) return { valid: false, reason: 'Choose a diner and issue first.' }
   if (!input.solvesIssue) return { valid: false, reason: 'The adaptation does not solve the recorded issue.' }

@@ -93,10 +93,11 @@ describe('shared household across the app, API, and database', () => {
     await saved()
     press(/^Add feedback/)
     fireEvent.click(screen.getByRole('button', { name: 'Save feedback' }))
-    await screen.findByText(/Expected leftovers are insufficient/, undefined, slow)
-    fireEvent.click(screen.getByRole('button', { name: 'Increase recipe quantity to 2x' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm repair' }))
-    await screen.findByText('Plan repair confirmed.', undefined, slow)
+    await screen.findByText(/A later dinner needs a replacement/, undefined, slow)
+    fireEvent.change(screen.getByLabelText(/^New dinner for/), { target: { value: 'meal:soup' } })
+    fireEvent.click(screen.getByLabelText(/^Cook 2x the recipe/))
+    fireEvent.click(screen.getByRole('button', { name: 'Save both choices' }))
+    await screen.findByText('Both choices saved. The dinner is replaced.', undefined, slow)
 
     await member.refresh()
     const shared = member.getSnapshot().state!
@@ -113,6 +114,51 @@ describe('shared household across the app, API, and database', () => {
     household: { ...state.household, diners: [{ id: 'ava', name: 'Ava', active: true }] },
     plans: [{ id: 'plan', confirmed: true, slots: [{ id: 'one', date: '2026-08-17', mealId: 'chili', recipeId: 'chili-recipe' }, { id: 'two', date: '2026-08-18', mealId: 'chili', leftoverFromSlotId: 'one' }, { id: 'three', date: '2026-08-19', mealId: 'soup', recipeId: 'soup-recipe' }, { id: 'four', date: '2026-08-20', mealId: 'pasta', recipeId: 'pasta-recipe' }] }],
   })
+
+  it('stops planned leftovers and replaces every dinner that relied on them, which all stay cookable', async () => {
+    const member = await join()
+    const ready = (day: number) => ({ cookingStartedAt: `2026-08-${day}T17:00:00.000Z`, dinnerReadyAt: `2026-08-${day}T18:00:00.000Z`, feedbackDismissed: true })
+    expect(await edit(member, (state) => ({
+      ...week(state),
+      plans: [{ id: 'plan', confirmed: true, slots: [
+        { id: 'old', date: '2026-08-14', mealId: 'chili', recipeId: 'chili-recipe' },
+        { id: 'old-next', date: '2026-08-15', mealId: 'chili', leftoverFromSlotId: 'old' },
+        { id: 'sun', date: '2026-08-16', mealId: 'chili', recipeId: 'chili-recipe', ...ready(16) },
+        { id: 'mon', date: '2026-08-17', mealId: 'chili', recipeId: 'chili-recipe', ...ready(17) },
+        { id: 'tue', date: '2026-08-18', mealId: 'chili', leftoverFromSlotId: 'mon' },
+        { id: 'thu', date: '2026-08-20', mealId: 'chili', recipeId: 'chili-recipe' },
+        { id: 'fri', date: '2026-08-21', mealId: 'chili', leftoverFromSlotId: 'thu' },
+        { id: 'sat', date: '2026-08-22', mealId: 'chili', leftoverFromSlotId: 'sun' },
+      ] }],
+      leftoverLots: [{ id: 'lot', sourcePlanId: 'plan', sourceSlotId: 'sun', sourceMealId: 'chili', dinnerCoverage: 'one', active: true }],
+      outcomes: [{ id: 'sun-outcome', planId: 'plan', planSlotId: 'sun', mealId: 'chili', recipeId: 'chili-recipe', leftoverCoverage: 'one' }, { id: 'mon-outcome', planId: 'plan', planSlotId: 'mon', mealId: 'chili', recipeId: 'chili-recipe', leftoverCoverage: 'none' }],
+    }))).toBe('saved')
+    render(<App household={as('creator')} />)
+    await saved()
+    fireEvent.click(screen.getByLabelText('Stop planning leftovers from it'))
+    fireEvent.change(screen.getByLabelText('New dinner for Tuesday'), { target: { value: 'meal:soup' } })
+    fireEvent.change(screen.getByLabelText(/Friday, August 21\? It wasn’t recorded/), { target: { value: 'meal:pasta' } })
+    expect(screen.getByText('Saturday, August 22: keeps its confirmed chili leftovers')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save all choices' }))
+    await screen.findByText('All choices saved. The dinners are replaced.', undefined, slow)
+
+    const row = (date: string) => screen.getAllByRole('listitem').find((item) => item.textContent?.startsWith(`${date}: `) && item.querySelector('button'))!
+    const press = async (date: string, name: RegExp) => { fireEvent.click([...row(date).querySelectorAll('button')].find((button) => name.test(button.textContent ?? ''))!); await saved() }
+    await press('2026-08-14', /^Start cooking/)
+    await press('2026-08-20', /^Start cooking/)
+    await press('2026-08-21', /^Start cooking/)
+    await press('2026-08-22', /^Dinner’s ready/)
+    await member.refresh()
+    const shared = member.getSnapshot().state!
+    const slot = (id: string) => shared.plans[0].slots.find((item) => item.id === id)!
+    expect(shared.meals.find((meal) => meal.id === 'chili')?.plannedLeftoverDinner).toBeUndefined()
+    expect(slot('tue').mealId).toBe('soup')
+    expect(slot('old-next').mealId).toBeUndefined()
+    expect(slot('thu').cookingStartedAt).toBeTruthy()
+    expect(slot('fri')).toMatchObject({ mealId: 'pasta', cookingStartedAt: expect.any(String) })
+    expect(slot('sat')).toMatchObject({ leftoverLotIds: ['lot'], dinnerReadyAt: expect.any(String) })
+    expect(shared.plans[0].repairRevisions?.map((revision) => [revision.slotId, revision.reason])).toEqual([['tue', 'Next batch of chili-recipe: 1x'], ['old-next', undefined], ['fri', undefined], ['sat', 'Kept its confirmed leftovers']])
+  }, 90_000)
 
   it('serves confirmed leftovers in place of a planned dinner, and only once', async () => {
     const member = await join()

@@ -8,7 +8,7 @@ export const PLAN_WEIGHTS = { acceptanceHistory: 32, effortTimeFit: 18, schedule
 type Adaptation = { id: string; recipeId?: string; solvesIssue?: true; coordinatedCooking?: true; noSecondEntree?: true; noUnplannedProtein?: true; noSeparateTimeline?: true; noExtraEffort?: true }
 type Meal = { id: string; name: string; active: boolean; provisional?: boolean; plannedLeftoverDinner?: boolean; safetyReview?: 'unknown' | 'approved' | 'rejected'; adaptations?: Adaptation[]; recipeIds?: string[] }
 type Recipe = { id: string; title?: string; mealId?: string; prepMinutes?: number; cookMinutes?: number; ingredients?: string[]; handsOffSlowCooker?: boolean }
-type Outcome = { id?: string; mealId?: string; recipeId?: string; planSlotId?: string; correctionOfOutcomeId?: string; acceptance?: 'accepted' | 'rejected' | 'neutral' | 'unknown'; cookingStartedAt?: string; dinnerReadyAt?: string; activeEffortMinutes?: number; leftoverServing?: true }
+type Outcome = { id?: string; mealId?: string; recipeId?: string; planSlotId?: string; correctionOfOutcomeId?: string; acceptance?: 'accepted' | 'rejected' | 'neutral' | 'unknown'; cookingStartedAt?: string; dinnerReadyAt?: string; activeEffortMinutes?: number; leftoverServing?: true; leftoverCoverage?: 'none' | 'some' | 'one' | 'more-than-one' }
 type PlannerState = { household: { diners?: { id: string; active: boolean }[]; hardRestrictions: { id: string; dinerId?: string }[]; scheduleExceptions: { id?: string; date: string; constrained?: boolean; handsOff?: boolean }[] }; meals: Meal[]; recipes: Recipe[]; outcomes: Outcome[] }
 
 type PlanSlot = { date: string; mealId: string; recipeId?: string; leftoverFrom?: number; kind?: 'cook' | 'leftover' | 'takeout'; score: number; confidence: 'Estimated' | 'Learning' | 'Established'; reasons: string[] }
@@ -25,7 +25,7 @@ function dateAfter(start: string, days: number): string {
   return date.toISOString().slice(0, 10)
 }
 
-function recipeFor(meal: Meal, recipes: Recipe[]): Recipe | undefined {
+export function recipeFor(meal: Meal, recipes: Recipe[]): Recipe | undefined {
   return meal.recipeIds?.map((id) => recipes.find((recipe) => recipe.id === id)).find((recipe): recipe is Recipe => recipe !== undefined) ?? recipes.find((recipe) => recipe.mealId === meal.id)
 }
 
@@ -46,6 +46,13 @@ function fitsCookingCapacity(state: PlannerState, meal: Meal, recipe: Recipe | u
   const capacity = effectiveCapacity(state, date)
   return capacity === 'hands-off' ? recipe?.handsOffSlowCooker === true : capacity !== 'constrained' || ((selectedRecipeEffort(state, meal, recipe) ?? Infinity) <= 30)
 }
+
+/** Whether a meal can be cooked on a date: active, compatible, cookable with what was bought, and within that night's capacity. */
+export function mealFitsDate(state: PlannerState, plan: { shopping?: { items: Array<{ availability: string; sourceLines: string[] }> } }, meal: Meal | undefined, recipe: Recipe | undefined, date: string): boolean {
+  return Boolean(meal?.active && (!recipe ? !meal.recipeIds?.length && !state.recipes.some((item) => item.mealId === meal.id) : (recipe.mealId === meal.id || meal.recipeIds?.includes(recipe.id)) && !recipeUsesUnavailableIngredient(recipe, plan.shopping?.items ?? [])) && mealEligibility({ hardRestrictions: state.household.hardRestrictions, diners: state.household.diners, safetyReview: meal.safetyReview }).eligible && fitsCookingCapacity(state, meal, recipe, date))
+}
+
+const leftoverSlot = (slot: { leftoverFromSlotId?: string; leftoverLotIds?: string[] }) => Boolean(slot.leftoverFromSlotId || slot.leftoverLotIds?.length)
 
 export function normalizedLeftoverServing(state: { plans?: Array<{ slots: Array<{ id: string; leftoverFromSlotId?: string; leftoverLotIds?: string[] }> }> }, outcome: Outcome): boolean {
   return outcome.leftoverServing === true || Boolean(outcome.planSlotId && state.plans?.some((plan) => plan.slots.some((slot) => slot.id === outcome.planSlotId && (slot.leftoverFromSlotId || slot.leftoverLotIds?.length))))
@@ -168,7 +175,7 @@ export function replanRemainingWeek(state: PlannerState | ReplanState, request: 
   const slots = plan.slots.map((slot) => ({ ...slot }))
   const changed = new Set<string>()
   const replace = (next: Partial<typeof target>) => { Object.assign(slots.find((slot) => slot.id === target.id)!, next); changed.add(target.id) }
-  const validRecipe = (meal: Meal | undefined, recipe: Recipe | undefined, date: string) => Boolean(meal?.active && (!recipe ? !meal.recipeIds?.length && !state.recipes.some((item) => item.mealId === meal.id) : (recipe.mealId === meal.id || meal.recipeIds?.includes(recipe.id)) && !recipeUsesUnavailableIngredient(recipe, plan.shopping?.items ?? [])) && mealEligibility({ hardRestrictions: state.household.hardRestrictions, diners: state.household.diners, safetyReview: meal.safetyReview }).eligible && fitsCookingCapacity(state, meal, recipe, date))
+  const validRecipe = (meal: Meal | undefined, recipe: Recipe | undefined, date: string) => mealFitsDate(state, plan, meal, recipe, date)
   const releasedLotIds = target.leftoverLotIds ?? []
   const deactivatedLotIds = request.action.kind === 'takeout' ? repairState.leftoverLots.filter((lot) => sourceLotIds.has(lot.id) && lot.active !== false).map((lot) => lot.id) : []
   let consumedLotIds: string[] = []
@@ -213,14 +220,18 @@ export function replanRemainingWeek(state: PlannerState | ReplanState, request: 
   }
   const dependents = plan.slots.filter((slot) => !slot.dinnerReadyAt && (slot.leftoverFromSlotId === target.id || slot.leftoverLotIds?.some((lotId) => sourceLotIds.has(lotId))))
   const closure = request.action.kind === 'replan' ? [target, ...dependents] : dependents
-  const candidateFor = (candidatePlan: typeof plan, date: string) => state.meals.find((meal) => {
+  const candidateFor = (candidatePlan: typeof plan, slot: typeof target) => {
+    const fits = (meal: Meal) => {
     if (!meal.active || !mealEligibility({ hardRestrictions: state.household.hardRestrictions, diners: state.household.diners, safetyReview: meal.safetyReview }).eligible) return false
     const recipe = recipeFor(meal, state.recipes)
     if (recipeUsesUnavailableIngredient(recipe, candidatePlan.shopping?.items ?? [])) return false
-    return fitsCookingCapacity(state, meal, recipe, date)
-  })
+    return fitsCookingCapacity(state, meal, recipe, slot.date)
+    }
+    // Replanning a leftover dinner means a different dinner whenever one fits. A changed source may move its meal here.
+    return state.meals.find((meal) => fits(meal) && !(request.action.kind === 'replan' && slot.id === target.id && leftoverSlot(slot) && meal.id === slot.mealId)) ?? state.meals.find(fits)
+  }
   for (const slot of closure) {
-    const candidate = candidateFor(plan, slot.date)
+    const candidate = candidateFor(plan, slot)
     if (!candidate) return { kind: 'no-eligible', excluded: [], nextStep: 'No eligible replacement fits this repair.', blockedDates: [] }
     const recipe = recipeFor(candidate, state.recipes)
     const next = slots.find((item) => item.id === slot.id)!
@@ -234,7 +245,7 @@ export function replanRemainingWeek(state: PlannerState | ReplanState, request: 
     if (!dependentSlots.length) continue
     const nextSlots = candidatePlan.slots.map((slot) => ({ ...slot }))
     for (const slot of dependentSlots) {
-      const candidate = candidateFor(candidatePlan, slot.date)
+      const candidate = candidateFor(candidatePlan, slot)
       if (!candidate) return { kind: 'no-eligible', excluded: [], nextStep: 'No eligible replacement fits this repair.', blockedDates: [] }
       const recipe = recipeFor(candidate, state.recipes)
       Object.assign(nextSlots.find((item) => item.id === slot.id)!, { mealId: candidate.id, recipeId: recipe?.id, leftoverFromSlotId: undefined, leftoverLotIds: undefined })
@@ -253,7 +264,13 @@ export function replanRemainingWeek(state: PlannerState | ReplanState, request: 
     const priorSlot = candidatePlan.slots.find((slot) => slot.id === draft.slotId)
     return candidatePlan.shopping?.items.flatMap((item) => item.perishable && item.availability === 'available' && (item.sourceSlotIds?.includes(draft.slotId) || (!item.sourceSlotIds && priorSlot?.mealId && item.mealIds.includes(priorSlot.mealId))) ? item.sourceLines.flatMap((sourceLine, index) => !item.sourceSlotIds || item.sourceSlotIds[index] === draft.slotId ? [{ itemId: item.id, sourceSlotId: item.sourceSlotIds?.[index], sourceLine }] : []) : []) ?? []
   })
-  return { kind: 'repair', plan: repairedPlans[0], plans: repairedPlans, leftoverLots: repairState.leftoverLots.map((lot) => consumedLotIds.includes(lot.id) || deactivatedLotIds.includes(lot.id) ? { ...lot, active: false } : releasedLotIds.includes(lot.id) ? { ...lot, active: true } : lot), changedSlotIds, revisionDrafts, releasedLotIds, consumedLotIds, perishableRisks }
+  // Lots used to be switched off when reserved. Bring one back only if its source still reports it and no newer lot replaced it.
+  const stillReported = (lot: ReplanState['leftoverLots'][number]) => {
+    const outcome = correctedOutcomes(state.outcomes).find((item) => lot.sourceSlotId && item.planSlotId === lot.sourceSlotId)
+    const newer = lot.sourceSlotId && repairState.leftoverLots.slice(repairState.leftoverLots.indexOf(lot) + 1).some((item) => item.sourceSlotId === lot.sourceSlotId)
+    return !newer && (!outcome || outcome.leftoverCoverage === 'one' || outcome.leftoverCoverage === 'more-than-one')
+  }
+  return { kind: 'repair', plan: repairedPlans[0], plans: repairedPlans, leftoverLots: repairState.leftoverLots.map((lot) => deactivatedLotIds.includes(lot.id) ? { ...lot, active: false } : releasedLotIds.includes(lot.id) && stillReported(lot) ? { ...lot, active: true } : lot), changedSlotIds, revisionDrafts, releasedLotIds, consumedLotIds, perishableRisks }
 }
 
 export function buildWeeklyPlan(state: PlannerState, startDate: string, optionalAction: OptionalAction = 'fallback', takeoutDates: string[] = []): WeeklyPlan {
