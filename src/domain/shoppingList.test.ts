@@ -157,4 +157,39 @@ describe('shopping list', () => {
     expect(dinnersMissingIngredients(state, 'plan').map((item) => item.slotId)).toEqual(['wed'])
     expect(waitsOnIngredient(state, state.plans[0], state.plans[0].slots[2], state.recipes[1])).toBe(true)
   })
+
+  const combined = (state: AppStateV4, label: string, sourceLines: string[], sourceSlotIds: string[], mealIds: string[]) => {
+    state.plans[0].shopping = { confirmedAt: '2026-08-16T10:00:00.000Z', partial: false, skippedIncompleteMealIds: [], items: [{ id: 'old', label, sourceLines, sourceSlotIds, mealIds, perishable: true, availability: 'available' }] }
+    return state
+  }
+  const takeout = { mealId: undefined, recipeId: undefined }
+
+  it('warns when one of two dinners sharing fresh food no longer uses its part', () => {
+    const state = combined(change(week(), 'tue', { mealId: 'pasta', recipeId: 'pasta-r' }), '2 cups tomatoes', ['1 cup tomatoes', '1 cup tomatoes'], ['mon', 'tue'], ['pasta'])
+    expect(wastesFreshFood(state, change(state, 'mon', takeout), [{ itemId: 'old', sourceSlotId: 'mon', sourceLine: '1 cup tomatoes' }])).toBe(true)
+  })
+
+  it('uses the food that was bought before an item that was not', () => {
+    let state = change(week(), 'tue', { mealId: 'pasta', recipeId: 'pasta-r' })
+    const salt = () => shoppingList(state, 'plan').rows.filter((item) => item.lines.some((line) => line.label === 'salt'))
+    state = setAvailability(state, 'plan', salt()[0].id, 'available')
+    state = confirmTrip(state, 'plan', '2026-08-16T10:00:00.000Z')
+    state = change(swapped(state), 'tue', takeout)
+    expect(salt().map((item) => item.status)).toEqual(['checked'])
+  })
+
+  it('opens a combined item that is too small for the one dinner left on it', () => {
+    let state = combined(week(), '3 cups tomatoes', ['1 cup tomatoes', '2 cups tomatoes'], ['mon', 'wed'], ['pasta', 'soup'])
+    state = change(state, 'mon', takeout)
+    state.recipes[1].leftoverQuantityMultiplier = 2
+    expect(row(state, '4 cups tomatoes').status).toBe('open')
+  })
+
+  it('does not warn again about fresh food that was already given up', () => {
+    let state = mark(week(), '3 cups tomatoes', 'available')
+    state = setPerishable(state, 'plan', row(state, '3 cups tomatoes').id, true)
+    const monday = state.plans[0].shopping!.items.find((item) => item.sourceSlotIds?.includes('mon') && item.perishable)!
+    state = change(swapped(state), 'wed', takeout)
+    expect(wastesFreshFood(state, change(state, 'mon', { mealId: 'soup', recipeId: 'soup-r', cookingStartedAt: undefined }), [{ itemId: monday.id, sourceSlotId: 'mon', sourceLine: '1 cup tomatoes' }])).toBe(false)
+  })
 })

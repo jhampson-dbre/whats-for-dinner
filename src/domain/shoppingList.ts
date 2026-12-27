@@ -41,13 +41,14 @@ function needs(state: AppStateV4, plan: Plan): Need[] {
   const take = (lines: string[], wanted: string[]) => wanted.reduce<string[] | undefined>((left, line) => left?.includes(line) ? left.filter((_, index) => index !== left.indexOf(line)) : undefined, lines)
   for (const need of all) {
     if (need.item) continue
-    need.item = items.filter((item) => item.mealIds.includes(need.mealId) && take(free.get(item.id)!, need.sourceLines) && enough(item, need)).at(-1)
+    const matches = items.filter((item) => item.mealIds.includes(need.mealId) && take(free.get(item.id)!, need.sourceLines) && enough(item, need))
+    need.item = matches.filter((item) => item.availability === 'available').at(-1) ?? matches.at(-1)
     if (need.item) free.set(need.item.id, take(free.get(need.item.id)!, need.sourceLines)!)
   }
   // An older item can cover several dinners. If they now need more than it holds, the ones that grew are open again.
   for (const item of items) {
     const covered = all.filter((need) => need.item === item)
-    if (item.availability !== 'available' || covered.length < 2 || !exceeds(combinedLabel(covered.map((need) => need.label)), item.label)) continue
+    if (item.availability !== 'available' || item.sourceLines.length < 2 || !covered.length || !exceeds(combinedLabel(covered.map((need) => need.label)), item.label)) continue
     for (const need of covered) if (need.label !== combinedLabel(need.sourceLines)) need.item = undefined
   }
   return all
@@ -198,11 +199,30 @@ export function freshFoodFor(state: AppStateV4, plan: Plan): Array<{ slotId: str
   return needs(state, plan).flatMap(({ slotId, item, sourceLines }) => item?.perishable && item.availability === 'available' ? [{ slotId, item, sourceLines }] : [])
 }
 
-/** Whether a change to the plan leaves fresh food without a dinner. `reported` is what the changed dinners had been bought. */
-export function wastesFreshFood(before: AppStateV4, after: AppStateV4, reported: Array<{ itemId?: string; sourceLine: string }>): boolean {
-  const used = (state: AppStateV4) => new Set(state.plans.filter((plan) => plan.confirmed).flatMap((plan) => freshFoodFor(state, plan).flatMap(({ item, sourceLines }) => sourceLines.map((line) => `${item.id}:${line}`))))
-  const still = used(after)
-  return [...used(before), ...reported.map((risk) => `${risk.itemId}:${risk.sourceLine}`)].some((food) => !still.has(food))
+/**
+ * Whether a change to the plan leaves fresh food, or part of it, without a dinner. `reported` is what the changed
+ * dinners had been bought, which also finds food for a dinner that lists no ingredients of its own, such as leftovers.
+ */
+export function wastesFreshFood(before: AppStateV4, after: AppStateV4, reported: Array<{ itemId?: string; sourceSlotId?: string; sourceLine: string }>): boolean {
+  const uses = (state: AppStateV4) => {
+    const counts = new Map<string, number>()
+    for (const plan of state.plans.filter((item) => item.confirmed)) for (const { item, sourceLines } of freshFoodFor(state, plan)) for (const line of sourceLines) {
+      const food = `${plan.id}:${item.id}:${line}`
+      counts.set(food, (counts.get(food) ?? 0) + 1)
+    }
+    return counts
+  }
+  const [prior, next] = [uses(before), uses(after)]
+  if ([...prior].some(([food, count]) => (next.get(food) ?? 0) < count)) return true
+  return reported.some(({ itemId, sourceSlotId, sourceLine }) => {
+    const plan = before.plans.find((candidate) => itemId && candidate.shopping?.items.some((item) => item.id === itemId))
+    if (!plan) return true
+    const food = `${plan.id}:${itemId}:${sourceLine}`
+    if (prior.has(food) || next.has(food)) return false
+    // Food whose dinner has already moved on was given up earlier.
+    const { mealIds } = plan.shopping!.items.find((item) => item.id === itemId)!
+    return plan.slots.some((slot) => (!sourceSlotId || slot.id === sourceSlotId) && slot.mealId && mealIds.includes(slot.mealId))
+  })
 }
 
 export function dinnersMissingIngredients(state: AppStateV4, planId: string): Array<{ slotId: string; ingredients: string[] }> {
