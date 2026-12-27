@@ -319,7 +319,9 @@ blocked and its row reopens the review. Replacement choices are eligible househo
 with linked recovery meals first, confirmed leftovers from an earlier dinner, and takeout.
 The failed meal is never offered to cook again. A meal already in the week or new to the household is
 labelled and never chosen by default. Stopping returns the meal's recipes to normal
-amounts and marks other unfinished dinners that relied on its future leftovers for review.
+amounts and asks for a replacement for every other unfinished dinner that relied on its
+future leftovers, all in the same save. Leftovers already made and confirmed keep their
+dinner. If another of the meal's leftover pairs is waiting for feedback, that comes first.
 Reducing a later batch whose confirmed perishables were already bought needs explicit
 acknowledgement. The preview shows the changed dinner, next-time amounts, and grocery
 changes for dinners nobody has started; cooked food is never rebought or rescaled.

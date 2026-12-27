@@ -1201,7 +1201,7 @@ describe('shopping and repair', () => {
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
     render(<App />)
     expect(failedReview().getByText('Repair malformed leftover links before replanning.')).toBeInTheDocument()
-    expect(failedReview().getByRole('button', { name: 'Save both choices' })).toBeDisabled()
+    expect(failedReview().getByRole('button', { name: 'Save all choices' })).toBeDisabled()
   })
 
   it('does not claim the choices were saved when storage fails', () => {
@@ -1212,7 +1212,7 @@ describe('shopping and repair', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Both choices applied but not saved locally.')
   })
 
-  it('asks about bought fresh food, then guides other dinners that relied on the meal to a different one', () => {
+  it('asks about bought fresh food, and replaces other dinners that relied on the meal in the same save', () => {
     openFailedLeftover(1.5).unmount()
     const state = savedState()
     state.plans[0].slots.push({ id: 'thu', date: '2026-08-20', mealId: 'chili', recipeId: 'chili-recipe' }, { id: 'fri', date: '2026-08-21', mealId: 'chili', recipeId: 'chili-recipe', leftoverFromSlotId: 'thu' })
@@ -1221,16 +1221,18 @@ describe('shopping and repair', () => {
     render(<App />)
     fireEvent.change(failedReview().getByLabelText('New dinner for Wednesday'), { target: { value: 'takeout' } })
     fireEvent.click(failedReview().getByLabelText('Stop planning leftovers from it'))
-    expect(failedReview().getByText('Friday, August 21: also relied on Chili leftovers, so it will be marked for review')).toBeInTheDocument()
-    expect(failedReview().getByRole('button', { name: 'Save both choices' })).toBeDisabled()
+    fireEvent.change(failedReview().getByLabelText('New dinner for Friday, August 21'), { target: { value: 'meal:soup' } })
+    expect(failedReview().getByText('Friday, August 21: Chili leftovers → Soup')).toBeInTheDocument()
+    expect(failedReview().getByRole('button', { name: 'Save all choices' })).toBeDisabled()
     fireEvent.click(failedReview().getByLabelText(/Some fresh food you already bought may not be used: 1.5 cups beans/))
-    fireEvent.click(failedReview().getByRole('button', { name: 'Save both choices' }))
+    fireEvent.click(failedReview().getByRole('button', { name: 'Save all choices' }))
 
-    fireEvent.click(screen.getByRole('button', { name: 'Review needed' }))
-    expect(screen.getByRole('heading', { name: 'Plan repair' })).toHaveFocus()
-    expect(screen.getByText(/leftovers planned for this dinner are no longer being made/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Replan with eligible meal' }))
-    expect(screen.getByText(/Repair preview: Chili becomes Soup/)).toBeInTheDocument()
+    expect(screen.getByRole('status')).toHaveTextContent('All choices saved. The dinners are replaced.')
+    const saved = savedState()
+    expect(byId(saved.meals, 'chili')).not.toHaveProperty('plannedLeftoverDinner')
+    expect(byId(saved.plans[0].slots, 'fri')).toMatchObject({ mealId: 'soup' })
+    expect(byId(saved.plans[0].slots, 'fri')).not.toHaveProperty('leftoverFromSlotId')
+    expect(screen.queryByRole('button', { name: 'Review needed' })).not.toBeInTheDocument()
   })
 
   it('keeps the review and storage unchanged when the complete candidate is invalid', () => {

@@ -6,25 +6,25 @@ import { mealFitsDate, recipeFor } from './weeklyPlan'
 
 type Plan = AppStateV4['plans'][number]
 type Slot = Plan['slots'][number]
-type Meal = AppStateV4['meals'][number]
 
 export type FailedLeftover = { planId: string; sourceSlotId: string; dependentSlotId: string; mealId: string; recipeId?: string; outcomeId: string }
 export type FutureBatch = 'stop' | 1.5 | 2
 export type Replacement = { kind: 'meal'; mealId: string } | { kind: 'leftovers'; leftoverLotId: string } | { kind: 'takeout'; takeoutContext?: RepairChoice['takeoutContext'] }
-export type FailedLeftoverChoice = { replacement: Replacement; future: FutureBatch }
-export type FailedLeftoverOptions = {
+/** `others` replaces the dinners from `otherLeftoverDinners`, by slot id. Stopping needs all of them. */
+export type FailedLeftoverChoice = { replacement: Replacement; future: FutureBatch; others?: Record<string, Replacement> }
+export type ReplacementOptions = {
   meals: Array<{ mealId: string; name: string; plannedDates: string[]; recovery: boolean; unfamiliar: boolean }>
   leftovers: Array<{ leftoverLotId: string; name: string; cookedDate: string }>
-  future: FutureBatch[]
   /** Never a dinner already in the week or one the household has not tried. */
   defaultMealId?: string
 }
+export type FailedLeftoverOptions = ReplacementOptions & { future: FutureBatch[] }
+/** Another dinner that needs a replacement before its meal can stop planning leftovers. */
+export type OtherLeftoverDinner = { planId: string; slotId: string; date: string; options: ReplacementOptions; replacement?: Replacement }
 export type FailedLeftoverPreview = {
   groceries: { added: string[]; removed: string[]; changed: Array<{ before: string; after: string }>; manual: string[]; alreadyShopped: boolean }
   /** Amounts the next time the source recipe is cooked. No `after` means adjust by hand. */
   batch: Array<{ before: string; after?: string }>
-  /** Other dinners that were counting on this meal's leftovers. */
-  uncovered: Array<{ planId: string; slotId: string; date: string }>
   perishable: string[]
 }
 
@@ -66,29 +66,88 @@ function availableLeftovers(state: AppStateV4, date: string): FailedLeftoverOpti
   })
 }
 
-export function failedLeftoverOptions(state: AppStateV4, failure: FailedLeftover): FailedLeftoverOptions {
-  const { plan, dependent, meal, recipe } = locate(state, failure)
+type Target = { planId: string; slotId: string; mealId: string }
+
+function replacementOptions(state: AppStateV4, target: Target): ReplacementOptions {
+  const plan = state.plans.find((item) => item.id === target.planId)!
+  const { date } = plan.slots.find((item) => item.id === target.slotId)!
+  const recoveryMealIds = state.meals.find((item) => item.id === target.mealId)?.recoveryMealIds
   const accepted = new Set(correctedOutcomes(state.outcomes).flatMap((outcome) => outcome.acceptance === 'accepted' && outcome.mealId ? [outcome.mealId] : []))
-  const meals = state.meals.filter((item) => item.id !== meal.id && mealFitsDate(state, plan, item, recipeFor(item, state.recipes), dependent.date)).map((item) => ({
+  const meals = state.meals.filter((item) => item.id !== target.mealId && mealFitsDate(state, plan, item, recipeFor(item, state.recipes), date)).map((item) => ({
     mealId: item.id,
     name: item.name,
     plannedDates: plan.slots.filter((slot) => slot.mealId === item.id && !isLeftovers(slot)).map((slot) => slot.date),
-    recovery: meal.recoveryMealIds?.includes(item.id) ?? false,
+    recovery: recoveryMealIds?.includes(item.id) ?? false,
     unfamiliar: Boolean(item.provisional && !accepted.has(item.id)),
   }))
   const rank = (item: typeof meals[number]) => (item.plannedDates.length ? 4 : 0) + (item.unfamiliar ? 2 : 0) + (item.recovery ? 0 : 1)
   meals.sort((a, b) => rank(a) - rank(b))
-  const larger = meal.plannedLeftoverDinner && recipe?.ingredients?.length ? ([1.5, 2] as const).filter((amount) => amount > (recipe.leftoverQuantityMultiplier ?? 1)) : []
-  const leftovers = availableLeftovers(state, dependent.date).filter((lot) => {
-    try { return Boolean(repairFor(state, failure, { kind: 'leftovers', leftoverLotId: lot.leftoverLotId })) } catch { return false }
+  const leftovers = availableLeftovers(state, date).filter((lot) => {
+    try { return Boolean(repairFor(state, target, { kind: 'leftovers', leftoverLotId: lot.leftoverLotId })) } catch { return false }
   })
-  return { meals, leftovers, future: ['stop', ...larger], defaultMealId: meals.find((item) => !item.plannedDates.length && !item.unfamiliar)?.mealId }
+  return { meals, leftovers, defaultMealId: meals.find((item) => !item.plannedDates.length && !item.unfamiliar)?.mealId }
 }
 
-function repairFor(state: AppStateV4, failure: FailedLeftover, replacement: Replacement) {
-  const { plan } = locate(state, failure)
-  const slotId = failure.dependentSlotId
+const isOffered = (options: ReplacementOptions, replacement: Replacement) => replacement.kind === 'takeout'
+  || (replacement.kind === 'meal' ? options.meals.some((item) => item.mealId === replacement.mealId) : options.leftovers.some((item) => item.leftoverLotId === replacement.leftoverLotId))
+
+const targetOf = (failure: FailedLeftover): Target => ({ planId: failure.planId, slotId: failure.dependentSlotId, mealId: failure.mealId })
+
+export function failedLeftoverOptions(state: AppStateV4, failure: FailedLeftover): FailedLeftoverOptions {
+  const { meal, recipe } = locate(state, failure)
+  const larger = meal.plannedLeftoverDinner && recipe?.ingredients?.length ? ([1.5, 2] as const).filter((amount) => amount > (recipe.leftoverQuantityMultiplier ?? 1)) : []
+  return { ...replacementOptions(state, targetOf(failure)), future: ['stop', ...larger] }
+}
+
+function repairFor(state: AppStateV4, { planId, slotId }: Target, replacement: Replacement) {
+  const plan = state.plans.find((item) => item.id === planId)!
   return previewRepair(state, plan, replacement.kind === 'meal' ? { slotId, kind: 'recovery', mealId: replacement.mealId } : { slotId, ...replacement })
+}
+
+function replaceDinner(state: AppStateV4, target: Target, replacement: Replacement): AppStateV4 {
+  if (!isOffered(replacementOptions(state, target), replacement)) throw new Error('That dinner no longer fits. Choose another replacement.')
+  const repair = repairFor(state, target, replacement)
+  return { ...state, plans: state.plans.map((plan) => repair.plans.find((item) => item.id === plan.id) as Plan | undefined ?? plan), leftoverLots: repair.leftoverLots as AppStateV4['leftoverLots'] }
+}
+
+/**
+ * Settles every other dinner linked to `mealId`, because a meal cannot stop planning leftovers while a dinner
+ * is still linked to it and unfinished. Leftovers that were already made keep their dinner.
+ */
+function releaseLinks(state: AppStateV4, mealId: string, since: string): { state: AppStateV4; replace: Target[]; awaitingFeedback?: string } {
+  const replace: Target[] = []
+  let awaitingFeedback: string | undefined
+  const plans = state.plans.map((plan) => ({ ...plan, slots: plan.slots.map((slot) => {
+    const source = slot.leftoverFromSlotId && slot.mealId === mealId && plan.slots.find((item) => item.id === slot.leftoverFromSlotId)
+    if (!source) return slot
+    if (source.dinnerReadyAt && !source.feedbackDismissed) { awaitingFeedback ??= source.date; return slot }
+    if (slot.dinnerReadyAt) { if (!slot.feedbackDismissed) awaitingFeedback ??= slot.date; return slot }
+    const lot = source.dinnerReadyAt && !leftoversUncovered(state, plan, slot) && state.leftoverLots.find((item) => item.sourceSlotId === source.id && item.active !== false && !state.plans.some((other) => other.slots.some((consumer) => consumer.leftoverLotIds?.includes(item.id))))
+    if (lot) return { ...without(without(slot, 'leftoverFromSlotId'), 'recipeId'), leftoverLotIds: [lot.id] }
+    // A dinner nobody recorded before this one needs no replacement.
+    if (!source.dinnerReadyAt && slot.date < since) return without(slot, 'leftoverFromSlotId')
+    replace.push({ planId: plan.id, slotId: slot.id, mealId })
+    return slot
+  }) }))
+  return { state: { ...state, plans }, replace, awaitingFeedback }
+}
+
+/** The other dinners to replace when stopping, in order. Each one's options account for the choices before it. */
+export function otherLeftoverDinners(state: AppStateV4, failure: FailedLeftover, choice: { replacement?: Replacement; others?: Record<string, Replacement> }): OtherLeftoverDinner[] {
+  const attempt = (current: AppStateV4, target: Target, replacement?: Replacement) => {
+    try { return replacement && replaceDinner(current, target, replacement) } catch { return undefined }
+  }
+  const { since } = locate(state, failure)
+  const released = releaseLinks(attempt(state, targetOf(failure), choice.replacement) ?? state, failure.mealId, since)
+  let current = released.state
+  return released.replace.filter((target) => target.slotId !== failure.dependentSlotId).map((target) => {
+    const slot = current.plans.find((plan) => plan.id === target.planId)!.slots.find((item) => item.id === target.slotId)!
+    const options = replacementOptions(current, target)
+    const chosen = choice.others?.[target.slotId] ?? (options.defaultMealId ? { kind: 'meal' as const, mealId: options.defaultMealId } : undefined)
+    const next = attempt(current, target, chosen)
+    current = next ?? current
+    return { planId: target.planId, slotId: target.slotId, date: slot.date, options, ...(next && { replacement: chosen }) }
+  })
 }
 
 function without<T extends object, K extends keyof T>(value: T, key: K): T {
@@ -97,25 +156,30 @@ function without<T extends object, K extends keyof T>(value: T, key: K): T {
   return next
 }
 
-/** The household after both choices, before repair history is added. */
+/** The household after every choice, before repair history is added. */
 function repaired(state: AppStateV4, target: Pick<FailedLeftover, 'planId' | 'dependentSlotId'>, choice: FailedLeftoverChoice) {
   const failure = unresolvedFailedLeftovers(state).find((item) => item.planId === target.planId && item.dependentSlotId === target.dependentSlotId)
   if (!failure) throw new Error('These leftovers no longer need a repair.')
-  const options = failedLeftoverOptions(state, failure)
-  const { replacement, future } = choice
-  if (replacement.kind === 'meal' && !options.meals.some((item) => item.mealId === replacement.mealId) || replacement.kind === 'leftovers' && !options.leftovers.some((item) => item.leftoverLotId === replacement.leftoverLotId)) throw new Error('That dinner no longer fits. Choose another replacement.')
-  if (!options.future.includes(future)) throw new Error('Choose what to do the next time you cook this meal.')
-  const repair = repairFor(state, failure, replacement)
-  const ofMeal = (recipe: AppStateV4['recipes'][number], meal: Meal) => recipe.mealId === meal.id || meal.recipeIds?.includes(recipe.id)
-  const { meal } = locate(state, failure)
-  const next: AppStateV4 = {
-    ...state,
-    meals: future === 'stop' ? state.meals.map((item) => item.id === meal.id ? without(item, 'plannedLeftoverDinner') : item) : state.meals,
-    recipes: state.recipes.map((recipe) => future === 'stop' ? ofMeal(recipe, meal) ? without(recipe, 'leftoverQuantityMultiplier') : recipe : recipe.id === failure.recipeId ? { ...recipe, leftoverQuantityMultiplier: future } : recipe),
-    plans: state.plans.map((plan) => repair.plans.find((item) => item.id === plan.id) as Plan | undefined ?? plan),
-    leftoverLots: repair.leftoverLots as AppStateV4['leftoverLots'],
+  const { future } = choice
+  if (!failedLeftoverOptions(state, failure).future.includes(future)) throw new Error('Choose what to do the next time you cook this meal.')
+  const { meal, since } = locate(state, failure)
+  const replaced: Array<{ planId: string; slotId: string; replacement: Replacement }> = [{ ...targetOf(failure), replacement: choice.replacement }]
+  let next = replaceDinner(state, targetOf(failure), choice.replacement)
+  if (future !== 'stop') return { failure, replaced, next: { ...next, recipes: next.recipes.map((recipe) => recipe.id === failure.recipeId ? { ...recipe, leftoverQuantityMultiplier: future } : recipe) } }
+  const released = releaseLinks(next, meal.id, since)
+  if (released.awaitingFeedback) throw new Error(`Finish the feedback for ${meal.name} on ${released.awaitingFeedback} before you stop planning its leftovers.`)
+  next = released.state
+  for (const other of released.replace) {
+    const replacement = choice.others?.[other.slotId]
+    if (!replacement) throw new Error('Choose a new dinner for each night that relied on these leftovers.')
+    next = replaceDinner(next, other, replacement)
+    replaced.push({ ...other, replacement })
   }
-  return { failure, next }
+  return { failure, replaced, next: {
+    ...next,
+    meals: next.meals.map((item) => item.id === meal.id ? without(item, 'plannedLeftoverDinner') : item),
+    recipes: next.recipes.map((recipe) => recipe.mealId === meal.id || meal.recipeIds?.includes(recipe.id) ? without(recipe, 'leftoverQuantityMultiplier') : recipe),
+  } }
 }
 
 /** Groceries for unstarted dinners from `since` on. Older dinners nobody recorded are not still to buy. */
@@ -165,23 +229,24 @@ export function previewFailedLeftover(state: AppStateV4, target: Pick<FailedLeft
   return {
     groceries: groceryChanges(state, next, since),
     batch: future === 'stop' ? [] : (recipe?.ingredients ?? []).map((line) => ({ before: scaledIngredientLine(line, recipe?.leftoverQuantityMultiplier ?? 1) ?? line, after: scaledIngredientLine(line, future) })),
-    uncovered: next.plans.filter((plan) => plan.confirmed).flatMap((plan) => plan.slots.filter((slot) => slot.date >= since && leftoversUncovered(next, plan, slot) && !leftoversUncovered(state, plan, slot)).map((slot) => ({ planId: plan.id, slotId: slot.id, date: slot.date }))),
     perishable: shrunkPerishables(state, next, since),
   }
 }
 
-/** Rechecks both choices against `state`, then returns the next household. Never mutates `state`. */
+/** Rechecks every choice against `state`, then returns the next household. Never mutates `state`. */
 export function confirmFailedLeftover(state: AppStateV4, target: Pick<FailedLeftover, 'planId' | 'dependentSlotId'>, choice: FailedLeftoverChoice, context: { now: string; newId: () => string; perishableAcknowledged?: boolean }): AppStateV4 {
-  const { failure, next } = repaired(state, target, choice)
+  const { failure, replaced, next } = repaired(state, target, choice)
   const perishable = shrunkPerishables(state, next, locate(state, failure).since).length > 0
   if (perishable && !context.perishableAcknowledged) throw new Error('Confirm that some fresh food you already bought may not be used.')
-  const { replacement } = choice
-  const revision = {
-    id: context.newId(), createdAt: context.now, slotId: failure.dependentSlotId,
+  const revisions = replaced.map(({ planId, slotId, replacement }) => ({ planId, revision: {
+    id: context.newId(), createdAt: context.now, slotId,
     kind: replacement.kind === 'meal' ? 'recovery' as const : replacement.kind,
     ...(replacement.kind === 'leftovers' && { leftoverLotId: replacement.leftoverLotId }),
     ...(replacement.kind === 'takeout' && replacement.takeoutContext && { takeoutContext: replacement.takeoutContext }),
     ...(perishable && { perishableDisposition: 'acknowledged-preservation-risk' as const }),
-  }
-  return { ...next, plans: next.plans.map((plan) => plan.id === failure.planId ? { ...plan, repairRevisions: [...(plan.repairRevisions ?? []), revision] } : plan) }
+  } }))
+  return { ...next, plans: next.plans.map((plan) => {
+    const added = revisions.filter((item) => item.planId === plan.id).map((item) => item.revision)
+    return added.length ? { ...plan, repairRevisions: [...(plan.repairRevisions ?? []), ...added] } : plan
+  }) }
 }

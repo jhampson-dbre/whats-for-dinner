@@ -448,11 +448,13 @@ function ReadyApp({ initialState, initialUnsaved = false }: { initialState: AppS
     catch (error) { setMessage(error instanceof Error ? error.message : 'That repair is no longer valid.'); return }
     if (!appStateV4Schema.safeParse(next).success) { setMessage('Changes are invalid and were not applied.'); return }
     const { saved } = commit(next, false)
-    setReviewNeeded((notices) => new Set([...notices].filter((notice) => notice !== `${openFailure.planId}:${openFailure.dependentSlotId}`)))
+    const replaced = new Set([openFailure.dependentSlotId, ...Object.keys(choice.others ?? {})])
+    setReviewNeeded((notices) => new Set([...notices].filter((notice) => !replaced.has(notice.slice(notice.indexOf(':') + 1)))))
     const another = unresolvedFailedLeftovers(next)[0]
     if (another) openFailedRepair(another.planId, another.dependentSlotId)
     else { setFailedRepair(undefined); setFocusRequest((current) => ({ id: 'weekly-plan-heading', count: current.count + 1 })) }
-    setMessage(`${saved ? 'Both choices saved.' : 'Both choices applied but not saved locally.'} ${another ? 'Another dinner is missing its leftovers.' : 'The dinner is replaced.'}`)
+    const several = Boolean(choice.others)
+    setMessage(`${several ? 'All' : 'Both'} choices ${saved ? 'saved.' : 'applied but not saved locally.'} ${another ? 'Another dinner is missing its leftovers.' : several ? 'The dinners are replaced.' : 'The dinner is replaced.'}`)
   }
   const saveAdaptation = () => {
     const result = adaptSharedMeal({ dinerId: adaptationDinerId, issue: adaptationIssue.trim(), name: adaptationName.trim(), solvesIssue: adaptationChecks.solvesIssue, coordinatedCooking: adaptationChecks.coordinatedCooking, secondEntree: !adaptationChecks.noSecondEntree, unplannedProtein: !adaptationChecks.noUnplannedProtein, separateTimeline: !adaptationChecks.noSeparateTimeline, extraEffort: !adaptationChecks.noExtraEffort })
