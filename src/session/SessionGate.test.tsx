@@ -1,0 +1,362 @@
+import { AuthApiError, AuthRetryableFetchError } from '@supabase/supabase-js'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { StrictMode } from 'react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const { auth, createClient, listeners } = vi.hoisted(() => {
+  vi.stubEnv('VITE_SUPABASE_URL', 'https://project.supabase.co')
+  vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', 'public-key')
+  const listeners = new Set<(event: string, session: unknown) => void>()
+  const auth = { getSession: vi.fn(), refreshSession: vi.fn(), signOut: vi.fn(), verifyOtp: vi.fn(), signInWithOtp: vi.fn(), onAuthStateChange: vi.fn() }
+  return { auth, listeners, createClient: vi.fn(() => ({ auth })) }
+})
+vi.mock('@supabase/supabase-js', async (original) => ({ ...await original<object>(), createClient }))
+
+import SessionGate from './SessionGate'
+
+const creator = { user_id: 'creator-id', email: 'cook@example.com', role: 'creator', member_name: null }
+const guest = { user_id: 'guest-id', email: 'guest@example.com', role: 'member', member_name: null }
+const sam = { user_id: 'sam-id', email: 'tablet-1@tablet.invalid', role: 'member', member_name: 'Sam' }
+const offline = new AuthRetryableFetchError('Failed to fetch', 0)
+const rejected = new AuthApiError('Invalid Refresh Token', 400, 'refresh_token_not_found')
+
+const session = (id: string) => ({ access_token: `token-${id}`, user: { id } })
+const signedIn = (id = 'sam-id') => auth.getSession.mockResolvedValue({ data: { session: session(id) }, error: null })
+const signedOut = (error: Error | null = null) => auth.getSession.mockResolvedValue({ data: { session: null }, error })
+const emit = (event: string, value: unknown = null) => act(async () => { listeners.forEach((listener) => listener(event, value)) })
+
+let api: ReturnType<typeof vi.fn<(method: string, query: string, body?: Record<string, unknown>, token?: string) => [number, unknown] | Error>>
+let role: 'creator' | 'member'
+let members: object[]
+const household = (method: string, query: string): [number, unknown] => method === 'GET'
+  ? [200, query ? { members } : { households: [{ household_id: 'home-id', role }] }]
+  : [500, { error: 'Server error' }]
+const posts = (action: string) => api.mock.calls.filter(([, , body]) => body?.action === action)
+const open = () => render(<SessionGate><p>The app</p></SessionGate>)
+const enterCode = (code = 'abcd-2345') => {
+  fireEvent.change(screen.getByLabelText('Code'), { target: { value: code } })
+  fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
+}
+
+beforeEach(() => {
+  role = 'member'
+  members = [creator, guest, sam]
+  api = vi.fn(household)
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit = {}) => {
+    const answer = api(init.method ?? 'GET', url.split('?')[1] ?? '', init.body ? JSON.parse(String(init.body)) : undefined, new Headers(init.headers).get('authorization') ?? undefined)
+    if (answer instanceof Error) throw answer
+    return Response.json(answer[1], { status: answer[0] })
+  })
+  auth.onAuthStateChange.mockImplementation((listener) => {
+    listeners.add(listener)
+    return { data: { subscription: { unsubscribe: () => listeners.delete(listener) } } }
+  })
+  auth.signOut.mockResolvedValue({ error: null })
+  auth.verifyOtp.mockImplementation(async () => { signedIn(); return { data: {}, error: null } })
+  auth.signInWithOtp.mockResolvedValue({ error: null })
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  for (const mock of Object.values(auth)) mock.mockReset()
+  listeners.clear()
+})
+
+describe('without sign-in settings', () => {
+  it('renders the app directly', async () => {
+    vi.resetModules()
+    vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', '')
+    createClient.mockClear()
+    const { default: Unconfigured } = await import('./SessionGate')
+    vi.stubEnv('VITE_SUPABASE_PUBLISHABLE_KEY', 'public-key')
+    render(<Unconfigured><p>The app</p></Unconfigured>)
+    expect(screen.getByText('The app')).toBeInTheDocument()
+    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(createClient).not.toHaveBeenCalled()
+  })
+})
+
+describe('signing in', () => {
+  beforeEach(() => signedOut())
+
+  it('connects a tablet with a code', async () => {
+    api.mockImplementation((method, query, body) => body ? [200, { tokenHash: 'link-hash' }] : household(method, query))
+    open()
+    expect(screen.getByRole('status')).toHaveTextContent('Connecting')
+    await screen.findByLabelText('Code')
+    expect(screen.queryByText('The app')).not.toBeInTheDocument()
+    enterCode()
+    expect(await screen.findByText('The app')).toBeInTheDocument()
+    expect(posts('redeem-tablet-code')).toEqual([['POST', '', { action: 'redeem-tablet-code', code: 'abcd-2345' }, undefined]])
+    expect(auth.verifyOtp).toHaveBeenCalledWith({ token_hash: 'link-hash', type: 'email' })
+  })
+
+  it.each([400, 403])('asks for a new code when the server answers %i', async (status) => {
+    api.mockReturnValue([status, { error: 'Forbidden' }])
+    open()
+    await screen.findByLabelText('Code')
+    enterCode()
+    expect(await screen.findByRole('alert')).toHaveTextContent('That code didn’t work or has expired. Ask for a new one.')
+    expect(auth.verifyOtp).not.toHaveBeenCalled()
+  })
+
+  it('finishes a used code after a network failure without redeeming it again', async () => {
+    api.mockImplementation((method, query, body) => body ? [200, { tokenHash: 'link-hash' }] : household(method, query))
+    auth.verifyOtp.mockResolvedValueOnce({ data: {}, error: offline })
+    open()
+    await screen.findByLabelText('Code')
+    enterCode()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Can’t connect')
+    enterCode()
+    expect(await screen.findByText('The app')).toBeInTheDocument()
+    expect(posts('redeem-tablet-code')).toHaveLength(1)
+    expect(auth.verifyOtp).toHaveBeenCalledTimes(2)
+  })
+
+  it('drops a used code that sign-in rejects', async () => {
+    api.mockImplementation((method, query, body) => body ? [200, { tokenHash: 'link-hash' }] : household(method, query))
+    auth.verifyOtp.mockResolvedValue({ data: {}, error: new AuthApiError('expired', 403, 'otp_expired') })
+    open()
+    await screen.findByLabelText('Code')
+    enterCode()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Ask for a new one')
+    enterCode()
+    await waitFor(() => expect(posts('redeem-tablet-code')).toHaveLength(2))
+  })
+
+  it('emails a sign-in link that returns to this app', async () => {
+    open()
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'cook@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Email me a sign-in link' }))
+    expect(await screen.findByText(/Check your email/)).toHaveAttribute('role', 'status')
+    expect(auth.signInWithOtp).toHaveBeenCalledWith({ email: 'cook@example.com', options: { emailRedirectTo: `${window.location.origin}/` } })
+  })
+
+  it('says when the sign-in email cannot be sent', async () => {
+    auth.signInWithOtp.mockResolvedValue({ error: new AuthApiError('slow down', 429, 'over_email_send_rate_limit') })
+    open()
+    fireEvent.change(await screen.findByLabelText('Email'), { target: { value: 'cook@example.com' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Email me a sign-in link' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t send')
+  })
+
+  it('opens the app when an emailed link signs in after loading', async () => {
+    open()
+    await screen.findByLabelText('Code')
+    signedIn()
+    await emit('SIGNED_IN', session('sam-id'))
+    expect(await screen.findByText('The app')).toBeInTheDocument()
+  })
+})
+
+describe('keeping the session', () => {
+  it('shows a connection problem, not sign-in, when an expired session is offline', async () => {
+    signedOut(offline)
+    const reload = vi.fn()
+    vi.stubGlobal('location', { ...window.location, reload })
+    open()
+    expect(await screen.findByRole('heading', { name: 'Can’t connect' })).toBeInTheDocument()
+    await emit('INITIAL_SESSION')
+    expect(screen.queryByLabelText('Code')).not.toBeInTheDocument()
+    expect(auth.signOut).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(reload).toHaveBeenCalledOnce()
+  })
+
+  it('says so when the stored session was rejected', async () => {
+    signedOut(rejected)
+    open()
+    expect(await screen.findByText('You’ve been signed out.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Code')).toBeInTheDocument()
+    expect(auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+  })
+
+  it('refreshes once after an API 401 and carries on', async () => {
+    signedIn()
+    api.mockImplementation((method, query, _body, token) => token === 'Bearer new' ? household(method, query) : [401, { error: 'Invalid request' }])
+    auth.refreshSession.mockImplementation(async () => {
+      auth.getSession.mockResolvedValue({ data: { session: { ...session('sam-id'), access_token: 'new' } }, error: null })
+      return { data: { session: { ...session('sam-id'), access_token: 'new' } }, error: null }
+    })
+    open()
+    expect(await screen.findByText('The app')).toBeInTheDocument()
+    expect(auth.refreshSession).toHaveBeenCalledOnce()
+  })
+
+  it('keeps the session when the API still says 401 after a refresh', async () => {
+    signedIn()
+    api.mockReturnValue([401, { error: 'Invalid request' }])
+    auth.refreshSession.mockResolvedValue({ data: { session: session('sam-id') }, error: null })
+    open()
+    expect(await screen.findByRole('heading', { name: 'Can’t connect' })).toBeInTheDocument()
+    expect(api).toHaveBeenCalledTimes(2)
+    expect(auth.signOut).not.toHaveBeenCalled()
+  })
+
+  it('signs out when the refresh after a 401 is rejected', async () => {
+    signedIn()
+    api.mockReturnValue([401, { error: 'Invalid request' }])
+    auth.refreshSession.mockResolvedValue({ data: { session: null }, error: rejected })
+    open()
+    expect(await screen.findByText('You’ve been signed out.')).toBeInTheDocument()
+    expect(auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+  })
+
+  it.each([
+    ['network failure', () => new TypeError('Failed to fetch')],
+    ['server fault', (): [number, unknown] => [500, { error: 'Server error' }]],
+    ['unexpected answer', (): [number, unknown] => [200, {}]],
+  ])('keeps the app and its input after a later %s', async (_name, failure) => {
+    signedIn()
+    render(<SessionGate><input aria-label="Draft" /></SessionGate>)
+    const draft = await screen.findByLabelText('Draft')
+    fireEvent.change(draft, { target: { value: 'unsaved' } })
+    api.mockImplementation(failure)
+    fireEvent(document, new Event('visibilitychange'))
+    expect(await screen.findByText(/Can’t connect/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Draft')).toBe(draft)
+    expect(draft).toHaveValue('unsaved')
+    api.mockImplementation(household)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(screen.queryByText(/Can’t connect/)).not.toBeInTheDocument())
+    expect(screen.getByLabelText('Draft')).toBe(draft)
+  })
+
+  it('replaces the app once membership is gone or the session ends', async () => {
+    signedIn()
+    const view = open()
+    await screen.findByText('The app')
+    api.mockReturnValue([200, { households: [] }])
+    fireEvent(document, new Event('visibilitychange'))
+    expect(await screen.findByText(/isn’t connected to a household/)).toBeInTheDocument()
+    expect(screen.queryByText('The app')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Code')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign out' })).toBeInTheDocument()
+    view.unmount()
+
+    api.mockImplementation(household)
+    open()
+    await screen.findByText('The app')
+    await emit('SIGNED_OUT')
+    expect(screen.getByText('You’ve been signed out.')).toBeInTheDocument()
+    expect(screen.queryByText('The app')).not.toBeInTheDocument()
+  })
+
+  it('checks once while loading and again only for a different account', async () => {
+    signedIn()
+    open()
+    await emit('SIGNED_IN', session('sam-id'))
+    await screen.findByText('The app')
+    await emit('SIGNED_IN', session('sam-id'))
+    expect(api).toHaveBeenCalledTimes(2)
+    signedIn('guest-id')
+    await emit('SIGNED_IN', session('guest-id'))
+    await waitFor(() => expect(api).toHaveBeenCalledTimes(4))
+  })
+
+  it('works under StrictMode', async () => {
+    signedIn()
+    render(<StrictMode><SessionGate><p>The app</p></SessionGate></StrictMode>)
+    expect(await screen.findByText('The app')).toBeInTheDocument()
+  })
+})
+
+describe('household bar', () => {
+  it('confirms before signing out a tablet member and hides creator controls', async () => {
+    signedIn()
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('new code'))
+    expect(auth.signOut).not.toHaveBeenCalled()
+    for (const name of ['Add family member', 'Connect a tablet', 'Remove']) expect(screen.queryByText(name)).not.toBeInTheDocument()
+    expect(screen.queryByText('guest@example.com')).not.toBeInTheDocument()
+
+    confirm.mockReturnValue(true)
+    auth.signOut.mockImplementation(async () => { listeners.forEach((listener) => listener('SIGNED_OUT', null)); return { error: null } })
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
+    await screen.findByLabelText('Code')
+    expect(auth.signOut).toHaveBeenCalledWith({ scope: 'local' })
+    expect(screen.queryByText('You’ve been signed out.')).not.toBeInTheDocument()
+  })
+
+  it('reports a failed sign-out and keeps the app when the session remains', async () => {
+    signedIn('guest-id')
+    const confirm = vi.spyOn(window, 'confirm')
+    open()
+    const button = await screen.findByRole('button', { name: 'Sign out' })
+    auth.signOut.mockResolvedValue({ error: offline })
+    signedOut(offline)
+    fireEvent.click(button)
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t sign out')
+    expect(screen.getByText('The app')).toBeInTheDocument()
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('says when only this device could be signed out', async () => {
+    signedIn('guest-id')
+    open()
+    const button = await screen.findByRole('button', { name: 'Sign out' })
+    auth.signOut.mockImplementation(async () => { signedOut(); return { error: offline } })
+    fireEvent.click(button)
+    expect(await screen.findByText(/Signed out on this device/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Code')).toBeInTheDocument()
+  })
+
+  describe('for the creator', () => {
+    beforeEach(() => { role = 'creator'; signedIn('creator-id') })
+    const row = (name: string) => within(screen.getByText(name).closest('li')!)
+
+    it('offers only the actions each member can have', async () => {
+      open()
+      await screen.findByText('The app')
+      expect(row('Sam').getByRole('button', { name: 'Connect a tablet for Sam' })).toBeInTheDocument()
+      expect(row('Sam').getByRole('button', { name: 'Remove Sam' })).toBeInTheDocument()
+      expect(row('guest@example.com').getAllByRole('button')).toEqual([row('guest@example.com').getByRole('button', { name: 'Remove guest@example.com' })])
+      expect(row('cook@example.com').queryByRole('button')).not.toBeInTheDocument()
+    })
+
+    it('adds a member and shows a code for their tablet', async () => {
+      members = [creator]
+      api.mockImplementation((method, query, body) => {
+        if (body?.action === 'add-member') { members = [creator, sam]; return [201, { userId: 'sam-id' }] }
+        if (body?.action === 'create-tablet-code') return [201, { inviteId: 'invite-id', code: 'ABCD-2345', expiresAt: '2026-12-27T18:10:00.000Z' }]
+        return household(method, query)
+      })
+      open()
+      fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Sam' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Add family member' }))
+      expect(await screen.findByText('ABCD-2345')).toBeInTheDocument()
+      expect(screen.getByText(/Works once, until/)).toHaveTextContent(new Date('2026-12-27T18:10:00.000Z').toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }))
+      expect(await screen.findByText('Sam')).toBeInTheDocument()
+      expect(posts('add-member')[0][2]).toEqual({ action: 'add-member', householdId: 'home-id', name: 'Sam' })
+      expect(posts('create-tablet-code')[0][2]).toEqual({ action: 'create-tablet-code', householdId: 'home-id', userId: 'sam-id' })
+      expect(screen.getByLabelText('Name')).toHaveValue('')
+    })
+
+    it('confirms before removing a member', async () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+      api.mockImplementation((method, query, body) => {
+        if (body?.action === 'revoke-member') { members = [creator, guest]; return [200, { revoked: true }] }
+        return household(method, query)
+      })
+      open()
+      const remove = await screen.findByRole('button', { name: 'Remove Sam' })
+      fireEvent.click(remove)
+      expect(posts('revoke-member')).toHaveLength(0)
+      confirm.mockReturnValue(true)
+      fireEvent.click(remove)
+      await waitFor(() => expect(screen.queryByText('Sam')).not.toBeInTheDocument())
+      expect(posts('revoke-member')[0][2]).toEqual({ action: 'revoke-member', householdId: 'home-id', userId: 'sam-id' })
+    })
+
+    it('reports a failed action and keeps the typed name', async () => {
+      open()
+      fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Alex' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Add family member' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t finish')
+      expect(screen.getByLabelText('Name')).toHaveValue('Alex')
+      expect(screen.getByText('The app')).toBeInTheDocument()
+    })
+  })
+})
