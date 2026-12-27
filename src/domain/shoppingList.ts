@@ -1,5 +1,5 @@
 import type { AppStateV4 } from '../state/schema'
-import { buildGroceryList, combinedLabel, normalizedIngredientLine } from './grocery'
+import { buildGroceryList, combinedLabel, exceeds, normalizedIngredientLine } from './grocery'
 
 type Plan = AppStateV4['plans'][number]
 type Slot = Plan['slots'][number]
@@ -27,15 +27,30 @@ const unavailableKeys = (items: Shopping['items']) => new Set(items.filter((item
 /** Every ingredient each dinner in the week needs, with the saved item that says how it stands. */
 function needs(state: AppStateV4, plan: Plan): Need[] {
   const items = itemsOf(plan)
-  return plan.slots.flatMap((slot) => {
+  // An item bought for this one need is only enough while the need is for the same amount.
+  const enough = (item: Item, { label, sourceLines }: Need) => item.sourceLines.length !== sourceLines.length || item.label === label || item.availability === 'unavailable'
+  const all = plan.slots.flatMap((slot) => {
     const alone = { ...state, plans: state.plans.map((other) => other.id === plan.id ? { ...plan, slots: [slot] } : other) }
-    return buildGroceryList(alone, plan.id).items.map(({ label, sourceLines }) => {
-      // An item bought for this one need is only enough while the need is for the same amount.
-      const item = items.filter((candidate) => sourceLines.every((line) => covers(candidate, slot, line))
-        && (candidate.sourceLines.length !== sourceLines.length || candidate.label === label || candidate.availability === 'unavailable')).at(-1)
-      return { key: normalizedIngredientLine(sourceLines[0]), slotId: slot.id, mealId: slot.mealId!, label, sourceLines, item }
+    return buildGroceryList(alone, plan.id).items.map(({ label, sourceLines }): Need => {
+      const need = { key: normalizedIngredientLine(sourceLines[0]), slotId: slot.id, mealId: slot.mealId!, label, sourceLines }
+      return { ...need, item: items.filter((item) => sourceLines.every((line) => covers(item, slot, line)) && enough(item, need)).at(-1) }
     })
   })
+  // Food follows its meal to another date. Saved items keep the dinner they were bought for, so look for ones that dinner no longer needs.
+  const free = new Map(items.map((item) => [item.id, item.sourceLines.filter((line, index) => item.sourceSlotIds && !all.some((need) => need.slotId === item.sourceSlotIds![index] && need.sourceLines.includes(line)))]))
+  const take = (lines: string[], wanted: string[]) => wanted.reduce<string[] | undefined>((left, line) => left?.includes(line) ? left.filter((_, index) => index !== left.indexOf(line)) : undefined, lines)
+  for (const need of all) {
+    if (need.item) continue
+    need.item = items.filter((item) => item.mealIds.includes(need.mealId) && take(free.get(item.id)!, need.sourceLines) && enough(item, need)).at(-1)
+    if (need.item) free.set(need.item.id, take(free.get(need.item.id)!, need.sourceLines)!)
+  }
+  // An older item can cover several dinners. If they now need more than it holds, the ones that grew are open again.
+  for (const item of items) {
+    const covered = all.filter((need) => need.item === item)
+    if (item.availability !== 'available' || covered.length < 2 || !exceeds(combinedLabel(covered.map((need) => need.label)), item.label)) continue
+    for (const need of covered) if (need.label !== combinedLabel(need.sourceLines)) need.item = undefined
+  }
+  return all
 }
 
 function statusOf(lines: Array<{ checked: boolean; unavailable: boolean }>): RowStatus {
@@ -113,7 +128,8 @@ export function setAvailability(state: AppStateV4, planId: string, id: string, a
   const found = rowsWithNeeds(state, plan).find(({ row }) => row.id === id)
   const key = found?.needs[0]?.key ?? items.filter((item) => item.id === id).map(keyOf)[0]
   if (key === undefined) return state
-  const marked = items.filter((item) => item.availability === 'unavailable' && item.sourceLines.some((line) => normalizedIngredientLine(line) === key)).map((item) => item.id)
+  // A row that is checked is only unchecked. An unavailable mark on another row stays.
+  const marked = availability === 'skipped' && found?.row.status === 'checked' ? [] : items.filter((item) => item.availability === 'unavailable' && item.sourceLines.some((line) => normalizedIngredientLine(line) === key)).map((item) => item.id)
   const wanted = (found?.needs ?? []).filter((need) => availability === 'available' || (need.item?.availability !== 'available') || (availability === 'skipped' && !marked.length))
   const changed = new Map<string, Availability>(availability === 'unavailable' ? [] : marked.map((itemId) => [itemId, 'skipped']))
   const added: Item[] = []
@@ -165,10 +181,28 @@ export function shoppingHistory(state: AppStateV4, planId: string): TripRecord[]
 }
 
 /** Whether this dinner needs something marked unavailable that has not already been bought for it. */
-export function waitsOnIngredient(plan: Plan, slot: Slot, recipe?: { ingredients?: string[] }): boolean {
+export function waitsOnIngredient(state: AppStateV4, plan: Plan, slot: Slot, recipe?: { ingredients?: string[] }): boolean {
   const items = plan.shopping?.items ?? []
   const unavailable = unavailableKeys(items)
-  return recipe?.ingredients?.some((line) => unavailable.has(normalizedIngredientLine(line)) && !items.some((item) => item.availability === 'available' && covers(item, slot, line))) ?? false
+  if (!unavailable.size) return false
+  const listed = needs(state, plan).filter((need) => need.slotId === slot.id)
+  return recipe?.ingredients?.some((line) => {
+    if (!unavailable.has(normalizedIngredientLine(line))) return false
+    const need = listed.find((candidate) => candidate.sourceLines.includes(line))
+    return need ? need.item?.availability !== 'available' : !items.some((item) => item.availability === 'available' && covers(item, slot, line))
+  }) ?? false
+}
+
+/** Fresh food already bought, and the dinner it is for now. */
+export function freshFoodFor(state: AppStateV4, plan: Plan): Array<{ slotId: string; item: Item; sourceLines: string[] }> {
+  return needs(state, plan).flatMap(({ slotId, item, sourceLines }) => item?.perishable && item.availability === 'available' ? [{ slotId, item, sourceLines }] : [])
+}
+
+/** Whether a change to the plan leaves fresh food without a dinner. `reported` is what the changed dinners had been bought. */
+export function wastesFreshFood(before: AppStateV4, after: AppStateV4, reported: Array<{ itemId?: string; sourceLine: string }>): boolean {
+  const used = (state: AppStateV4) => new Set(state.plans.filter((plan) => plan.confirmed).flatMap((plan) => freshFoodFor(state, plan).flatMap(({ item, sourceLines }) => sourceLines.map((line) => `${item.id}:${line}`))))
+  const still = used(after)
+  return [...used(before), ...reported.map((risk) => `${risk.itemId}:${risk.sourceLine}`)].some((food) => !still.has(food))
 }
 
 export function dinnersMissingIngredients(state: AppStateV4, planId: string): Array<{ slotId: string; ingredients: string[] }> {

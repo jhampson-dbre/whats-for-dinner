@@ -40,6 +40,12 @@ export function combinedLabel(labels: string[]): string {
   return `${quantity} ${plural(first.unit, quantity)} ${first.ingredient}`
 }
 
+/** Whether one amount is more than another. Amounts that cannot be read are not compared. */
+export function exceeds(label: string, other: string): boolean {
+  const [value, limit] = [parsed(label), parsed(other)]
+  return Boolean(value && limit && value.quantity > limit.quantity)
+}
+
 /** The line at a larger batch size, or undefined when its amount cannot be read. */
 export function scaledIngredientLine(line: string, multiplier: number): string | undefined {
   const value = parsed(line)

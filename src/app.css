@@ -14,6 +14,8 @@ button:hover { background: var(--periwinkle); border-color: var(--cobalt); }
 button:disabled { cursor: not-allowed; opacity: .55; }
 button.primary { color: #fff; background: var(--cobalt); border-color: var(--cobalt); }
 button.primary:hover { background: var(--cobalt-deep); }
+button.next-shopping { background: var(--yellow); border-color: var(--yellow); }
+button.next-shopping:hover { background: #e6b842; }
 button.text-button { padding: 8px 0; color: var(--cobalt); background: none; border: 0; text-align: left; }
 button.text-button:hover { text-decoration: underline; text-underline-offset: .22em; }
 label { font-size: .9rem; font-weight: 600; }

@@ -337,6 +337,8 @@ describe('shared household app', () => {
     server.fail = (method) => method === 'POST' ? 500 : undefined
     fireEvent.click(screen.getByRole('button', { name: 'Start cooking Tacos' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Your last change is not saved yet')
+    fireEvent.click(screen.getByRole('button', { name: 'Dinner’s ready Tacos' }))
+    expect(screen.getByRole('alert')).toHaveFocus()
     server.fail = undefined
     fireEvent.click(screen.getByRole('button', { name: 'Try saving again' }))
     await ready()

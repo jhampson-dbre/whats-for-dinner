@@ -42,7 +42,7 @@ export function dinnerIssues(state: AppStateV4, plan: Plan, slot: Slot): DinnerI
   if (!mealEligibility({ hardRestrictions: state.household.hardRestrictions, diners: state.household.diners, safetyReview: meal?.safetyReview }).eligible) issues.push('compatibility')
   if (leftoverConsumer(slot)) return issues
   if (!associated) issues.push('recipe')
-  if (waitsOnIngredient(plan, slot, recipe)) issues.push('ingredient')
+  if (waitsOnIngredient(state, plan, slot, recipe)) issues.push('ingredient')
   if (capacity === 'hands-off' ? !(linked(selectedRecipe) && selectedRecipe?.handsOffSlowCooker) : capacity === 'constrained' && (minutes === undefined || minutes > 30)) issues.push('capacity')
   return issues
 }

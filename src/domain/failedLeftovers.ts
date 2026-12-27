@@ -1,3 +1,4 @@
+import { freshFoodFor } from './shoppingList'
 import type { AppStateV4 } from '../state/schema'
 import { batchMultiplier, batchReason, buildGroceryList, normalizedIngredientLine, scaledIngredientLine, type GroceryItem } from './grocery'
 import { correctedOutcomes } from './outcomes'
@@ -227,7 +228,7 @@ function shrunkPerishables(before: AppStateV4, after: AppStateV4, since: string)
   const shrunk = new Set(before.recipes.filter((recipe) => recipe.leftoverQuantityMultiplier && !after.recipes.find((item) => item.id === recipe.id)?.leftoverQuantityMultiplier).map((recipe) => recipe.id))
   return before.plans.filter((plan) => plan.confirmed).flatMap((plan) => {
     const slots = plan.slots.filter((slot) => slot.date >= since && isUncooked(slot) && !isLeftovers(slot) && slot.recipeId && shrunk.has(slot.recipeId))
-    return plan.shopping?.items.filter((item) => item.perishable && item.availability === 'available' && slots.some((slot) => item.sourceSlotIds ? item.sourceSlotIds.includes(slot.id) : slot.mealId && item.mealIds.includes(slot.mealId))).map((item) => item.label) ?? []
+    return [...new Set(freshFoodFor(before, plan).filter((food) => slots.some((slot) => slot.id === food.slotId)).map((food) => food.item))].map((item) => item.label)
   })
 }
 

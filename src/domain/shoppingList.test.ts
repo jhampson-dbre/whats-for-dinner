@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AppStateV4 } from '../state/schema'
 import { createEmptyAppState, importAppState } from '../state/storage'
-import { confirmTrip, dinnersMissingIngredients, setAvailability, setPerishable, shoppingHistory, shoppingList, stillUnavailable, waitsOnIngredient } from './shoppingList'
+import { confirmTrip, dinnersMissingIngredients, setAvailability, setPerishable, shoppingHistory, shoppingList, stillUnavailable, waitsOnIngredient, wastesFreshFood } from './shoppingList'
 
 /** Monday and Wednesday both need tomatoes; Tuesday has no ingredient list. */
 function week(): AppStateV4 {
@@ -56,10 +56,10 @@ describe('shopping list', () => {
     state = change(state, 'mon', { mealId: undefined, recipeId: undefined })
     const [item] = stillUnavailable(state, 'plan')
     expect(item.label).toBe('salt')
-    expect(waitsOnIngredient(state.plans[0], state.plans[0].slots[0], state.recipes[0])).toBe(true)
+    expect(waitsOnIngredient(state, state.plans[0], state.plans[0].slots[0], state.recipes[0])).toBe(true)
     state = setAvailability(state, 'plan', item.id, 'skipped')
     expect(stillUnavailable(state, 'plan')).toEqual([])
-    expect(waitsOnIngredient(state.plans[0], state.plans[0].slots[0], state.recipes[0])).toBe(false)
+    expect(waitsOnIngredient(state, state.plans[0], state.plans[0].slots[0], state.recipes[0])).toBe(false)
   })
 
   it('asks again when the recipe now needs a different amount than the one bought', () => {
@@ -102,5 +102,59 @@ describe('shopping list', () => {
     expect(shoppingList(state, 'plan').changedSinceTrip).toBe(false)
     expect(shoppingList(mark(state, 'salt', 'available'), 'plan').changedSinceTrip).toBe(true)
     expect(shoppingList(change(state, 'mon', { mealId: undefined, recipeId: undefined }), 'plan').changedSinceTrip).toBe(true)
+  })
+
+  const swapped = (state: AppStateV4) => change(change(state, 'mon', { mealId: 'soup', recipeId: 'soup-r' }), 'wed', { mealId: 'pasta', recipeId: 'pasta-r' })
+
+  it('keeps every mark when two dinners swap dates, so nothing is bought twice', () => {
+    let state = mark(mark(week(), '3 cups tomatoes', 'available'), 'salt', 'unavailable')
+    state = setPerishable(state, 'plan', row(state, '3 cups tomatoes').id, true)
+    const before = confirmTrip(state, 'plan', '2026-08-16T10:00:00.000Z')
+    state = swapped(before)
+    expect(row(state, '3 cups tomatoes')).toMatchObject({ status: 'checked', perishable: true })
+    expect(row(state, 'salt').status).toBe('unavailable')
+    expect(dinnersMissingIngredients(state, 'plan')).toEqual([{ slotId: 'wed', ingredients: ['salt'] }])
+    expect(shoppingList(state, 'plan').changedSinceTrip).toBe(false)
+    const risks = before.plans[0].shopping!.items.flatMap((item) => item.perishable ? item.sourceLines.map((sourceLine) => ({ itemId: item.id, sourceLine })) : [])
+    expect(risks).toHaveLength(2)
+    expect(wastesFreshFood(before, state, risks)).toBe(false)
+    expect(wastesFreshFood(state, change(state, 'mon', { mealId: undefined, recipeId: undefined }), [])).toBe(true)
+
+    state = mark(state, '3 cups tomatoes', 'skipped')
+    expect(row(state, '3 cups tomatoes').status).toBe('open')
+    valid(state)
+  })
+
+  it('uses food bought once for only one of two dinners that now need it', () => {
+    let state = mark(week(), 'salt', 'available')
+    state = change(change(change(state, 'mon', { mealId: undefined, recipeId: undefined }), 'tue', { mealId: 'pasta', recipeId: 'pasta-r' }), 'wed', { mealId: 'pasta', recipeId: 'pasta-r' })
+    expect(shoppingList(state, 'plan').rows.filter((item) => item.label === 'salt').map((item) => item.status)).toEqual(['checked', 'open'])
+  })
+
+  it('unchecks only the row that was pressed when the same ingredient is on two rows', () => {
+    let state = week()
+    state.recipes[1].ingredients = ['salt']
+    const rows = () => shoppingList(state, 'plan').rows.filter((item) => item.label === 'salt')
+    state = setAvailability(state, 'plan', rows()[0].id, 'available')
+    state = setAvailability(state, 'plan', rows()[1].id, 'unavailable')
+    state = setAvailability(state, 'plan', rows()[0].id, 'skipped')
+    expect(rows()[1].status).toBe('unavailable')
+    expect(shoppingList(state, 'plan').rows[1].lines[0].checked).toBe(false)
+  })
+
+  it('opens what grew in a combined item from before trips existed', () => {
+    const state = week()
+    state.plans[0].shopping = { confirmedAt: '2026-08-16T10:00:00.000Z', partial: false, skippedIncompleteMealIds: [], items: [{ id: 'old', label: '3 cups tomatoes', sourceLines: ['1 cup tomatoes', '2 cups tomatoes'], sourceSlotIds: ['mon', 'wed'], mealIds: ['pasta', 'soup'], perishable: false, availability: 'available' }] }
+    expect(row(state, '3 cups tomatoes').status).toBe('checked')
+    state.recipes[1].leftoverQuantityMultiplier = 2
+    expect(row(state, '5 cups tomatoes').status).toBe('partly-checked')
+  })
+
+  it('agrees with the list about a larger amount that is not available', () => {
+    let state = mark(week(), '3 cups tomatoes', 'available')
+    state = { ...state, recipes: state.recipes.map((recipe) => recipe.id === 'soup-r' ? { ...recipe, leftoverQuantityMultiplier: 2 as const } : recipe) }
+    state = mark(state, '5 cups tomatoes', 'unavailable')
+    expect(dinnersMissingIngredients(state, 'plan').map((item) => item.slotId)).toEqual(['wed'])
+    expect(waitsOnIngredient(state, state.plans[0], state.plans[0].slots[2], state.recipes[1])).toBe(true)
   })
 })

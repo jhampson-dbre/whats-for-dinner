@@ -1,17 +1,18 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { currentWeek } from './domain/currentWeek'
 import type { AppStateV4 } from './state/schema'
 import { APP_STATE_STORAGE_KEY, createEmptyAppState } from './state/storage'
-import { changeDinner, dinnerRow, go } from './test/screens'
+import { changeDinner, chooseWeek, dinnerRow, go, openDinner } from './test/screens'
 
 const today = '2026-08-19'
 type Plan = AppStateV4['plans'][number]
 const week = (id: string, dates: string[], mealId = 'soup'): Plan => ({ id, confirmed: true, slots: dates.map((date) => ({ id: `${id}-${date.slice(-2)}`, date, mealId, recipeId: `${mealId}-recipe` })) })
 const saved = () => JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY)!) as AppStateV4
 
-function open(...plans: Plan[]) {
+function open(...given: Array<Plan | { planId: string; planSlotId: string }>) {
+  const plans = given.filter((item): item is Plan => 'slots' in item)
   vi.useFakeTimers({ toFake: ['Date'], now: new Date(`${today}T12:00:00`) })
   const state = createEmptyAppState()
   for (const [id, name, prepMinutes] of [['soup', 'Soup', 20], ['stew', 'Stew', 50]] as const) {
@@ -19,6 +20,7 @@ function open(...plans: Plan[]) {
     state.recipes.push({ id: `${id}-recipe`, title: name, mealId: id, prepMinutes, ingredients: [`1 cup ${id} base`] })
   }
   state.plans.push(...plans)
+  for (const item of given) if ('planSlotId' in item) state.outcomes.push({ id: 'short', ...item, mealId: 'stew', recipeId: 'stew-recipe', leftoverCoverage: 'none' })
   localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
   return render(<App />)
 }
@@ -51,6 +53,42 @@ describe('Today', () => {
     fireEvent.click(within(screen.getByRole('heading', { name: 'No confirmed dinner for today' }).parentElement!).getByRole('button', { name: 'Go to Plan' }))
     expect(screen.getByRole('heading', { name: 'Your week' })).toBeInTheDocument()
   })
+})
+
+describe('a dinner opened from Plan', () => {
+  it('has its own address, which Back and a reload return to', async () => {
+    open(week('a', ['2026-08-18', today]))
+    openDinner('a-18')
+    expect(window.location.hash).toBe('#today/a/a-18')
+    go('Today')
+    expect(screen.getByRole('heading', { name: 'Today' })).toBeInTheDocument()
+    window.history.back()
+    expect(await screen.findByRole('heading', { name: 'Dinner record' })).toBeInTheDocument()
+    cleanup()
+    render(<App />)
+    expect(screen.getByRole('heading', { name: 'Dinner record' })).toBeInTheDocument()
+  })
+})
+
+it('moves on to the new day on a screen left open overnight', () => {
+  open(week('a', [today, '2026-08-20'], 'stew'))
+  go('Today')
+  vi.setSystemTime(new Date('2026-08-20T07:00:00'))
+  act(() => { document.dispatchEvent(new Event('visibilitychange')) })
+  fireEvent.click(screen.getByRole('button', { name: 'Start cooking Stew' }))
+  expect(saved().plans[0].slots.filter((slot) => slot.cookingStartedAt).map((slot) => slot.id)).toEqual(['a-20'])
+})
+
+it.each(['Today', 'Plan'] as const)('points to another week’s missing leftovers from %s', (screenName) => {
+  const short = week('b', ['2026-08-25', '2026-08-26'], 'stew')
+  short.slots[0].dinnerReadyAt = '2026-08-25T18:00:00.000Z'
+  short.slots[1] = { id: 'b-26', date: '2026-08-26', mealId: 'stew', leftoverFromSlotId: 'b-25' }
+  open(week('a', ['2026-08-18']), short, { planId: 'b', planSlotId: 'b-25' })
+  go('Plan')
+  chooseWeek('a')
+  go(screenName)
+  fireEvent.click(screen.getByRole('button', { name: 'Change dinner for Wednesday, August 26' }))
+  expect(screen.getByRole('heading', { name: 'Replace Wednesday’s leftovers' })).toHaveFocus()
 })
 
 describe('Plan', () => {

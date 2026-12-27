@@ -4,8 +4,9 @@ import type { buildWeeklyPlan } from '../domain/weeklyPlan'
 import type { AppStateV4 } from '../state/schema'
 import { Icon } from '../ui/Icon'
 import { dateRange, fullDate, shortWeekday, weekday } from '../ui/dates'
+import { LeftoverAlerts } from './LeftoverAlerts'
 import { CapacitySelect, WeekChoice } from './controls'
-import { count, dinnerName, dinnerTitle, issueText, type Capacity, type Issue, type Plan, type Slot } from './dinners'
+import { count, dinnerName, dinnerTitle, issueText, type Capacity, type Dinner, type Issue, type Plan, type Slot } from './dinners'
 
 function Day({ date }: { date: string }) {
   return <div className="day">{shortWeekday(date)}<strong>{Number(date.slice(-2))}</strong></div>
@@ -87,7 +88,7 @@ export function WeekSetup({ state, startDate, preview, takeoutDates, optionalAct
     {preview && <div className="weekly-plan-preview">
       <h3>Weekly plan preview</h3>
       {preview.kind === 'plan' ? <>
-        <p className="muted">{dateRange(preview.slots.map((slot) => slot.date))}. Nothing is saved yet.</p>
+        <p className="muted">{dateRange(preview.slots.map((slot) => slot.date))}. The dinners aren’t saved until you confirm them. A night’s setting is saved right away.</p>
         <ol className="week-list">{preview.slots.map((slot) => <li className="dinner-row" key={slot.date}>
           <Day date={slot.date} />
           <div className="dinner">
@@ -114,10 +115,12 @@ export function WeekSetup({ state, startDate, preview, takeoutDates, optionalAct
   </section>
 }
 
-export function PlanView({ state, plans, plan, issuesFor, editing, setup, onChoose, onPlanAnother, onShop, actions }: {
+export function PlanView({ state, plans, plan, failed, issuesFor, editing, setup, onChoose, onPlanAnother, onShop, onReplace, actions }: {
   state: AppStateV4
   plans: Plan[]
   plan?: Plan
+  /** Dinners in other weeks whose planned leftovers did not work out. */
+  failed: Dinner[]
   issuesFor: (plan: Plan, slot: Slot) => Issue[]
   editing?: Editing
   /** The form for a new week, while it is open. */
@@ -125,11 +128,13 @@ export function PlanView({ state, plans, plan, issuesFor, editing, setup, onChoo
   onChoose: (planId: string) => void
   onPlanAnother: () => void
   onShop: () => void
+  onReplace: (dinner: Dinner) => void
   actions: RowActions
 }) {
   if (!plans.length) return setup
   const tools = <div className="plan-tools"><WeekChoice plans={plans} plan={plan} onChoose={onChoose} />{!setup && <button className="text-button" id="plan-another" onClick={onPlanAnother}>Plan another week</button>}</div>
-  if (!plan) return <>{setup}{tools}<p className="empty-state">Several weeks are confirmed. Choose the one to look at.</p></>
+  const alerts = <LeftoverAlerts failed={failed} onChange={onReplace} />
+  if (!plan) return <>{setup}{tools}{alerts}<p className="empty-state">Several weeks are confirmed. Choose the one to look at.</p></>
   const issues = plan.slots.map((slot) => ({ slot, issues: issuesFor(plan, slot) }))
   const waiting = issues.filter((item) => item.issues.length)
   const has = (...kinds: Issue[]) => issues.some((item) => item.issues.some((issue) => kinds.includes(issue)))
@@ -146,6 +151,7 @@ export function PlanView({ state, plans, plan, issuesFor, editing, setup, onChoo
   return <>
     {setup}
     {tools}
+    {alerts}
     {waiting.length > 0 && <p className="alert">{count(waiting.length, 'dinner needs', 'dinners need')} a look: {waiting.map(({ slot }) => weekday(slot.date)).join(', ')}.</p>}
     <div className="side-layout">
       <section className="week-board" aria-labelledby="week-heading">
@@ -156,7 +162,7 @@ export function PlanView({ state, plans, plan, issuesFor, editing, setup, onChoo
         <h2>Week readiness</h2>
         <ul className="readiness-list">{readiness.map(([ready, text]) => <li key={text}><Icon name={ready ? 'check' : 'alert'} />{text}</li>)}</ul>
         {why.length > 0 && <details><summary>Why these dinners?</summary><ul className="small">{why.map((slot) => <li key={slot.id}>{shortWeekday(slot.date)}: {slot.scoreReasons!.join(' ')}</li>)}</ul></details>}
-        <div className="action-dock"><button className="primary" onClick={onShop}>Review shopping</button></div>
+        {!setup && <div className="action-dock"><button className="next-shopping" onClick={onShop}>Review shopping</button></div>}
       </aside>
     </div>
   </>

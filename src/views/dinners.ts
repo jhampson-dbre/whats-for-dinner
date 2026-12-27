@@ -5,6 +5,7 @@ import { dateRange } from '../ui/dates'
 
 export type Plan = AppStateV4['plans'][number]
 export type Slot = Plan['slots'][number]
+export type Dinner = { plan: Plan; slot: Slot }
 export type Capacity = ReturnType<typeof effectiveCapacity>
 
 export const planDates = (plan: Plan) => dateRange(plan.slots.map((slot) => slot.date))

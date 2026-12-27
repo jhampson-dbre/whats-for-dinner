@@ -4,10 +4,10 @@ import { correctedOutcomes } from '../domain/outcomes'
 import { effectiveCapacity } from '../domain/weeklyPlan'
 import type { AppStateV4 } from '../state/schema'
 import { Icon } from '../ui/Icon'
-import { fullDate, weekday } from '../ui/dates'
-import { dinnerName, dinnerTitle, issueText, planDates, type Issue, type Plan, type Slot } from './dinners'
+import { weekday } from '../ui/dates'
+import { dinnerName, dinnerTitle, issueText, planDates, type Dinner, type Issue } from './dinners'
+import { LeftoverAlerts } from './LeftoverAlerts'
 
-export type Dinner = { plan: Plan; slot: Slot }
 type Outcome = AppStateV4['outcomes'][number]
 
 export type TodayActions = {
@@ -44,7 +44,7 @@ export function TodayView({ state, today, dinners, dinner, issues, failed, repai
   feedback?: ReactNode
   actions: TodayActions
 }) {
-  if (!dinner) return dinners.length > 1 ? <section className="empty-state">
+  if (!dinner) return <><LeftoverAlerts failed={failed} onChange={actions.onChange} />{dinners.length > 1 ? <section className="empty-state">
     <h2>Choose today’s dinner</h2>
     <p>More than one confirmed week includes today.</p>
     <ul className="action-list">{dinners.map((item) => <li key={item.slot.id}><span><strong>{dinnerTitle(state, item.slot)}</strong><small>Week of {planDates(item.plan)}</small></span><button aria-label={`Use ${dinnerTitle(state, item.slot)}, week of ${planDates(item.plan)}`} onClick={() => actions.onChoose(item)}>Use this dinner</button></li>)}</ul>
@@ -52,7 +52,7 @@ export function TodayView({ state, today, dinners, dinner, issues, failed, repai
     <h2>No confirmed dinner for today</h2>
     <p>Plan a week, or open a dinner from a confirmed one.</p>
     <button className="primary" onClick={actions.onPlan}>Go to Plan</button>
-  </section>
+  </section>}</>
 
   const { plan, slot } = dinner
   const name = dinnerName(state, slot)
@@ -70,11 +70,7 @@ export function TodayView({ state, today, dinners, dinner, issues, failed, repai
   const elapsed = slot.cookingStartedAt && slot.dinnerReadyAt ? Math.round((Date.parse(slot.dinnerReadyAt) - Date.parse(slot.cookingStartedAt)) / 60_000) : undefined
   const changes = plan.repairRevisions?.filter((revision) => revision.slotId === slot.id).length ?? 0
   return <>
-    {failed.filter((item) => item.slot.id !== slot.id).map((item) => <section className="alert" key={item.slot.id}>
-      <h2>{weekday(item.slot.date)}’s leftovers need another plan</h2>
-      <p>The dinner they were coming from didn’t leave enough.</p>
-      <button aria-label={`Change dinner for ${fullDate(item.slot.date)}`} onClick={() => actions.onChange(item)}>Choose another dinner</button>
-    </section>)}
+    <LeftoverAlerts failed={failed.filter((item) => item.slot.id !== slot.id)} onChange={actions.onChange} />
     <div className="side-layout">
       <section className="today-meal" aria-labelledby="dinner-heading">
         <h2 id="dinner-heading" tabIndex={-1}>{dinnerTitle(state, slot)}</h2>

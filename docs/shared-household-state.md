@@ -32,7 +32,7 @@ Unsaved changes live only in memory, so nothing about the household is left on a
 ## Limits that come from the records API
 
 - Nothing can be deleted. A commit that would remove a meal, recipe, plan, or history entry is refused as `removal`. Reset, backup import, and replacing an untouched week are therefore not offered in shared mode; an overlapping week is repaired dinner by dinner.
-- A write holds at most 100 records. Clearing compatibility checks is split across writes, always before the restriction or diner change that caused it. Anything else over the limit is refused as `too-large`, including a first shopping confirmation for a week with 100 or more separate ingredients.
+- A write holds at most 100 records. Clearing compatibility checks is split across writes, always before the restriction or diner change that caused it. The items of a long new shopping list may also be saved ahead of the trip that refers to them. Anything else over the limit is refused as `too-large`.
 - A meal cannot be unmarked as covering a leftover dinner while an unfinished dinner relies on it. The API would then refuse every save on those dinners. Choosing "Stop planning leftovers" in the leftover repair replaces them in the same save, so it is accepted.
 - Leftovers are used by linking a dinner to them. Their record stays active; only changing the source dinner or correcting its feedback deactivates it, permanently.
 - A shopping item's text and links are fixed once recorded, and so is every confirmed trip. Only whether the item is checked, unavailable, or spoils soon can change. A changed recipe adds new items.
