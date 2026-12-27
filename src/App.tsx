@@ -199,6 +199,8 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
   const [failedRepair, setFailedRepair] = useState<{ planId: string; dependentSlotId: string; opened: number; focus: boolean } | undefined>(() => initialFailedLeftover && { planId: initialFailedLeftover.planId, dependentSlotId: initialFailedLeftover.dependentSlotId, opened: 0, focus: false })
   /** What the open review would save, or undefined while it is incomplete or has just been reset. */
   const failedRepairChoice = useRef<ReadyRepair>(undefined)
+  /** The review whose Save was pressed. Another one, or the same one reset, may be on screen once the check is done. */
+  const failedRepairPressed = useRef<number>(undefined)
   const [focusRequest, setFocusRequest] = useState({ id: '', count: 0 })
   useEffect(() => { if (focusRequest.id) document.getElementById(focusRequest.id)?.focus() }, [focusRequest])
   const [personFeedback, setPersonFeedback] = useState<Record<string, FeedbackChoice>>({})
@@ -236,9 +238,10 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
       if (feedbackTarget && (!unchanged(feedbackTarget.planId, feedbackTarget.slotId) || feedbackBasis(shown.state) !== feedbackBasis(state))) { setFeedbackTarget(undefined); setFeedbackCorrectionId(undefined) }
       // As after a reload: whatever still needs review is worked out from the new version.
       setReviewNeeded(new Set())
-      const failure = openFailure ?? failed
+      const repairing = repairOpen && unchanged(repairPlanId, repairSlotId) && !failedLeftovers.some((item) => item.planId === repairPlanId && item.dependentSlotId === repairSlotId)
+      const failure = openFailure ?? (repairing ? undefined : failed)
       setFailedRepair((current) => failure && { planId: failure.planId, dependentSlotId: failure.dependentSlotId, opened: (current?.opened ?? 0) + 1, focus: false })
-      if (failure || (repairSlotId && !unchanged(repairPlanId, repairSlotId))) { setRepairPlanId(''); setRepairSlotId(undefined); setRepairOpen(false) }
+      if (!repairing && (failure || (repairSlotId && !unchanged(repairPlanId, repairSlotId)))) { setRepairPlanId(''); setRepairSlotId(undefined); setRepairOpen(false) }
       setMessage('Your household changed. Check the latest version before you confirm anything.')
     }
   }
@@ -515,7 +518,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
   }
   const confirmFailedRepair = () => {
     if (!openFailure) return
-    if (!failedRepairChoice.current) { setMessage('Your choices were reset, so nothing was saved. Review them again.'); return }
+    if (!failedRepairChoice.current || failedRepairPressed.current !== failedRepair?.opened) { setMessage('The review changed before it could be saved, so nothing was saved. Check the choices, then save again.'); return }
     const { choice, perishableAcknowledged } = failedRepairChoice.current
     let next: AppStateV4
     try { next = confirmFailedLeftover(state, openFailure, choice, { now: new Date().toISOString(), newId: () => crypto.randomUUID(), perishableAcknowledged }) }
@@ -661,7 +664,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
         {!leftoverConsumer(feedbackSlot) && feedbackSlot.mealId && <label>Leftover coverage<select aria-label="Leftover coverage" value={leftoverCoverage} onChange={(event) => setLeftoverCoverage(event.target.value as typeof leftoverCoverage)}><option value="none">None</option><option value="some">Some, not a dinner</option><option value="one">One dinner</option><option value="more-than-one">More than one dinner</option></select></label>}
         <p className="actions"><button onClick={submitFeedback}>Save feedback</button><button onClick={() => { setFeedbackTarget(undefined); setFeedbackCorrectionId(undefined); update((current) => ({ ...current, plans: current.plans.map((plan) => plan.id !== feedbackPlan.id ? plan : { ...plan, slots: plan.slots.map((slot) => slot.id === feedbackSlot.id ? { ...slot, feedbackDismissed: true } : slot) }) })) }}>Not now</button></p>
       </section>}
-      {openFailure && failedRepair && <FailedLeftoverRepair key={`${openFailure.dependentSlotId}-${failedRepair.opened}`} state={state} failure={openFailure} today={new Date().toLocaleDateString('en-CA')} focusHeading={failedRepair.focus} readyRef={failedRepairChoice} onConfirm={() => confirmCurrent('leftovers')} onClose={() => { setFailedRepair(undefined); setFocusRequest((current) => ({ id: 'weekly-plan-heading', count: current.count + 1 })); setMessage('Nothing changed. The dinner still needs a replacement.') }} onCorrect={() => { setFailedRepair(undefined); openFeedback(openFailure.planId, openFailure.sourceSlotId, openFailure.outcomeId); setFocusRequest((current) => ({ id: 'feedback-heading', count: current.count + 1 })) }} />}
+      {openFailure && failedRepair && <FailedLeftoverRepair key={`${openFailure.dependentSlotId}-${failedRepair.opened}`} state={state} failure={openFailure} today={new Date().toLocaleDateString('en-CA')} focusHeading={failedRepair.focus} readyRef={failedRepairChoice} onConfirm={() => { failedRepairPressed.current = failedRepair.opened; confirmCurrent('leftovers') }} onClose={() => { setFailedRepair(undefined); setFocusRequest((current) => ({ id: 'weekly-plan-heading', count: current.count + 1 })); setMessage('Nothing changed. The dinner still needs a replacement.') }} onCorrect={() => { setFailedRepair(undefined); openFeedback(openFailure.planId, openFailure.sourceSlotId, openFailure.outcomeId); setFocusRequest((current) => ({ id: 'feedback-heading', count: current.count + 1 })) }} />}
       {state.plans.some((plan) => plan.confirmed) && <section aria-labelledby="shopping-heading">
         <h2 id="shopping-heading">Shopping</h2>
         <label>Plan for shopping<select aria-label="Plan for shopping" value={shoppingPlanId} onChange={(event) => { setShoppingPlanId(event.target.value); hydrateShoppingControls(state, event.target.value); setRepairPreview(undefined) }}><option value="">Choose a confirmed plan</option>{state.plans.filter((plan) => plan.confirmed).map((plan) => <option key={plan.id} value={plan.id}>{plan.id}</option>)}</select></label>

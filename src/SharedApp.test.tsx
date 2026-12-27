@@ -187,6 +187,81 @@ describe('shared household app', () => {
     expect(server.state().plans[0].slots[1].mealId).toBe('tacos')
   })
 
+  // Without ingredients a review opens already complete: a suggested dinner, and stopping as the only next-time choice.
+  const twoShortfalls = () => {
+    const state = shortfall()
+    state.recipes[1].ingredients = undefined
+    state.plans[0].slots.push({ ...state.plans[0].slots[0], id: 'three', date: '2026-08-19' }, { id: 'four', date: '2026-08-20', mealId: 'pasta', leftoverFromSlotId: 'three' })
+    state.outcomes.push({ ...state.outcomes[0], id: 'short-two', planSlotId: 'three' })
+    return state
+  }
+  const save = () => screen.getByRole('button', { name: /^Save (both|all) choices$/ })
+  const nothingSaved = /The review changed before it could be saved/
+
+  it('does not save a leftover review that was opened while another was being checked', async () => {
+    const server = serve(twoShortfalls())
+    render(<App household={household} />)
+    await ready()
+    expect(save()).toBeEnabled()
+    fireEvent.click(save())
+    fireEvent.click(screen.getAllByRole('button', { name: 'Replace missing leftovers' })[1])
+    expect(await screen.findByText(nothingSaved)).toBeInTheDocument()
+    expect(server.writes).toBe(0)
+    fireEvent.click(save())
+    await screen.findByText(/choices saved\./)
+    expect(server.writes).toBe(1)
+  })
+
+  it('does not save leftover choices that another edit reset during the check', async () => {
+    const server = serve(twoShortfalls())
+    render(<App household={household} />)
+    await ready()
+    const fetchNow = fetch
+    let release = () => {}
+    const held = new Promise<void>((resolve) => { release = resolve })
+    vi.stubGlobal('fetch', async (input: string, init: RequestInit) => { if (init.method === 'POST') await held; return fetchNow(input, init) })
+    fireEvent.change(screen.getByLabelText('Meal name Soup'), { target: { value: 'Stew' } })
+    fireEvent.click(save())
+    fireEvent.change(screen.getByLabelText('Meal name Tacos'), { target: { value: 'Fish tacos' } })
+    await act(async () => { release() })
+    expect(await screen.findByText(nothingSaved)).toBeInTheDocument()
+    await ready()
+    expect(server.state().plans[0].repairRevisions).toBeUndefined()
+    expect(server.state().plans[0].slots[1].leftoverFromSlotId).toBe('one')
+  })
+
+  it('keeps another repair open when someone else changes something unrelated', async () => {
+    const state = shortfall()
+    state.plans[0].slots.push({ id: 'six', date: '2026-08-22', mealId: 'tacos', recipeId: 'tacos-recipe' })
+    const server = serve(state)
+    render(<App household={household} />)
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Decide later' }))
+    fireEvent.change(screen.getByLabelText('Plan to repair'), { target: { value: 'plan' } })
+    fireEvent.change(screen.getByLabelText('Date to repair'), { target: { value: 'six' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Plans changed' }))
+    server.write(rename('soup', 'Lentil soup'))
+    await focus()
+    expect(await screen.findByText(/Your household changed/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Use recovery Lentil soup' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Replace Tuesday’s leftovers' })).not.toBeInTheDocument()
+  })
+
+  it('never says the leftover choices were saved when the household refuses them', async () => {
+    const server = serve(shortfall())
+    render(<App household={household} />)
+    await ready()
+    choose()
+    const fetchNow = fetch
+    vi.stubGlobal('fetch', async (input: string, init: RequestInit) => init.method === 'POST' ? Response.json({}, { status: 400 }) : fetchNow(input, init))
+    fireEvent.click(screen.getByRole('button', { name: 'Save both choices' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Drop this change' }))
+    await ready()
+    expect(screen.queryByText(/choices saved/)).not.toBeInTheDocument()
+    expect(server.writes).toBe(0)
+    expect(screen.getByRole('heading', { name: 'Replace Tuesday’s leftovers' })).toBeInTheDocument()
+  })
+
   it('keeps the leftover choices when it cannot check for changes', async () => {
     const server = serve(shortfall())
     render(<App household={household} />)
