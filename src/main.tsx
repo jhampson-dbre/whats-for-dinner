@@ -6,6 +6,6 @@ import './index.css'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <SessionGate>{(household) => <App household={household} />}</SessionGate>
+    <SessionGate>{(household, access) => <App household={household} access={access} />}</SessionGate>
   </StrictMode>,
 )

@@ -18,7 +18,8 @@ export type TodayActions = {
   onChange: (dinner: Dinner) => void
   onKeep: (dinner: Dinner) => void
   onFeedback: (dinner: Dinner, correctionId?: string) => void
-  onReviewMeal: () => void
+  onReviewMeal: (mealId: string) => void
+  onRecipe: (mealId: string, recipeId: string) => void
   onPlan: () => void
 }
 
@@ -79,7 +80,7 @@ export function TodayView({ state, today, dinners, dinner, issues, failed, repai
         {diners.length > 0 && <p className="muted">At dinner: {diners.map((diner) => diner.name).join(', ')}</p>}
         {blocked && <div className="row-issue">
           {issues.map((issue) => <p key={issue}>{issueText(state, slot, issue)}</p>)}
-          {issues.includes('compatibility') && <button className="text-button" onClick={actions.onReviewMeal}>Review this meal</button>}
+          {issues.includes('compatibility') && <button className="text-button" onClick={() => actions.onReviewMeal(slot.mealId!)}>Review this meal</button>}
           {issues.length === 1 && issues[0] === 'changed' && <button className="text-button" onClick={() => actions.onKeep(dinner)}>Keep it</button>}
         </div>}
         {slot.dinnerReadyAt ? <>
@@ -105,6 +106,7 @@ export function TodayView({ state, today, dinners, dinner, issues, failed, repai
         <h2>Dinner details</h2>
         {!slot.mealId ? <p>Takeout has no recipe.</p> : !recipe ? <p>This meal has no linked recipe.</p> : <>
           <p>Recipe: {recipe.title}</p>
+          {(recipe.mealId === slot.mealId || state.meals.some((meal) => meal.id === slot.mealId && meal.recipeIds?.includes(recipe.id))) && <p><button className="text-button" onClick={() => actions.onRecipe(slot.mealId!, recipe.id)}>Open the full recipe</button></p>}
           {recipe.ingredients?.length ? <details><summary>Ingredients</summary><ul>{recipe.ingredients.map((line, index) => <li key={index}>{line}</li>)}</ul></details> : <p>It has no ingredient list.</p>}
           {recipe.instructions?.length ? <details><summary>Method</summary><ol>{recipe.instructions.map((line, index) => <li key={index}>{line}</li>)}</ol></details> : null}
         </>}

@@ -14,13 +14,13 @@ export function leftoverConsumer(slot: { leftoverFromSlotId?: string; leftoverLo
 }
 
 /** The recipe a dinner uses, whichever way the two are linked. */
-export function dinnerRecipe(state: AppStateV4, slot: Slot) {
+export function dinnerRecipe(state: AppStateV4, slot: Pick<Slot, 'mealId' | 'recipeId'>) {
   const meal = state.meals.find((item) => item.id === slot.mealId)
   return state.recipes.find((item) => item.id === slot.recipeId) ?? state.recipes.find((item) => item.mealId === meal?.id) ?? state.recipes.find((item) => meal?.recipeIds?.includes(item.id))
 }
 
 /** Hands-on minutes as recorded by the household, or else as the recipe says. */
-export function handsOnMinutes(state: AppStateV4, slot: Slot): { minutes?: number; recorded: boolean } {
+export function handsOnMinutes(state: AppStateV4, slot: Pick<Slot, 'mealId' | 'recipeId'>): { minutes?: number; recorded: boolean } {
   const recipe = dinnerRecipe(state, slot)
   const efforts = correctedOutcomes(state.outcomes).filter((item) => item.mealId === slot.mealId && item.recipeId === recipe?.id && !(item as { leftoverServing?: true }).leftoverServing && item.activeEffortMinutes !== undefined).map((item) => item.activeEffortMinutes!)
   return efforts.length ? { minutes: efforts.reduce((total, value) => total + value, 0) / efforts.length, recorded: true } : { minutes: recipe?.prepMinutes, recorded: false }

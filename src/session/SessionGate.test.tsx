@@ -32,7 +32,7 @@ const household = (method: string, query: string): [number, unknown] => method =
   ? [200, query ? { members } : { households: [{ household_id: 'home-id', role }] }]
   : [500, { error: 'Server error' }]
 const posts = (action: string) => api.mock.calls.filter(([, , body]) => body?.action === action)
-const open = () => render(<SessionGate>{() => <p>The app</p>}</SessionGate>)
+const open = () => render(<SessionGate>{(_household, access) => <><p>The app</p>{access}</>}</SessionGate>)
 const enterCode = (code = 'abcd-2345') => {
   fireEvent.change(screen.getByLabelText('Code'), { target: { value: code } })
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
@@ -262,15 +262,17 @@ describe('keeping the session', () => {
 })
 
 describe('household bar', () => {
-  it('confirms before signing out a tablet member and hides creator controls', async () => {
+  it('confirms before signing out a tablet member and shows who else has access without controls', async () => {
     signedIn()
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     open()
     fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
     expect(confirm).toHaveBeenCalledWith(expect.stringContaining('new code'))
     expect(auth.signOut).not.toHaveBeenCalled()
-    for (const name of ['Add family member', 'Connect a tablet', 'Remove']) expect(screen.queryByText(name)).not.toBeInTheDocument()
-    expect(screen.queryByText('guest@example.com')).not.toBeInTheDocument()
+    const access = within(screen.getByRole('region', { name: 'Shared access' }))
+    expect(access.queryByRole('button')).not.toBeInTheDocument()
+    expect(access.queryByRole('textbox')).not.toBeInTheDocument()
+    expect(access.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['cook@example.comSet up this household', 'guest@example.comMember', 'SamYou · Family member with a tablet code'])
 
     confirm.mockReturnValue(true)
     auth.signOut.mockImplementation(async () => { listeners.forEach((listener) => listener('SIGNED_OUT', null)); return { error: null } })
@@ -311,8 +313,8 @@ describe('household bar', () => {
       open()
       await screen.findByText('The app')
       expect(row('Sam').getByRole('button', { name: 'Connect a tablet for Sam' })).toBeInTheDocument()
-      expect(row('Sam').getByRole('button', { name: 'Remove Sam' })).toBeInTheDocument()
-      expect(row('guest@example.com').getAllByRole('button')).toEqual([row('guest@example.com').getByRole('button', { name: 'Remove guest@example.com' })])
+      expect(row('Sam').getByRole('button', { name: 'Revoke access for Sam' })).toBeInTheDocument()
+      expect(row('guest@example.com').getAllByRole('button')).toEqual([row('guest@example.com').getByRole('button', { name: 'Revoke access for guest@example.com' })])
       expect(row('cook@example.com').queryByRole('button')).not.toBeInTheDocument()
     })
 
@@ -341,7 +343,7 @@ describe('household bar', () => {
         return household(method, query)
       })
       open()
-      const remove = await screen.findByRole('button', { name: 'Remove Sam' })
+      const remove = await screen.findByRole('button', { name: 'Revoke access for Sam' })
       fireEvent.click(remove)
       expect(posts('revoke-member')).toHaveLength(0)
       confirm.mockReturnValue(true)

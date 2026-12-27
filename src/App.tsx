@@ -1,4 +1,4 @@
-import { useEffect, useReducer, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useReducer, useRef, useState, type ChangeEvent, type ReactNode } from 'react'
 import {
   createEmptyAppState,
   exportAppState,
@@ -9,7 +9,6 @@ import {
 } from './state/storage'
 import { validSharedState } from './state/records'
 import { appStateV4Schema, type AppStateV4 } from './state/schema'
-import { mealEligibility } from './domain/mealEligibility'
 import { buildWeeklyPlan } from './domain/weeklyPlan'
 import { buildGroceryList } from './domain/grocery'
 import { currentWeek } from './domain/currentWeek'
@@ -19,17 +18,22 @@ import { adaptSharedMeal, previewRepair, type RepairPreview } from './domain/rep
 import { confirmFailedLeftover, leftoversUncovered, unresolvedFailedLeftovers } from './domain/failedLeftovers'
 import { FailedLeftoverRepair, type ReadyRepair } from './FailedLeftoverRepair'
 import { classifyRecovery, correctedOutcomes, householdAcceptance, type NeutralReason } from './domain/outcomes'
-import { readRecipeKeeperZip, type RecipeKeeperCandidate } from './import/recipeKeeper'
+import { addDiner, addMeal, dinerNameProblem, editRecipe, linkRecipe, mealCompatible, mealNameProblem, mealRecipes, plannedDinners, recipeMeal, removeDiner, removeRestriction, renameDiner, restoreDiner, reviewMeal, saveRestriction, setMealActive, type RecipeFields } from './domain/upkeep'
 import { SharedHousehold, SharedSaveStatus, type Shared } from './SharedHousehold'
 import type { CommitResult, HouseholdSession } from './state/sharedHousehold'
 import { Shell } from './ui/Shell'
-import { useDestination, type Destination } from './ui/useDestination'
+import { useDestination, type Destination, type OpenEntry } from './ui/useDestination'
 import { fullDate, localToday } from './ui/dates'
 import { useToday } from './ui/useToday'
+import { HouseholdView } from './views/HouseholdView'
+import { MealView, type MealActions } from './views/MealView'
 import { PlanView, WeekSetup } from './views/PlanView'
+import { RecipeImport, type ImportChoice, type ImportFile } from './views/RecipeImport'
+import { entryId, listStart } from './views/recipeEntries'
+import { RecipeList } from './views/RecipesView'
 import { ShopView } from './views/ShopView'
 import { TodayView } from './views/TodayView'
-import { planDates, type Dinner, type Capacity, type Issue, type Plan, type Slot } from './views/dinners'
+import { count, planDates, type Dinner, type Capacity, type Issue, type Plan, type Slot } from './views/dinners'
 import './app.css'
 
 type Action = { type: 'replace'; state: AppStateV4 }
@@ -117,8 +121,8 @@ function Recovery({ recovery }: { recovery: Extract<LoadResult, { kind: 'recover
 }
 
 /** With a signed-in household the app uses shared records. Without one it uses this browser's own saved data. */
-export default function App({ household }: { household?: HouseholdSession }) {
-  if (household) return <SharedHousehold key={household.householdId} session={household}>{(shared) => <ReadyApp initialState={shared.snapshot.state} shared={shared} />}</SharedHousehold>
+export default function App({ household, access }: { household?: HouseholdSession; access?: ReactNode }) {
+  if (household) return <SharedHousehold key={household.householdId} session={household}>{(shared) => <ReadyApp initialState={shared.snapshot.state} shared={shared} access={access} />}</SharedHousehold>
   return <BrowserApp />
 }
 
@@ -129,50 +133,34 @@ function BrowserApp() {
   return <ReadyApp initialState={loaded.state} initialUnsaved={loaded.unsaved} />
 }
 
-function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialState: AppStateV4; initialUnsaved?: boolean; shared?: Shared }) {
+function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { initialState: AppStateV4; initialUnsaved?: boolean; shared?: Shared; access?: ReactNode }) {
   const initialFailedLeftover = unresolvedFailedLeftovers(initialState)[0]
   const [browserState, dispatch] = useReducer(reducer, initialState)
   const state = shared?.snapshot.state ?? browserState
   const [saveStatus, setSaveStatus] = useState<'saved' | 'unsaved'>(initialUnsaved ? 'unsaved' : 'saved')
   const [message, setMessage] = useState('')
-  const [dinerName, setDinerName] = useState('')
-  const [restriction, setRestriction] = useState('')
-  const [restrictionDinerId, setRestrictionDinerId] = useState('')
-  const [exceptionDate, setExceptionDate] = useState('')
-  const [exceptionNote, setExceptionNote] = useState('')
-  const [exceptionConstrained, setExceptionConstrained] = useState(false)
-  const [exceptionHandsOff, setExceptionHandsOff] = useState(false)
-  const [mealName, setMealName] = useState('')
-  const [plannedLeftoverDinner, setPlannedLeftoverDinner] = useState(false)
-  const [candidates, setCandidates] = useState<RecipeKeeperCandidate[]>([])
-  const [skipped, setSkipped] = useState(0)
-  const [candidateQuery, setCandidateQuery] = useState('')
-  const [selectedCandidate, setSelectedCandidate] = useState('')
-  const [importDestination, setImportDestination] = useState<'new' | 'existing' | 'recipe'>('new')
-  const [existingMealId, setExistingMealId] = useState('')
-  const [newToHousehold, setNewToHousehold] = useState(false)
+  const [recipeList, setRecipeList] = useState(listStart)
+  const [importFile, setImportFile] = useState<ImportFile>()
   const [planStartDate, setPlanStartDate] = useState(localToday)
   const [weeklyPreview, setWeeklyPreview] = useState<ReturnType<typeof buildWeeklyPlan>>()
   const [optionalAction, setOptionalAction] = useState<'fallback' | 'use' | 'adapt' | 'reject'>('fallback')
   const [plannedTakeoutDates, setPlannedTakeoutDates] = useState<string[]>([])
-  const [{ destination, opened }, setDestination] = useDestination()
+  const [{ destination, opened, entry }, setDestination] = useDestination()
   const today = useToday()
   const [weekId, setWeekId] = useState(initialFailedLeftover?.planId)
   const [planningWeek, setPlanningWeek] = useState(false)
   const [focusRequest, setFocusRequest] = useState({ id: '', count: 0 })
   useEffect(() => { if (focusRequest.id) document.getElementById(focusRequest.id)?.focus() }, [focusRequest])
   const requestFocus = (id: string) => setFocusRequest((current) => ({ id, count: current.count + 1 }))
+  // Coming back to the list, however that happened, returns to the entry that was open.
+  const openedEntry = useRef(entry)
+  useEffect(() => {
+    if (openedEntry.current && !entry && destination === 'Recipes') document.getElementById(entryId(openedEntry.current))?.focus()
+    openedEntry.current = entry
+  }, [entry, destination])
   const [perishableAcknowledged, setPerishableAcknowledged] = useState(false)
   const [repairOpen, setRepairOpen] = useState(false)
   const [repairPreview, setRepairPreview] = useState<RepairPreview>()
-  const [adaptationMealId, setAdaptationMealId] = useState('')
-  const [adaptationRecipeId, setAdaptationRecipeId] = useState('')
-  const [adaptationDinerId, setAdaptationDinerId] = useState('')
-  const [adaptationIssue, setAdaptationIssue] = useState('')
-  const [adaptationName, setAdaptationName] = useState('')
-  const [recoveryMealId, setRecoveryMealId] = useState('')
-  const [recoveryTargetId, setRecoveryTargetId] = useState('')
-  const [adaptationChecks, setAdaptationChecks] = useState({ solvesIssue: false, coordinatedCooking: false, noSecondEntree: false, noUnplannedProtein: false, noSeparateTimeline: false, noExtraEffort: false })
   const [takeoutContext, setTakeoutContext] = useState<'planned' | 'unforeseeable-disruption' | 'predictable-planning-or-acceptance-failure'>('planned')
   const [feedbackTarget, setFeedbackTarget] = useState<{ planId: string; slotId: string }>()
   const [feedbackCorrectionId, setFeedbackCorrectionId] = useState<string>()
@@ -224,14 +212,19 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
   /** Counts attempts to change something else while an unsaved change waits, so that its notice comes back into view. */
   const [blocked, setBlocked] = useState(0)
   /** `applied` is false when the change was refused and `state` stays as it was. */
-  const commit = (next: AppStateV4, markReview = true): { saved: boolean; applied: boolean } => {
+  const commit = (next: AppStateV4, markReview = true): { saved: boolean; applied: boolean; reason?: string } => {
     let saved = true
+    const refuse = (reason: string) => { setMessage(reason); return { saved: false, applied: false, reason } }
     if (shared) {
-      if (unmarksPlannedLeftovers(state, next)) { setMessage('This meal still covers a planned leftover dinner. Finish that dinner and its feedback, or change it, first.'); return { saved: false, applied: false } }
+      if (unmarksPlannedLeftovers(state, next)) return refuse('This meal still covers a planned leftover dinner. Finish that dinner and its feedback, or change it, first.')
       const result = shared.household.commit(next, state)
-      if (!result.accepted) { if (result.reason === 'blocked') setBlocked((count) => count + 1); else setMessage(refusals[result.reason]); return { saved: false, applied: false } }
+      if (!result.accepted) {
+        if (result.reason !== 'blocked') return refuse(refusals[result.reason])
+        setBlocked((count) => count + 1)
+        return { saved: false, applied: false, reason: 'Finish with your unsaved change at the top of the page first. What you typed here is kept.' }
+      }
     } else {
-      if (!appStateV4Schema.safeParse(next).success) { setSaveStatus('unsaved'); setMessage('Changes are invalid and were not applied.'); return { saved: false, applied: false } }
+      if (!appStateV4Schema.safeParse(next).success) { setSaveStatus('unsaved'); return refuse('Changes are invalid and were not applied.') }
       saved = saveAppState(localStorage, next).saved
       setSaveStatus(saved ? 'saved' : 'unsaved')
     }
@@ -271,44 +264,6 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
     const now = new Date()
     const { applied } = update((current) => ({ ...current, plans: current.plans.map((plan) => plan.id !== planId ? plan : { ...plan, slots: plan.slots.map((slot) => slot.id !== slotId || slot.dinnerReadyAt ? slot : { ...slot, dinnerReadyAt: now.toISOString(), feedbackEligibleAt: now.toISOString(), expectedDinerIds: current.household.diners.filter((diner) => diner.active).map((diner) => diner.id) }) }) }))
     if (applied) { setMessage('Dinner recorded without timing. Add feedback when you’re ready.'); requestFocus('dinner-heading') }
-  }
-  const addDiner = () => {
-    const name = dinerName.trim()
-    if (!name || name.length > 160 || state.household.diners.length >= 20) return
-    if (!update((current) => ({ ...current, household: { ...current.household, diners: [...current.household.diners, { id: crypto.randomUUID(), name, active: true }] } })).applied) return
-    setDinerName('')
-  }
-  const addRestriction = () => {
-    const label = restriction.trim()
-    if (!label || label.length > 160 || state.household.hardRestrictions.length >= 50) return
-    const { applied } = update((current) => ({ ...current, household: { ...current.household, hardRestrictions: [...current.household.hardRestrictions, { id: crypto.randomUUID(), label, ...(restrictionDinerId && { dinerId: restrictionDinerId }) }] }, meals: current.meals.map((meal) => ({ ...meal, safetyReview: 'unknown' })) }))
-    if (!applied) return
-    setRestriction('')
-    setRestrictionDinerId('')
-  }
-  const addException = () => {
-    if (!exceptionDate || (state.household.scheduleExceptions.length >= 100 && !state.household.scheduleExceptions.some((item) => item.date === exceptionDate))) return
-    const note = exceptionNote.trim()
-    if (note.length > 500) return
-    const { applied } = update((current) => {
-      const priorNote = [...current.household.scheduleExceptions].reverse().find((item) => item.date === exceptionDate && item.note)?.note
-      const capacity = exceptionHandsOff ? { handsOff: true as const } : exceptionConstrained ? { constrained: true } : {}
-      const nextNote = note || (Object.keys(capacity).length ? priorNote : undefined)
-      return { ...current, household: { ...current.household, scheduleExceptions: [...current.household.scheduleExceptions.filter((item) => item.date !== exceptionDate), ...(nextNote || Object.keys(capacity).length ? [{ id: crypto.randomUUID(), date: exceptionDate, ...(nextNote && { note: nextNote }), ...capacity }] : [])] } }
-    })
-    if (!applied) return
-    setExceptionDate('')
-    setExceptionNote('')
-    setExceptionConstrained(false)
-    setExceptionHandsOff(false)
-  }
-  const addMeal = () => {
-    const name = mealName.trim()
-    if (!name || name.length > 160 || full(state.meals.length, 500)) return
-    const { applied } = update((current) => ({ ...current, meals: [...current.meals, { id: crypto.randomUUID(), name, active: true, safetyReview: 'unknown', ...(plannedLeftoverDinner && { plannedLeftoverDinner: true }) }] }))
-    if (!applied) return
-    setMealName('')
-    setPlannedLeftoverDinner(false)
   }
   const previewWeeklyPlan = () => {
     if (!planStartDate) { setWeeklyPreview(undefined); setMessage('Choose a week-start date first.'); return }
@@ -378,68 +333,6 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
         event.target.value = ''
       })
   }
-  const onRecipeKeeperImport = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    if (!file) return
-    if (file.size > 32 * 1024 * 1024) { setCandidates([]); setSelectedCandidate(''); setNewToHousehold(false); setMessage('The ZIP file exceeds 32 MiB.'); event.target.value = ''; return }
-    void file.arrayBuffer().then((buffer) => readRecipeKeeperZip(new Uint8Array(buffer))).then((result) => {
-      setCandidates(result.candidates); setSkipped(result.skipped); setSelectedCandidate(result.candidates[0].externalId); setNewToHousehold(false); setMessage(`Found ${result.candidates.length} recipes${result.skipped ? `; skipped ${result.skipped}.` : '.'}`)
-    }).catch((error: unknown) => {
-      setCandidates([]); setSelectedCandidate(''); setNewToHousehold(false); setMessage(error instanceof Error ? error.message : 'Could not read that Recipe Keeper ZIP.')
-    }).finally(() => { event.target.value = '' })
-  }
-  const setRecipeAssociation = (recipeId: string, mealId: string) => {
-    const recipe = state.recipes.find((item) => item.id === recipeId)
-    const target = mealId ? state.meals.find((item) => item.id === mealId) : undefined
-    if (!recipe || (mealId && !target)) return
-    if (target && target.recipeIds?.filter((id) => id !== recipeId).length === 50) { setMessage('That meal already has the maximum number of recipes.'); return }
-    update((current) => {
-      const currentRecipe = current.recipes.find((item) => item.id === recipeId)!
-      const affected = new Set(current.meals.filter((meal) => meal.recipeIds?.includes(recipeId)).map((meal) => meal.id))
-      if (currentRecipe.mealId) affected.add(currentRecipe.mealId)
-      if (mealId) affected.add(mealId)
-      return {
-        ...current,
-        recipes: current.recipes.map((item) => {
-          if (item.id !== recipeId) return item
-          const next = { ...item }
-          if (mealId) next.mealId = mealId
-          else delete next.mealId
-          return next
-        }),
-        meals: current.meals.map((meal) => {
-          if (!affected.has(meal.id)) return meal
-          const recipeIds = (meal.recipeIds ?? []).filter((id) => id !== recipeId)
-          if (meal.id === mealId) recipeIds.push(recipeId)
-          const next = { ...meal, safetyReview: 'unknown' as const }
-          if (recipeIds.length) next.recipeIds = recipeIds
-          else delete next.recipeIds
-          return next
-        }),
-      }
-    })
-  }
-  const saveCandidate = () => {
-    const candidate = chosenCandidate
-    if (!candidate) return
-    if (state.recipes.some((recipe) => recipe.externalId === candidate.externalId)) { setMessage('That Recipe Keeper recipe is already saved.'); return }
-    const targetMeal = importDestination === 'existing' ? state.meals.find((meal) => meal.id === existingMealId) : undefined
-    if (importDestination === 'existing' && !targetMeal) { setMessage('Choose an existing meal first.'); return }
-    if (importDestination === 'new' && candidate.title.length > 160) { setMessage('Save recipe only or choose an existing meal; this title is too long for a new meal.'); return }
-    if (full(state.recipes.length, 1000)) { setMessage('Recipe storage is full; remove a recipe before importing.'); return }
-    if (importDestination === 'new' && full(state.meals.length, 500)) { setMessage('Meal storage is full; save recipe only or choose an existing meal.'); return }
-    if (targetMeal && (targetMeal.recipeIds?.length ?? 0) >= 50) { setMessage('That meal already has the maximum number of recipes.'); return }
-    if (!window.confirm(`Save ${candidate.title}?`)) return
-    const recipeId = crypto.randomUUID(); const mealId = targetMeal?.id ?? (importDestination === 'new' ? crypto.randomUUID() : undefined)
-    const recipe = { id: recipeId, externalId: candidate.externalId, title: candidate.title, ...(mealId && { mealId }), source: { provider: 'Recipe Keeper', ...(candidate.source && { reference: candidate.source }) }, ...(candidate.category && { category: candidate.category }), ...(candidate.prepMinutes !== undefined && { prepMinutes: candidate.prepMinutes }), ...(candidate.cookMinutes !== undefined && { cookMinutes: candidate.cookMinutes }), ...(candidate.yield && { yield: candidate.yield }), ...(candidate.ingredients && { ingredients: candidate.ingredients }), ...(candidate.instructions && { instructions: candidate.instructions }) }
-    const { applied } = update((current) => ({ ...current, recipes: [...current.recipes, recipe], meals: importDestination === 'new' ? [...current.meals, { id: mealId!, name: candidate.title, active: true, ...(newToHousehold && { provisional: true }), safetyReview: 'unknown', recipeIds: [recipeId] }] : targetMeal ? current.meals.map((meal) => meal.id === targetMeal.id ? { ...meal, recipeIds: [...(meal.recipeIds ?? []), recipeId], safetyReview: 'unknown' } : meal) : current.meals }))
-    if (!applied) return
-    setMessage(importDestination === 'recipe' ? 'Recipe saved without a meal.' : 'Recipe saved. Confirm compatibility before planning.')
-    const remainingCandidates = candidates.filter((item) => item.externalId !== candidate.externalId)
-    setCandidates(remainingCandidates); setSelectedCandidate(remainingCandidates[0]?.externalId ?? ''); setNewToHousehold(false)
-  }
-  const visibleCandidates = candidates.filter((candidate) => candidate.title.toLowerCase().includes(candidateQuery.trim().toLowerCase()))
-  const chosenCandidate = visibleCandidates.find((candidate) => candidate.externalId === selectedCandidate) ?? visibleCandidates[0]
   const repairPlan = state.plans.find((plan) => plan.id === repairPlanId && plan.confirmed)
   const repairTarget = repairPlan?.slots.find((slot) => slot.id === repairSlotId)
   const repairWastesFood = (preview: RepairPreview) => wastesFreshFood(state, { ...state, plans: state.plans.map((plan) => preview.plans.find((repaired) => repaired.id === plan.id) ?? plan) }, preview.perishableRisks)
@@ -497,19 +390,118 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
     const several = Boolean(choice.others)
     setMessage(`${several ? 'All' : 'Both'} choices ${saved ? 'saved.' : 'applied but not saved locally.'} ${another ? 'Another dinner is missing its leftovers.' : several ? 'The dinners are replaced.' : 'The dinner is replaced.'}`)
   }
-  const saveAdaptation = () => {
-    const result = adaptSharedMeal({ dinerId: adaptationDinerId, issue: adaptationIssue.trim(), name: adaptationName.trim(), solvesIssue: adaptationChecks.solvesIssue, coordinatedCooking: adaptationChecks.coordinatedCooking, secondEntree: !adaptationChecks.noSecondEntree, unplannedProtein: !adaptationChecks.noUnplannedProtein, separateTimeline: !adaptationChecks.noSeparateTimeline, extraEffort: !adaptationChecks.noExtraEffort })
-    const meal = state.meals.find((item) => item.id === adaptationMealId)
-    const normalRecipeId = meal?.recipeIds?.map((id) => state.recipes.find((recipe) => recipe.id === id)?.id).find(Boolean) ?? state.recipes.find((recipe) => recipe.mealId === meal?.id)?.id
-    const recipe = state.recipes.find((item) => item.id === adaptationRecipeId)
-    if (!result.valid || !meal || !adaptationName.trim() || !recipe || recipe.id === normalRecipeId || !(recipe.mealId === meal.id || meal.recipeIds?.includes(recipe.id))) { setMessage(result.reason ?? 'Choose a meal, distinct linked recipe, and adaptation name first.'); return }
-    const { applied } = update((current) => ({ ...current, meals: current.meals.map((item) => item.id !== adaptationMealId ? item : { ...item, adaptations: [...(item.adaptations ?? []), { id: crypto.randomUUID(), name: adaptationName.trim(), recipeId: adaptationRecipeId, dinerId: adaptationDinerId, issue: adaptationIssue.trim(), solvesIssue: true, coordinatedCooking: true, noSecondEntree: true, noUnplannedProtein: true, noSeparateTimeline: true, noExtraEffort: true }] }) }))
-    if (!applied) return
-    setAdaptationName(''); setAdaptationIssue(''); setAdaptationRecipeId(''); setMessage('Shared-meal adaptation saved.')
+  /* Recipes */
+  const openEntry = (next: OpenEntry) => { setMessage(''); setDestination('Recipes', { entry: next }) }
+  const openMeal = (mealId: string, recipeId?: string) => openEntry({ kind: 'meal', id: mealId, ...(recipeId && { recipeId }) })
+  const entryMeal = entry?.kind === 'meal' ? state.meals.find((meal) => meal.id === entry.id) : undefined
+  const looseRecipe = entry?.kind === 'recipe' ? state.recipes.find((recipe) => recipe.id === entry.id) : undefined
+  /** A recipe opened without a meal may have been given one since. */
+  const shownMeal = entryMeal ?? (looseRecipe && recipeMeal(state, looseRecipe))
+  const needsCheck = (next: AppStateV4, mealId: string) => { const meal = next.meals.find((item) => item.id === mealId); return Boolean(meal && !mealCompatible(next, meal)) }
+  const datesOf = (dinners: { slot: Slot }[]) => dinners.map(({ slot }) => fullDate(slot.date)).join('; ')
+  const addNamedMeal = (name: string): boolean => {
+    const problem = full(state.meals.length, 500) ? 'Meal storage is full.' : mealNameProblem(state, name)
+    if (problem) { setMessage(problem); return false }
+    const id = crypto.randomUUID()
+    const next = addMeal(state, id, name)
+    if (!commit(next).applied) return false
+    setMessage(needsCheck(next, id) ? `${name.trim()} added. Check its compatibility before planning it.` : `${name.trim()} added.`)
+    return true
   }
-  const linkRecovery = (mealId: string, recoveryMealId: string) => {
-    if (mealId === recoveryMealId || (state.meals.find((meal) => meal.id === mealId)?.recoveryMealIds?.length ?? 0) >= 50) return
-    update((current) => ({ ...current, meals: current.meals.map((meal) => meal.id !== mealId || meal.recoveryMealIds?.includes(recoveryMealId) ? meal : { ...meal, recoveryMealIds: [...(meal.recoveryMealIds ?? []), recoveryMealId] }) }))
+  const fieldNames: Record<keyof RecipeFields, string> = { name: 'meal name', title: 'recipe title', prep: 'hands-on minutes', cook: 'cooking minutes', makes: 'amount it makes', ingredients: 'ingredients', method: 'method', slowCooker: 'slow-cooker mark', leftovers: 'extra dinner mark' }
+  const saveEdit: MealActions['onEdit'] = (recipeId, base, fields) => {
+    const target = { mealId: shownMeal?.id, recipeId }
+    const edited = editRecipe(state, target, base, fields, crypto.randomUUID())
+    if (edited.kind === 'problems') return { problems: edited.problems }
+    if (edited.kind === 'changed-meanwhile') return { reason: `Someone else changed the ${new Intl.ListFormat('en').format(edited.fields.map((key) => fieldNames[key]))} while you were editing, so nothing was saved. Copy what you need, then cancel to see the latest version.` }
+    if (full(edited.state.recipes.length - 1, 1000)) return { reason: 'Recipe storage is full.' }
+    if (JSON.stringify(edited.state) === JSON.stringify(state)) { setMessage('Nothing changed.'); return undefined }
+    const result = commit(edited.state)
+    if (!result.applied) return { reason: result.reason }
+    const affected = target.mealId && currentReviewSlots(edited.state).size ? plannedDinners(edited.state, target.mealId).filter(({ plan, slot }) => dinnerIssues(edited.state, plan, slot).length) : []
+    setMessage(`Changes made.${target.mealId && needsCheck(edited.state, target.mealId) ? ' Check its compatibility before planning it.' : ''}${affected.length ? ` These dinners are marked in Plan: ${datesOf(affected)}.` : ''}`)
+    return undefined
+  }
+  const moveRecipe: MealActions['onLink'] = (recipe, mealId) => {
+    const target = state.meals.find((meal) => meal.id === mealId)
+    if (mealId && !target) return
+    if (target && (target.recipeIds?.filter((id) => id !== recipe.id).length ?? 0) >= 50) { setMessage('That meal already has the maximum number of recipes.'); return }
+    const from = recipeMeal(state, recipe)
+    const using = state.plans.filter((plan) => plan.confirmed).flatMap((plan) => plan.slots.filter((slot) => slot.recipeId === recipe.id && slot.mealId !== mealId && !slot.dinnerReadyAt).map((slot) => ({ slot })))
+    if (from && !window.confirm(`${target ? `Move ${recipe.title} from ${from.name} to ${target.name}?` : `Remove ${recipe.title} from ${from.name}?`}\n\n${target ? 'Both meals need' : `${from.name} needs`} a new compatibility check if you have hard restrictions.${target ? '' : ' The recipe stays under Recipes without a meal.'}${using.length ? ` These dinners will need a look in Plan: ${datesOf(using)}.` : ''}`)) return
+    if (!commit(linkRecipe(state, recipe.id, mealId)).applied) return
+    // Stay with what was open: the meal that lost the recipe, or the one a loose recipe joined.
+    if (!from && target) openMeal(target.id, recipe.id)
+    else if (from) openMeal(from.id)
+    setMessage(target ? `${recipe.title} is now part of ${target.name}.` : `${recipe.title} is no longer part of ${from?.name}.`)
+  }
+  const makeMeal: MealActions['onNewMeal'] = (recipe) => {
+    const problem = full(state.meals.length, 500) ? 'Meal storage is full.' : mealNameProblem(state, recipe.title)
+    if (problem) { setMessage(`${problem} You can add this recipe to an existing meal instead.`); return }
+    const id = crypto.randomUUID()
+    if (!commit(linkRecipe(addMeal(state, id, recipe.title), recipe.id, id)).applied) return
+    openMeal(id); setMessage(`${recipe.title} is now one of your meals.`)
+  }
+  const changeActive = (active: boolean) => {
+    if (!shownMeal) return
+    const dinners = plannedDinners(state, shownMeal.id)
+    if (!active && !window.confirm(`Remove ${shownMeal.name} from your meals?\n\nIt won’t be planned any more. Its recipes and history are kept, and you can put it back from Removed meals.${dinners.length ? ` These dinners will need a look in Plan: ${datesOf(dinners)}.` : ''}`)) return
+    if (commit(setMealActive(state, shownMeal.id, active)).applied) setMessage(active ? `${shownMeal.name} is back in your meals.` : `${shownMeal.name} is removed. Find it under Removed meals.`)
+  }
+  const changeRecovery: MealActions['onRecovery'] = (recoveryId, linked) => {
+    if (!shownMeal || recoveryId === shownMeal.id || (linked && (shownMeal.recoveryMealIds?.length ?? 0) >= 50)) return false
+    return update((current) => ({ ...current, meals: current.meals.map((meal) => {
+      if (meal.id !== shownMeal.id) return meal
+      const recoveryMealIds = [...(meal.recoveryMealIds ?? []).filter((id) => id !== recoveryId), ...(linked ? [recoveryId] : [])]
+      return { ...meal, recoveryMealIds: recoveryMealIds.length ? recoveryMealIds : undefined }
+    }) })).applied
+  }
+  const saveAdaptation: MealActions['onAdapt'] = ({ recipeId, dinerId, issue, name, checks }) => {
+    if (!shownMeal) return false
+    const result = adaptSharedMeal({ dinerId, issue: issue.trim(), name: name.trim(), solvesIssue: checks.solvesIssue, coordinatedCooking: checks.coordinatedCooking, secondEntree: !checks.noSecondEntree, unplannedProtein: !checks.noUnplannedProtein, separateTimeline: !checks.noSeparateTimeline, extraEffort: !checks.noExtraEffort })
+    const others = mealRecipes(state, shownMeal).slice(1)
+    if (!result.valid || !name.trim() || !others.some((recipe) => recipe.id === recipeId)) { setMessage(result.reason ?? 'Choose another of this meal’s recipes and enter a name first.'); return false }
+    if ((shownMeal.adaptations?.length ?? 0) >= 50) { setMessage('This meal already has the most adaptations there can be.'); return false }
+    const adaptation = { id: crypto.randomUUID(), name: name.trim(), recipeId, dinerId, issue: issue.trim(), solvesIssue: true as const, coordinatedCooking: true as const, noSecondEntree: true as const, noUnplannedProtein: true as const, noSeparateTimeline: true as const, noExtraEffort: true as const }
+    const { applied } = update((current) => ({ ...current, meals: current.meals.map((meal) => meal.id === shownMeal.id ? { ...meal, adaptations: [...(meal.adaptations ?? []), adaptation] } : meal) }))
+    if (applied) setMessage('Shared-meal adaptation saved.')
+    return applied
+  }
+  const importRecipe = ({ candidate, destination: saveAs, mealId: existingId, unfamiliar }: ImportChoice): boolean => {
+    const refuse = (reason: string) => { setMessage(reason); return false }
+    if (state.recipes.some((recipe) => recipe.externalId === candidate.externalId)) return refuse('That Recipe Keeper recipe is already saved.')
+    const target = saveAs === 'existing' ? state.meals.find((meal) => meal.id === existingId) : undefined
+    if (saveAs === 'existing' && !target) return refuse('Choose an existing meal first.')
+    if (saveAs === 'new' && candidate.title.length > 160) return refuse('Save recipe only or choose an existing meal; this title is too long for a new meal.')
+    if (full(state.recipes.length, 1000)) return refuse('Recipe storage is full.')
+    if (saveAs === 'new' && full(state.meals.length, 500)) return refuse('Meal storage is full; save recipe only or choose an existing meal.')
+    if (target && (target.recipeIds?.length ?? 0) >= 50) return refuse('That meal already has the maximum number of recipes.')
+    if (saveAs === 'new' && mealNameProblem(state, candidate.title)) return refuse('You already have a meal with this name. Add the recipe as a version of it, or save the recipe only.')
+    const { source, ...details } = candidate
+    const recipeId = crypto.randomUUID()
+    const withRecipe: AppStateV4 = { ...state, recipes: [...state.recipes, { id: recipeId, ...details, source: { provider: 'Recipe Keeper', ...(source && { reference: source }) } }] }
+    const newMealId = crypto.randomUUID()
+    const withMeal: AppStateV4 = saveAs === 'new' ? { ...withRecipe, meals: [...state.meals, { id: newMealId, name: candidate.title, active: true, ...(unfamiliar && { provisional: true }), safetyReview: 'unknown' }] } : withRecipe
+    const mealId = target?.id ?? (saveAs === 'new' ? newMealId : undefined)
+    const next = mealId ? linkRecipe(withMeal, recipeId, mealId) : withMeal
+    if (!commit(next).applied) return false
+    setMessage(!mealId ? 'Recipe added without a meal.' : needsCheck(next, mealId) ? 'Recipe added. Check its compatibility before planning it.' : 'Recipe added.')
+    return true
+  }
+
+  /* Household */
+  const saveHousehold = (next: AppStateV4, done: string, markReview = true): boolean => {
+    const { applied } = commit(next, markReview)
+    if (applied) setMessage(done)
+    return applied
+  }
+  const refused = (problem?: string) => { if (problem) setMessage(problem); return Boolean(problem) }
+  const recheckNote = state.meals.length ? ' Every meal needs a compatibility check.' : ''
+  const takeAway = (diner: { id: string; name: string }) => {
+    if (refused(state.household.diners.filter((item) => item.active).length < 2 ? 'A household needs at least one diner. Add someone else first.' : undefined)) return
+    const theirs = state.household.hardRestrictions.filter((item) => item.dinerId === diner.id).map((item) => item.label)
+    if (!window.confirm(`Remove ${diner.name} from dinners?\n\nLater dinners won’t expect them. Recorded dinners keep their answers.${theirs.length ? ` ${new Intl.ListFormat('en').format(theirs)} will apply to everyone. Remove it separately if it no longer matters.` : ''} This doesn’t change who can sign in.`)) return
+    if (saveHousehold(removeDiner(state, diner.id), `${diner.name} is removed from dinners. Recorded dinners are unchanged.`, false)) requestFocus('diners-heading')
   }
   const feedbackPlan = feedbackTarget && state.plans.find((plan) => plan.id === feedbackTarget.planId)
   const feedbackSlot = feedbackPlan?.slots.find((slot) => slot.id === feedbackTarget?.slotId)
@@ -552,7 +544,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
     return issues.length || slot.dinnerReadyAt || !reviewNeeded.has(`${plan.id}:${slot.id}`) ? issues : ['changed']
   }
   const navigate = (next: Destination) => { setMessage(''); setDestination(next) }
-  const openDinner = (planId: string, slotId: string) => { setMessage(''); setDestination('Today', { planId, slotId }) }
+  const openDinner = (planId: string, slotId: string) => { setMessage(''); setDestination('Today', { opened: { planId, slotId } }) }
   /** One dinner is changed at a time. A shortfall has its own review. */
   const openRepair = (planId: string, slotId: string) => {
     if (failedLeftovers.some((item) => item.planId === planId && item.dependentSlotId === slotId)) { openFailedRepair(planId, slotId); return }
@@ -620,7 +612,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
           <p><button className="text-button" onClick={closeRepair}>Keep this dinner</button></p>
         </div>
   const failedRepairPanel = openFailure && failedRepair && <FailedLeftoverRepair key={`${openFailure.dependentSlotId}-${failedRepair.opened}`} state={state} failure={openFailure} today={today} focusHeading={failedRepair.focus} readyRef={failedRepairChoice} onConfirm={() => confirmCurrent('leftovers')} onClose={closeFailedRepair}
-    onCorrect={() => { setFailedRepair(undefined); setDestination('Today', { planId: openFailure.planId, slotId: openFailure.sourceSlotId }); openFeedback(openFailure.planId, openFailure.sourceSlotId, openFailure.outcomeId) }} />
+    onCorrect={() => { setFailedRepair(undefined); setDestination('Today', { opened: { planId: openFailure.planId, slotId: openFailure.sourceSlotId } }); openFeedback(openFailure.planId, openFailure.sourceSlotId, openFailure.outcomeId) }} />
   const editing = openFailure && failedRepairPanel ? { planId: openFailure.planId, slotId: openFailure.dependentSlotId, panel: failedRepairPanel, close: closeFailedRepair }
     : repairPlan && repairTarget && repairPanel ? { planId: repairPlan.id, slotId: repairTarget.id, panel: repairPanel, close: closeRepair } : undefined
   const failedDinners = failedLeftovers.flatMap((item) => { const plan = weeks.find((candidate) => candidate.id === item.planId); const slot = plan?.slots.find((candidate) => candidate.id === item.dependentSlotId); return plan && slot ? [{ plan, slot }] : [] })
@@ -629,26 +621,27 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
     Today: dinner && dinner.slot.date !== today ? ['Dinner record', `${fullDate(dinner.slot.date)} · Week of ${planDates(dinner.plan)}`] : ['Today', fullDate(today)],
     Plan: ['Your week', week ? planDates(week) : 'Start with the dinners your household already knows.'],
     Shop: ['Shopping', week ? `Week of ${planDates(week)}` : 'What the week’s dinners need.'],
-    Recipes: ['Recipes', 'The meals your household cooks.'],
-    Household: ['Household', 'Who is eating, what to avoid, and which nights are busy.'],
+    Recipes: shownMeal ? [shownMeal.name, 'One of your household’s meals'] : looseRecipe ? [looseRecipe.title, 'A saved recipe'] : ['Recipes', `${count(state.meals.filter((meal) => meal.active).length, 'meal')}. Meals are the dinners, and recipes are ways to make them.`],
+    Household: ['Household', 'Who eats together, what they can’t have, and who can sign in.'],
   }[destination]
 
   return (
-    <Shell destination={destination} onNavigate={navigate} title={title} description={description}>
+    <Shell destination={destination} page={destination === 'Recipes' && (shownMeal || looseRecipe) ? `Recipes ${shownMeal?.id ?? looseRecipe?.id}` : destination} onNavigate={navigate} title={title} description={description}>
       {shared ? <SharedSaveStatus shared={shared} blocked={blocked} onDropped={() => setMessage('Your unsaved change was dropped.')} /> : <p className="save-status" aria-live="polite">{saveStatus === 'saved' ? 'Changes saved locally.' : 'Changes are not saved locally.'}</p>}
       {message && (!shared || shared.snapshot.save === 'saved') && <p className="message" role="status">{message}</p>}
       {destination === 'Today' && <TodayView state={state} today={today} dinners={dinners} dinner={dinner} issues={dinner ? issuesFor(dinner.plan, dinner.slot) : []}
         failed={failedDinners}
         repair={editing?.slotId === dinner?.slot.id && editing?.panel} feedback={feedbackPanel}
         actions={{
-          onChoose: ({ plan, slot }) => { setDestination('Today', { planId: plan.id, slotId: slot.id }); requestFocus('dinner-heading') },
+          onChoose: ({ plan, slot }) => { setDestination('Today', { opened: { planId: plan.id, slotId: slot.id } }); requestFocus('dinner-heading') },
           onStart: ({ plan, slot }) => { startCooking(plan.id, slot.id) },
           onReady: ({ plan, slot }) => { dinnerReady(plan.id, slot.id) },
           onRecordWithoutTiming: ({ plan, slot }) => { recordDinnerWithoutTiming(plan.id, slot.id) },
           onChange: ({ plan, slot }) => { if (slot.id !== dinner?.slot.id) setDestination('Plan'); openRepair(plan.id, slot.id) },
           onKeep: ({ plan, slot }) => keepDinner(plan.id, slot.id),
           onFeedback: ({ plan, slot }, correctionId) => openFeedback(plan.id, slot.id, correctionId),
-          onReviewMeal: () => navigate('Recipes'),
+          onReviewMeal: openMeal,
+          onRecipe: openMeal,
           onPlan: () => navigate('Plan'),
         }} />}
       {destination === 'Plan' && <PlanView state={state} plans={weeks} plan={week} failed={failedDinners.filter((item) => item.plan.id !== week?.id)} issuesFor={issuesFor} editing={editing?.planId === week?.id ? editing : undefined}
@@ -656,7 +649,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
           onStartDate={(date) => { setPlanStartDate(date); setWeeklyPreview(undefined) }} onPreview={previewWeeklyPlan} onTakeout={togglePlannedTakeout} onCapacity={setCapacity} onOptional={chooseOptionalMeal} onConfirm={() => confirmCurrent('week')}
           onCancel={weeks.length ? () => { setPlanningWeek(false); setWeeklyPreview(undefined); requestFocus('plan-another') } : undefined} />}
         onChoose={(planId) => { setWeekId(planId); setRepairOpen(false); setRepairPreview(undefined); setFailedRepair(undefined) }} onPlanAnother={planAnotherWeek} onShop={() => navigate('Shop')}
-        onReplace={({ plan, slot }) => openRepair(plan.id, slot.id)} actions={{ onOpen: (slotId) => openDinner(week!.id, slotId), onChange: (slotId) => openRepair(week!.id, slotId), onStopChanging: () => editing?.close(), onKeep: (slotId) => keepDinner(week!.id, slotId), onReviewMeal: () => navigate('Recipes'), onCapacity: setCapacity }} />}
+        onReplace={({ plan, slot }) => openRepair(plan.id, slot.id)} actions={{ onOpen: (slotId) => openDinner(week!.id, slotId), onChange: (slotId) => openRepair(week!.id, slotId), onStopChanging: () => editing?.close(), onKeep: (slotId) => keepDinner(week!.id, slotId), onReviewMeal: openMeal, onCapacity: setCapacity }} />}
       {destination === 'Shop' && <ShopView state={state} plans={weeks} plan={week} onChoose={setWeekId} onPlan={() => navigate('Plan')}
         actions={{
           onMark: (id, availability) => { commit(setAvailability(state, week!.id, id, availability), false) },
@@ -664,92 +657,44 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
           onConfirm: () => confirmCurrent('shopping'),
           onChange: (slotId) => { setDestination('Plan'); openRepair(week!.id, slotId) },
         }} />}
-      {destination === 'Household' && <>
-      <section aria-labelledby="household-heading">
-        <h2 id="household-heading">Diners and nights</h2>
-        <form className="actions" onSubmit={(event) => { event.preventDefault(); addDiner() }}>
-          <label>Diner name<input maxLength={160} value={dinerName} onChange={(event) => setDinerName(event.target.value)} /></label>
-          <button disabled={state.household.diners.length >= 20}>Add diner</button>
-        </form>
-        {state.household.diners.length > 0 && <ul>{state.household.diners.map((diner) => <li key={diner.id}>{diner.name}<label>Diner name {diner.name}<input aria-label={`Diner name ${diner.name}`} maxLength={160} value={diner.name} onChange={(event) => update((current) => ({ ...current, household: { ...current.household, diners: current.household.diners.map((item) => item.id === diner.id ? { ...item, name: event.target.value } : item) } }))} /></label><label><input aria-label={`Active ${diner.name}`} type="checkbox" checked={diner.active} onChange={(event) => update((current) => ({ ...current, household: { ...current.household, diners: current.household.diners.map((item) => item.id === diner.id ? { ...item, active: event.target.checked } : item) }, ...(event.target.checked && !diner.active ? { meals: current.meals.map((meal) => ({ ...meal, safetyReview: 'unknown' })) } : {}) }))} /> Active</label></li>)}</ul>}
-        <form className="actions" onSubmit={(event) => { event.preventDefault(); addRestriction() }}>
-          <label>Hard restriction<input maxLength={160} value={restriction} onChange={(event) => setRestriction(event.target.value)} /></label>
-          <label>Applies to<select value={restrictionDinerId} onChange={(event) => setRestrictionDinerId(event.target.value)}><option value="">Everyone</option>{state.household.diners.map((diner) => <option key={diner.id} value={diner.id}>{diner.name}</option>)}</select></label>
-          <button disabled={state.household.hardRestrictions.length >= 50}>Add restriction</button>
-        </form>
-        {state.household.hardRestrictions.length > 0 && <ul>{state.household.hardRestrictions.map((item) => <li key={item.id}>{item.label}{item.dinerId && ` — ${state.household.diners.find((diner) => diner.id === item.dinerId)?.name}`} <button aria-label={`Remove restriction ${item.label}`} onClick={() => update((current) => ({ ...current, household: { ...current.household, hardRestrictions: current.household.hardRestrictions.filter((restriction) => restriction.id !== item.id) }, meals: current.meals.map((meal) => ({ ...meal, safetyReview: 'unknown' })) }))}>Remove</button></li>)}</ul>}
-        <form className="actions" onSubmit={(event) => { event.preventDefault(); addException() }}>
-          <label>Exception date<input type="date" value={exceptionDate} onChange={(event) => setExceptionDate(event.target.value)} /></label>
-          <label>Exception note<input maxLength={500} value={exceptionNote} onChange={(event) => setExceptionNote(event.target.value)} /></label>
-          <label><input aria-label="Constrained night" type="checkbox" checked={exceptionConstrained} onChange={(event) => { setExceptionConstrained(event.target.checked); if (event.target.checked) setExceptionHandsOff(false) }} /> Quick-cook night (30 minutes hands-on)</label>
-          <label><input aria-label="Hands-off night" type="checkbox" checked={exceptionHandsOff} onChange={(event) => { setExceptionHandsOff(event.target.checked); if (event.target.checked) setExceptionConstrained(false) }} /> Hands-off night (planned leftovers or your marked slow-cooker recipe)</label>
-          <button disabled={state.household.scheduleExceptions.length >= 100 && !state.household.scheduleExceptions.some((item) => item.date === exceptionDate)}>Add exception</button>
-        </form>
-        {state.household.scheduleExceptions.length > 0 && <ul>{state.household.scheduleExceptions.map((item) => <li key={item.id}>{item.date}: {item.handsOff ? 'Hands-off' : item.constrained ? 'Quick-cook' : 'Normal'}{item.note && ` — ${item.note}`}</li>)}</ul>}
-      </section>
-      <p className="actions">
-        <button onClick={() => download('whats-for-dinner-backup.json', exportAppState(state))}>Export backup</button>
-        {!shared && <><label>
-          Import backup
-          <input type="file" accept="application/json" onChange={onImport} />
-        </label>
-        <button onClick={reset}>Reset data</button></>}
-      </p>
-      </>}
-      {destination === 'Recipes' && <>
-      <section aria-labelledby="meals-heading">
-        <h2 id="meals-heading">Meal library</h2>
-        <p>{state.meals.filter((meal) => meal.active).length} selected. For a useful first plan, select 8–12 active meals.</p>
-        <form className="actions" onSubmit={(event) => { event.preventDefault(); addMeal() }}>
-          <label>Meal name<input maxLength={160} value={mealName} onChange={(event) => setMealName(event.target.value)} /></label>
-          <label><input aria-label={`Plan one leftover dinner for ${mealName}`} type="checkbox" checked={plannedLeftoverDinner} onChange={(event) => setPlannedLeftoverDinner(event.target.checked)} /> Plan one leftover dinner</label>
-          <button disabled={full(state.meals.length, 500)}>Add meal</button>
-        </form>
-        {state.meals.length > 0 && state.household.diners.length > 0 && <form className="actions" onSubmit={(event) => { event.preventDefault(); saveAdaptation() }}>
-          <label>Adapt meal<select value={adaptationMealId} onChange={(event) => { setAdaptationMealId(event.target.value); setAdaptationRecipeId('') }}><option value="">Choose a meal</option>{state.meals.map((meal) => <option key={meal.id} value={meal.id}>{meal.name}</option>)}</select></label>
-          <label>Adaptation recipe<select value={adaptationRecipeId} onChange={(event) => setAdaptationRecipeId(event.target.value)}><option value="">Choose a distinct linked recipe</option>{state.recipes.filter((recipe) => { const meal = state.meals.find((item) => item.id === adaptationMealId); const normalRecipeId = meal?.recipeIds?.map((id) => state.recipes.find((item) => item.id === id)?.id).find(Boolean) ?? state.recipes.find((item) => item.mealId === meal?.id)?.id; return recipe.id !== normalRecipeId && (recipe.mealId === adaptationMealId || meal?.recipeIds?.includes(recipe.id)) }).map((recipe) => <option key={recipe.id} value={recipe.id}>{recipe.title}</option>)}</select></label>
-          <label>Diner<select value={adaptationDinerId} onChange={(event) => setAdaptationDinerId(event.target.value)}><option value="">Choose a diner</option>{state.household.diners.map((diner) => <option key={diner.id} value={diner.id}>{diner.name}</option>)}</select></label>
-          <label>Issue<input maxLength={500} value={adaptationIssue} onChange={(event) => setAdaptationIssue(event.target.value)} /></label>
-          <label>Shared adaptation<input maxLength={160} value={adaptationName} onChange={(event) => setAdaptationName(event.target.value)} /></label><button>Add shared adaptation</button>
-          {Object.entries({ solvesIssue: 'Solves the issue', coordinatedCooking: 'One coordinated cooking session', noSecondEntree: 'No second entree', noUnplannedProtein: 'No unplanned non-staple protein', noSeparateTimeline: 'No separate timeline', noExtraEffort: 'No needless extra effort' }).map(([key, label]) => <label key={key}><input aria-label={label} type="checkbox" checked={adaptationChecks[key as keyof typeof adaptationChecks]} onChange={(event) => setAdaptationChecks((current) => ({ ...current, [key]: event.target.checked }))} /> {label}</label>)}
-        </form>}
-        {state.meals.length > 1 && <p className="actions"><label>Meal needing recovery<select aria-label="Meal needing recovery" value={recoveryMealId} onChange={(event) => setRecoveryMealId(event.target.value)}><option value="">Choose a meal</option>{state.meals.map((meal) => <option key={meal.id} value={meal.id}>{meal.name}</option>)}</select></label><label>Recovery meal<select aria-label="Recovery meal" value={recoveryTargetId} onChange={(event) => setRecoveryTargetId(event.target.value)}><option value="">Choose a recovery meal</option>{state.meals.filter((meal) => meal.id !== recoveryMealId).map((meal) => <option key={meal.id} value={meal.id}>{meal.name}</option>)}</select></label><button disabled={!recoveryMealId || !recoveryTargetId || (state.meals.find((meal) => meal.id === recoveryMealId)?.recoveryMealIds?.length ?? 0) >= 50} onClick={() => { linkRecovery(recoveryMealId, recoveryTargetId); setRecoveryTargetId('') }}>Link recovery meal</button></p>}
-        <ul className="meal-list">
-          {state.meals.map((meal) => {
-            const recipes = state.recipes.filter((recipe) => recipe.mealId === meal.id || meal.recipeIds?.includes(recipe.id))
-            const eligibility = mealEligibility({ hardRestrictions: state.household.hardRestrictions, diners: state.household.diners, safetyReview: meal.safetyReview })
-            return <li key={meal.id}>
-              <label>Meal name {meal.name}<input maxLength={160} value={meal.name} onChange={(event) => { if (event.target.value.trim() && event.target.value.length <= 160) update((current) => ({ ...current, meals: current.meals.map((currentMeal) => currentMeal.id === meal.id ? { ...currentMeal, name: event.target.value } : currentMeal) })) }} /></label>
-              <label><input aria-label={`Active ${meal.name}`} type="checkbox" checked={meal.active} onChange={(event) => update((current) => ({ ...current, meals: current.meals.map((currentMeal) => currentMeal.id === meal.id ? { ...currentMeal, active: event.target.checked } : currentMeal) }))} /> Active</label>
-              <label><input aria-label={`Plan one leftover dinner for ${meal.name}`} type="checkbox" checked={meal.plannedLeftoverDinner === true} onChange={(event) => update((current) => ({ ...current, meals: current.meals.map((currentMeal) => currentMeal.id === meal.id ? { ...currentMeal, plannedLeftoverDinner: event.target.checked || undefined } : currentMeal) }))} /> Plan one leftover dinner</label>
-              <label>Safety review for {meal.name}<select value={meal.safetyReview ?? 'unknown'} onChange={(event) => update((current) => ({ ...current, meals: current.meals.map((currentMeal) => currentMeal.id === meal.id ? { ...currentMeal, safetyReview: event.target.value as 'unknown' | 'approved' | 'rejected' } : currentMeal) }))}><option value="unknown">Unknown</option><option value="approved">Compatibility confirmed</option><option value="rejected">Not compatible</option></select></label>
-              {recipes.map((recipe) => <div key={recipe.id}><p>Recipe: {recipe.title}</p><label><input aria-label={`Hands-off slow cooker ${recipe.title}`} type="checkbox" checked={recipe.handsOffSlowCooker === true} onChange={(event) => update((current) => ({ ...current, recipes: current.recipes.map((item) => item.id === recipe.id ? { ...item, handsOffSlowCooker: event.target.checked || undefined } : item) }))} /> I can start this slow-cooker recipe before the hands-off window</label>{recipe.ingredients?.length ? <section aria-label={`Ingredients for ${recipe.title}`}><ul>{recipe.ingredients.map((ingredient, index) => <li key={index}>{ingredient}</li>)}</ul></section> : null}</div>)}
-              <p>{recipes.length === 0 ? 'No linked recipe. Grocery ingredients are incomplete.' : `${recipes.length} linked recipe${recipes.length === 1 ? '' : 's'}. ${recipes.some((recipe) => !recipe.ingredients?.length) ? 'Grocery ingredients are incomplete.' : 'Grocery ingredients are available.'}`}</p>
-              <p>{eligibility.eligible ? 'Eligible to plan.' : eligibility.reason}</p>
-              {state.household.hardRestrictions.length > 0 && <p className="hint">Compatibility confirmation is your review; this app does not certify allergy safety.</p>}
-            </li>
-          })}
-        </ul>
-        {state.recipes.length > 0 && <section aria-label="Saved recipes"><h3>Saved recipes</h3><ul>{state.recipes.map((recipe) => {
-          const mealId = recipe.mealId ?? state.meals.find((meal) => meal.recipeIds?.includes(recipe.id))?.id ?? ''
-          return <li key={recipe.id}><label>Meal association for {recipe.title}<select value={mealId} onChange={(event) => setRecipeAssociation(recipe.id, event.target.value)}><option value="">Unlinked</option>{state.meals.map((meal) => <option key={meal.id} value={meal.id}>{meal.name}</option>)}</select></label></li>
-        })}</ul></section>}
-      </section>
-      <section aria-labelledby="recipe-keeper-heading">
-        <h2 id="recipe-keeper-heading">Recipe Keeper import</h2>
-        <label>Recipe Keeper ZIP<input aria-label="Recipe Keeper ZIP" type="file" accept="application/zip,.zip" onChange={onRecipeKeeperImport} /></label>
-        {candidates.length > 0 && <div className="recipe-import">
-          <label>Search recipes<input value={candidateQuery} onChange={(event) => { setCandidateQuery(event.target.value); setNewToHousehold(false) }} /></label>
-          <label>Recipe<select value={chosenCandidate?.externalId ?? ''} onChange={(event) => { setSelectedCandidate(event.target.value); setNewToHousehold(false) }}>{visibleCandidates.map((candidate) => <option key={candidate.externalId} value={candidate.externalId}>{candidate.title}</option>)}</select></label>
-          {chosenCandidate && <p>Preview: {chosenCandidate.title}{chosenCandidate.category && ` — ${chosenCandidate.category}`}{chosenCandidate.ingredients && ` (${chosenCandidate.ingredients.length} ingredients)`}</p>}
-          <fieldset><legend>Save destination</legend><label><input type="radio" checked={importDestination === 'new'} onChange={() => { setImportDestination('new'); setNewToHousehold(false) }} /> Add as a new meal</label><label><input type="radio" checked={importDestination === 'existing'} onChange={() => { setImportDestination('existing'); setNewToHousehold(false) }} /> Add as a version of an existing meal</label><label><input type="radio" checked={importDestination === 'recipe'} onChange={() => { setImportDestination('recipe'); setNewToHousehold(false) }} /> Save recipe only</label></fieldset>
-          {importDestination === 'new' && <label><input aria-label="New to our household" type="checkbox" checked={newToHousehold} onChange={(event) => setNewToHousehold(event.target.checked)} /> New to our household</label>}
-          {importDestination === 'existing' && <label>Existing meal<select value={existingMealId} onChange={(event) => setExistingMealId(event.target.value)}><option value="">Choose a meal</option>{state.meals.map((meal) => <option key={meal.id} value={meal.id}>{meal.name}{meal.name.toLowerCase() === chosenCandidate?.title.toLowerCase() ? ' (title match)' : ''}</option>)}</select></label>}
-          <button onClick={saveCandidate} disabled={!chosenCandidate}>Confirm import</button>
-          {skipped > 0 && <p>{skipped} recipes were skipped.</p>}
-        </div>}
-      </section>
-      </>}
+      {destination === 'Recipes' && (shownMeal || looseRecipe
+        ? <MealView key={shownMeal?.id ?? looseRecipe?.id} state={state} meal={shownMeal} recipeId={entry?.kind === 'meal' ? entry.recipeId : looseRecipe?.id} actions={{
+          onBack: () => navigate('Recipes'), onChooseRecipe: (recipeId) => openMeal(shownMeal!.id, recipeId), onEdit: saveEdit,
+          onReview: (review) => { if (commit(reviewMeal(state, shownMeal!.id, review)).applied) { setMessage(review === 'approved' ? 'Compatibility confirmed.' : 'Marked as not compatible. It won’t be planned.'); requestFocus('edit-recipe') } },
+          onActive: changeActive, onLink: moveRecipe, onNewMeal: makeMeal, onRecovery: changeRecovery, onAdapt: saveAdaptation,
+          onOpenPlan: (planId, slotId) => { navigate('Plan'); setWeekId(planId); requestFocus(`change-${slotId}`) }, onFocus: requestFocus,
+        }} />
+        : <>
+          {entry && <p className="alert">That recipe isn’t in your library now.</p>}
+          <RecipeList state={state} place={recipeList} onPlace={setRecipeList} onOpen={openEntry} onAdd={addNamedMeal} />
+          <RecipeImport state={state} file={importFile} onFile={setImportFile} onMessage={setMessage} onSave={importRecipe} />
+        </>)}
+      {destination === 'Household' && <HouseholdView state={state} access={access}
+        actions={{
+          onAddDiner: (name) => !refused(dinerNameProblem(state, name)) && saveHousehold(addDiner(state, crypto.randomUUID(), name), `${name.trim()} added.`),
+          onRenameDiner: (id, name) => !refused(dinerNameProblem(state, name, id)) && saveHousehold(renameDiner(state, id, name), 'Name changed.'),
+          onRemoveDiner: takeAway,
+          onRestoreDiner: (diner) => { if (saveHousehold(restoreDiner(state, diner.id), `${diner.name} is back.${state.household.hardRestrictions.length ? recheckNote : ''}`)) requestFocus('diners-heading') },
+          onSaveRestriction: ({ id, ...restriction }) => {
+            if (refused(restriction.label.trim() ? undefined : 'Enter the exact restriction.')) return false
+            const next = saveRestriction(state, { id: id ?? crypto.randomUUID(), ...restriction })
+            if (next === state) { setMessage('Nothing changed.'); return true }
+            return saveHousehold(next, `Restriction ${id ? 'changed' : 'added'}.${recheckNote}`)
+          },
+          onRemoveRestriction: (item) => {
+            const waiting = state.meals.filter((meal) => meal.active && meal.safetyReview !== 'approved').length
+            if (!window.confirm(`Remove ${item.label}?\n\nYou won’t be asked to check meals against it. Meals you confirmed stay confirmed.${waiting && state.household.hardRestrictions.length > 1 ? ` ${count(waiting, 'other meal still needs', 'other meals still need')} a check.` : ''}`)) return
+            if (saveHousehold(removeRestriction(state, item.id), 'Restriction removed. No meal was confirmed for you.', false)) requestFocus('restrictions-heading')
+          },
+          onReviewMeal: openMeal, onPlan: () => navigate('Plan'), onFocus: requestFocus,
+        }}
+        data={<>
+          <p className="small muted">{shared ? 'Download a copy of everything your household has saved.' : 'Your data is kept in this browser only. Download a copy to keep it safe.'}</p>
+          <p className="actions">
+            <button onClick={() => download('whats-for-dinner-backup.json', exportAppState(state))}>Export backup</button>
+            {!shared && <><label>Import backup<input type="file" accept="application/json" onChange={onImport} /></label><button onClick={reset}>Reset data</button></>}
+          </p>
+        </>} />}
     </Shell>
   )
 }

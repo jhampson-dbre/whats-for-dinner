@@ -1,0 +1,200 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { handsOnMinutes, leftoverConsumer } from '../domain/dinnerIssues'
+import { scaledIngredientLine } from '../domain/grocery'
+import { mealCompatible, mealRecipes, plannedDinners, recipeFields, type FieldProblems, type Meal, type Recipe, type RecipeFields } from '../domain/upkeep'
+import type { AppStateV4 } from '../state/schema'
+import { fullDate } from '../ui/dates'
+import { Icon } from '../ui/Icon'
+
+export type AdaptationDraft = { recipeId: string; dinerId: string; issue: string; name: string; checks: Record<keyof typeof adaptationChecks, boolean> }
+const adaptationChecks = { solvesIssue: 'Solves the issue', coordinatedCooking: 'One coordinated cooking session', noSecondEntree: 'No second entree', noUnplannedProtein: 'No unplanned non-staple protein', noSeparateTimeline: 'No separate timeline', noExtraEffort: 'No needless extra effort' }
+
+export type MealActions = {
+  onBack: () => void
+  onChooseRecipe: (recipeId: string) => void
+  /** Saves an edit. Returns what stopped it, or undefined once it is saved. */
+  onEdit: (recipeId: string | undefined, base: RecipeFields, fields: RecipeFields) => { problems?: FieldProblems; reason?: string } | undefined
+  onReview: (review: 'approved' | 'rejected') => void
+  onActive: (active: boolean) => void
+  /** Moves a recipe to a meal, or to none. */
+  onLink: (recipe: Recipe, mealId?: string) => void
+  onNewMeal: (recipe: Recipe) => void
+  onRecovery: (mealId: string, linked: boolean) => boolean
+  onAdapt: (draft: AdaptationDraft) => boolean
+  onOpenPlan: (planId: string, slotId: string) => void
+  onFocus: (id: string) => void
+}
+
+function Editor({ meal, recipe, onSave, onCancel }: { meal?: Meal; recipe?: Recipe; onSave: MealActions['onEdit']; onCancel: () => void }) {
+  // What the form started with. Only fields that differ from it are saved, so another person's changes are kept.
+  const [{ base, recipeId }] = useState(() => ({ base: recipeFields(meal, recipe), recipeId: recipe?.id }))
+  const [fields, setFields] = useState(base)
+  const [stopped, setStopped] = useState<{ problems?: FieldProblems; reason?: string }>()
+  const form = useRef<HTMLFormElement>(null)
+  useEffect(() => { form.current?.querySelector('input')?.focus() }, [])
+  useEffect(() => { if (stopped) (form.current?.querySelector<HTMLElement>('[aria-invalid]') ?? form.current?.querySelector<HTMLElement>('[role="alert"]'))?.focus() }, [stopped])
+  const save = (event: FormEvent) => { event.preventDefault(); setStopped(onSave(recipeId ?? recipe?.id, base, fields)) }
+  const problem = (key: keyof RecipeFields) => stopped?.problems?.[key]
+  const invalid = (key: keyof RecipeFields) => problem(key) ? { 'aria-invalid': true, 'aria-describedby': `problem-${key}` } : {}
+  const field = (key: Exclude<keyof RecipeFields, 'slowCooker' | 'leftovers'>, label: string, control: 'line' | 'minutes' | 'list' = 'line') => {
+    const props = { id: `field-${key}`, value: fields[key], onChange: (event: { target: { value: string } }) => setFields({ ...fields, [key]: event.target.value }), ...invalid(key) }
+    return <div><label htmlFor={props.id}>{label}</label>
+      {control === 'list' ? <textarea rows={8} {...props} /> : <input maxLength={key === 'name' ? 160 : 1024} inputMode={control === 'minutes' ? 'numeric' : undefined} placeholder={control === 'minutes' || key === 'makes' ? 'Unknown' : undefined} {...props} />}
+      {problem(key) && <p className="field-error" id={`problem-${key}`}>{problem(key)}</p>}</div>
+  }
+  return <form className="surface upkeep-form" aria-label={`Edit ${meal?.name ?? recipe?.title}`} noValidate onSubmit={save} ref={form}>
+    {stopped && <p className="field-error" role="alert" tabIndex={-1}>{stopped.reason ?? 'Fix the marked fields. Nothing has been saved.'}</p>}
+    {meal && field('name', 'Meal name')}
+    {recipe && field('title', 'Recipe title')}
+    <div className="number-fields">{field('prep', 'Hands-on minutes', 'minutes')}{field('cook', 'Cooking minutes', 'minutes')}{field('makes', 'Makes')}</div>
+    {field('ingredients', 'Ingredients, one per line', 'list')}
+    <p className="small muted">Changing ingredients means checking compatibility again. Dinners already recorded keep their history.{recipe?.leftoverQuantityMultiplier && ` Enter the amounts for one batch. Shopping makes them ${recipe.leftoverQuantityMultiplier}×.`}</p>
+    {field('method', 'Method, one step per line', 'list')}
+    <label className="check-label"><input type="checkbox" checked={fields.slowCooker} onChange={(event) => setFields({ ...fields, slowCooker: event.target.checked })} /><span>Slow-cooker recipe we can start before a hands-off night</span></label>
+    {meal && <label className="check-label"><input type="checkbox" checked={fields.leftovers} onChange={(event) => setFields({ ...fields, leftovers: event.target.checked })} /><span>Makes one extra dinner to plan as leftovers</span></label>}
+    <p className="actions"><button className="primary">Save changes</button><button type="button" onClick={onCancel}>Cancel</button></p>
+  </form>
+}
+
+const restrictionsText = (state: AppStateV4) => state.household.hardRestrictions.flatMap((restriction) => {
+  const diner = state.household.diners.find((item) => item.id === restriction.dinerId)
+  return diner && !diner.active ? [] : [`${restriction.label} (${diner?.name ?? 'everyone'})`]
+}).join(', ')
+
+/** The household's own assertion. The app never infers it. */
+function Compatibility({ state, meal, recipes, onReview }: { state: AppStateV4; meal: Meal; recipes: Recipe[]; onReview: MealActions['onReview'] }) {
+  const [reviewed, setReviewed] = useState(false)
+  const restrictions = restrictionsText(state)
+  const rejected = meal.safetyReview === 'rejected'
+  return <section className="alert" aria-labelledby="compatibility-heading">
+    <h2 id="compatibility-heading">{rejected ? 'You marked this meal not compatible' : 'Check the hard restrictions first'}</h2>
+    <p>{restrictions ? `${restrictions}. ` : 'No hard restrictions apply now. '}{rejected ? 'It is left out of plans until you confirm it.' : 'This meal is left out of plans until you confirm it.'}{recipes.length > 1 && ` Your answer covers all ${recipes.length} of its recipes.`}</p>
+    <p className="small">This is your own check. The app does not certify allergy safety.</p>
+    <label className="check-label"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} /><span>I have checked this meal, and it works for everyone in our household.</span></label>
+    <p className="actions"><button disabled={!reviewed} onClick={() => onReview('approved')}>Confirm compatibility</button>{!rejected && <button onClick={() => onReview('rejected')}>Not compatible</button>}</p>
+  </section>
+}
+
+function Adaptation({ state, recipes, onSave }: { state: AppStateV4; recipes: Recipe[]; onSave: MealActions['onAdapt'] }) {
+  const empty: AdaptationDraft = { recipeId: '', dinerId: '', issue: '', name: '', checks: { solvesIssue: false, coordinatedCooking: false, noSecondEntree: false, noUnplannedProtein: false, noSeparateTimeline: false, noExtraEffort: false } }
+  const [draft, setDraft] = useState(empty)
+  return <form className="upkeep-form" onSubmit={(event) => { event.preventDefault(); if (onSave(draft)) setDraft(empty) }}>
+    <label>Adaptation recipe<select value={draft.recipeId} onChange={(event) => setDraft({ ...draft, recipeId: event.target.value })}><option value="">Choose one of this meal’s other recipes</option>{recipes.slice(1).map((recipe) => <option key={recipe.id} value={recipe.id}>{recipe.title}</option>)}</select></label>
+    <label>Diner<select value={draft.dinerId} onChange={(event) => setDraft({ ...draft, dinerId: event.target.value })}><option value="">Choose a diner</option>{state.household.diners.filter((diner) => diner.active).map((diner) => <option key={diner.id} value={diner.id}>{diner.name}</option>)}</select></label>
+    <label>Issue<input maxLength={500} value={draft.issue} onChange={(event) => setDraft({ ...draft, issue: event.target.value })} /></label>
+    <label>Name for this version<input maxLength={160} value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+    <fieldset><legend>It still works as one shared dinner</legend>{(Object.keys(adaptationChecks) as (keyof typeof adaptationChecks)[]).map((key) => <label className="check-label" key={key}><input type="checkbox" checked={draft.checks[key]} onChange={(event) => setDraft({ ...draft, checks: { ...draft.checks, [key]: event.target.checked } })} /><span>{adaptationChecks[key]}</span></label>)}</fieldset>
+    <button>Add shared adaptation</button>
+  </form>
+}
+
+function MealSelect({ label, action, meals, placeholder, onChoose }: { label: string; action: string; meals: Meal[]; placeholder: string; onChoose: (mealId: string) => void }) {
+  const [mealId, setMealId] = useState('')
+  const options = [...meals].sort((a, b) => a.name.localeCompare(b.name))
+  return <form className="upkeep-form" onSubmit={(event) => { event.preventDefault(); if (mealId) { onChoose(mealId); setMealId('') } }}>
+    <label>{label}<select value={mealId} onChange={(event) => setMealId(event.target.value)}><option value="">{placeholder}</option>{options.map((meal) => <option key={meal.id} value={meal.id}>{meal.name}</option>)}</select></label>
+    <button disabled={!mealId}>{action}</button>
+  </form>
+}
+
+const minutesText = (value?: number) => value === undefined ? 'Unknown' : `${Math.round(value)} min`
+
+function RecipeText({ recipe }: { recipe: Recipe }) {
+  const batch = recipe.leftoverQuantityMultiplier
+  return <section aria-label={`Recipe: ${recipe.title}`}>
+    <h2>Ingredients</h2>
+    {batch && <p className="small">Amounts are for {batch}× the recipe, so there is enough for an extra dinner.</p>}
+    {recipe.ingredients?.length ? <ul className="ingredients">{recipe.ingredients.map((line, index) => {
+      const scaled = batch ? scaledIngredientLine(line, batch) : line
+      return <li key={index}>{scaled ?? line}{!scaled && <small className="muted"> · adjust by hand</small>}</li>
+    })}</ul> : <p className="muted">No ingredient list, so shopping can’t include this recipe.</p>}
+    <h2>Method</h2>
+    {recipe.instructions?.length ? <ol className="steps">{recipe.instructions.map((step, index) => <li key={index}>{step}</li>)}</ol> : <p className="muted">No method has been added.</p>}
+    {recipe.source?.reference && <p className="small muted">Source: {recipe.source.reference}</p>}
+  </section>
+}
+
+function Facts({ minutes, recorded, recipe }: { minutes?: number; recorded?: boolean; recipe: Recipe }) {
+  return <dl className="recipe-facts">
+    <div><dt>{recorded ? 'Hands-on, as you’ve recorded' : 'Hands-on'}</dt><dd>{minutesText(minutes)}</dd></div>
+    <div><dt>Cooking</dt><dd>{minutesText(recipe.cookMinutes)}</dd></div>
+    <div><dt>Makes</dt><dd>{recipe.yield ?? (recipe.servings ? `${recipe.servings} servings` : 'Unknown')}</dd></div>
+  </dl>
+}
+
+/** Everything about one meal and one of its recipes, or about a recipe that has no meal. */
+export function MealView({ state, meal, recipeId, actions }: { state: AppStateV4; meal?: Meal; recipeId?: string; actions: MealActions }) {
+  const [editing, setEditing] = useState(false)
+  const recipes = meal ? mealRecipes(state, meal) : state.recipes.filter((item) => item.id === recipeId)
+  const recipe = recipes.find((item) => item.id === recipeId) ?? recipes[0]
+  const close = () => { setEditing(false); actions.onFocus('edit-recipe') }
+  const back = <p><button className="text-button back" onClick={actions.onBack}><Icon name="back" />All recipes</button></p>
+  if (editing) return <Editor meal={meal} recipe={recipe} onCancel={close} onSave={(...edit) => { const stopped = actions.onEdit(...edit); if (!stopped) close(); return stopped }} />
+
+  const edit = <button id="edit-recipe" onClick={() => setEditing(true)}>{!meal ? 'Edit recipe' : recipe ? 'Edit meal and recipe' : 'Edit or add a recipe'}</button>
+  if (!meal) return <>
+    {back}
+    <p className="actions">{edit}</p>
+    <Facts recipe={recipe} minutes={recipe.prepMinutes} />
+    <div className="recipe-body">
+      <RecipeText recipe={recipe} />
+      <aside aria-label="Meal"><section className="surface">
+        <h2>Not part of a meal yet</h2>
+        <p>Only meals can be planned. Make this recipe a meal, or add it to one you have.</p>
+        <p><button onClick={() => actions.onNewMeal(recipe)}>Make it a new meal</button></p>
+        {state.meals.length > 0 && <MealSelect label="Existing meal" action="Add to this meal" placeholder="Choose a meal" meals={state.meals} onChoose={(mealId) => actions.onLink(recipe, mealId)} />}
+      </section></aside>
+    </div>
+  </>
+
+  const { minutes, recorded } = handsOnMinutes(state, { mealId: meal.id, recipeId: recipe?.id })
+  const dinners = plannedDinners(state, meal.id)
+  const unchecked = !mealCompatible(state, meal)
+  const recovery = (meal.recoveryMealIds ?? []).flatMap((id) => state.meals.filter((item) => item.id === id))
+  const canRecover = state.meals.filter((item) => item.id !== meal.id && item.active && !meal.recoveryMealIds?.includes(item.id))
+  let body: ReactNode = <section className="empty-state">
+    <h2>This meal has no recipe</h2>
+    <p>It can still be planned on a night with time to cook. Add a recipe for shopping, quick nights and hands-off nights.</p>
+  </section>
+  if (recipe) body = <><Facts recipe={recipe} minutes={minutes} recorded={recorded} /><RecipeText recipe={recipe} /></>
+  return <>
+    {back}
+    {!meal.active && <section className="alert"><h2>Removed from your meals</h2><p>It isn’t planned any more. Its recipes and history are kept.</p><button onClick={() => actions.onActive(true)}>Put this meal back</button></section>}
+    {/* A change to what is being confirmed clears the tick. */}
+    {unchecked && <Compatibility key={JSON.stringify([restrictionsText(state), meal.safetyReview, recipes.map((item) => [item.id, item.ingredients])])} state={state} meal={meal} recipes={recipes} onReview={actions.onReview} />}
+    <p className="actions">{edit}{!unchecked && meal.safetyReview === 'approved' && <span className="badge success">Your household confirmed it is compatible</span>}</p>
+    <div className="recipe-body">
+      <div>
+        {recipes.length > 1 && <label className="version">Recipe<select value={recipe.id} onChange={(event) => actions.onChooseRecipe(event.target.value)}>{recipes.map((item, index) => <option key={item.id} value={item.id}>{item.title}{index === 0 ? ' (usual)' : ''}</option>)}</select></label>}
+        {recipes.length === 1 && recipe.title !== meal.name && <p>Recipe: {recipe.title}</p>}
+        {body}
+      </div>
+      <aside aria-label="Planning">
+        <section className="surface">
+          <h2>How it is planned</h2>
+          <p className="small">{recipe?.handsOffSlowCooker ? 'Fits hands-off nights, because you can start this slow cooker ahead.' : 'Someone needs to cook it at dinner time.'}</p>
+          <p className="small">{meal.plannedLeftoverDinner ? 'Makes one extra dinner to plan as leftovers.' : 'No extra dinner is planned from it.'}</p>
+          {dinners.length > 0 && <><h3>Planned dinners</h3>
+            <ul className="action-list">{dinners.map(({ plan, slot }) => <li key={slot.id}><span><strong>{fullDate(slot.date)}</strong>{leftoverConsumer(slot) && <small>Leftovers</small>}</span><button className="text-button" aria-label={`Open ${fullDate(slot.date)} in Plan`} onClick={() => actions.onOpenPlan(plan.id, slot.id)}>Open in Plan</button></li>)}</ul></>}
+        </section>
+        <details><summary>If this dinner doesn’t work out</summary>
+          <p className="small">Meals to offer instead when plans change.</p>
+          {recovery.length > 0 && <ul className="action-list">{recovery.map((item) => <li key={item.id}><span>{item.name}</span><button className="text-button" aria-label={`Stop offering ${item.name}`} onClick={() => actions.onRecovery(item.id, false)}>Remove</button></li>)}</ul>}
+          {(meal.recoveryMealIds?.length ?? 0) >= 50 ? <p className="small">That is the most there can be.</p> : canRecover.length > 0 && <MealSelect label="Recovery meal" action="Add recovery meal" placeholder="Choose a meal" meals={canRecover} onChoose={(mealId) => actions.onRecovery(mealId, true)} />}
+        </details>
+        {(recipes.length > 1 || Boolean(meal.adaptations?.length)) && <details><summary>Shared adaptations</summary>
+          <p className="small">Another recipe for the same dinner that solves something for one person, without cooking twice.</p>
+          {meal.adaptations?.length ? <ul>{meal.adaptations.map((item) => <li key={item.id}>{item.name}{item.issue && `: ${item.issue}`}{item.dinerId && ` (${state.household.diners.find((diner) => diner.id === item.dinerId)?.name})`}</li>)}</ul> : null}
+          {recipes.length > 1 && <Adaptation state={state} recipes={recipes} onSave={actions.onAdapt} />}
+        </details>}
+        {recipe && <details><summary>Move or remove this recipe</summary>
+          <p className="small">{recipe.title} stays in your saved recipes either way.</p>
+          <p><button onClick={() => actions.onLink(recipe)}>Remove from this meal</button></p>
+          {state.meals.length > 1 && <MealSelect key={recipe.id} label="Move to" action="Move recipe" placeholder="Choose a meal" meals={state.meals.filter((item) => item.id !== meal.id)} onChoose={(mealId) => actions.onLink(recipe, mealId)} />}
+        </details>}
+        {meal.safetyReview === 'approved' && <p><button className="text-button" onClick={() => actions.onReview('rejected')}>Mark as not compatible</button></p>}
+        {meal.active && <p><button className="text-button danger" onClick={() => actions.onActive(false)}>Remove this meal</button></p>}
+      </aside>
+    </div>
+  </>
+}

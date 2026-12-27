@@ -1,5 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { HouseholdBar } from './HouseholdBar'
+import { SharedAccess } from './SharedAccess'
 import { accessTokenFor, connectWithCode, emailSignInLink, loadHousehold, SessionError, signOut, supabase, type Household } from './session'
 import type { HouseholdSession } from '../state/sharedHousehold'
 import '../app.css'
@@ -14,7 +15,8 @@ const ended = 'You’ve been signed out.'
 const deadLink = () => new URLSearchParams(window.location.hash.slice(1)).has('error') ? 'That sign-in link has expired or was already used. Send a new one.' : undefined
 const unreachable = 'Can’t connect. Check the internet connection and try again.'
 
-type Children = (household?: HouseholdSession) => ReactNode
+/** `access` shows who can sign in, for the app to place. */
+type Children = (household?: HouseholdSession, access?: ReactNode) => ReactNode
 
 /** Opens the app with the signed-in household, or without one when sign-in is not configured. */
 export default function SessionGate({ children }: { children: Children }) {
@@ -93,7 +95,7 @@ function Gate({ auth, children }: { auth: NonNullable<typeof supabase>['auth']; 
   if (state.status === 'ready') return <Fragment key={state.household.userId}>
     <HouseholdBar household={state.household} notice={state.notice} unsaved={unsaved} onRetry={check} onSignOut={leave} />
     {lostNotice}
-    {children({ householdId: state.household.id, getAccessToken: accessTokenFor(state.household.userId), onUnsaved })}
+    {children({ householdId: state.household.id, getAccessToken: accessTokenFor(state.household.userId), onUnsaved }, <SharedAccess household={state.household} onChanged={check} />)}
   </Fragment>
 
   return <main className="shell">
