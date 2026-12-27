@@ -132,6 +132,26 @@ describe('unsaved changes when a sign-in ends', () => {
     expect(screen.getByText(lost)).toBeInTheDocument()
   })
 
+  it('ignores a check for the last person that finishes after someone else signs in', async () => {
+    await open()
+    const fetchNow = fetch
+    const idle = () => {}
+    let finish = idle
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      const response = await fetchNow(input, init)
+      if (input.startsWith('/api/households?')) await new Promise<void>((resolve) => { finish = resolve })
+      return response
+    })
+    fireEvent(document, new Event('visibilitychange'))
+    await waitFor(() => expect(finish).not.toBe(idle))
+    server.down = true
+    signedIn('alex')
+    // Sam's answer lands between the sign-in event and the check that follows it.
+    await act(async () => { listeners.forEach((listener) => listener('SIGNED_IN', session('alex'))); finish() })
+    expect(await screen.findByRole('heading', { name: 'Can’t connect' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument()
+  })
+
   it('sends nothing more for a screen that is gone, even if the same person returns', async () => {
     await open()
     let answer = () => {}

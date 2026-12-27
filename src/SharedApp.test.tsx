@@ -227,6 +227,7 @@ describe('shared household app', () => {
     server.fail = undefined
     fireEvent.click(screen.getByRole('button', { name: 'Try saving again' }))
     await ready()
+    expect(screen.queryByText('Finish with your unsaved change first.')).not.toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
     await ready()
     await waitFor(() => expect(server.state().household.hardRestrictions).toEqual([expect.objectContaining({ label: 'Peanuts' })]))
@@ -240,6 +241,24 @@ describe('shared household app', () => {
     view.rerender(<App household={session('renewed')} />)
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     await ready()
+  })
+
+  it('says that nothing was confirmed when another edit interrupts the check', async () => {
+    const server = serve(planned())
+    render(<App household={household} />)
+    await ready()
+    await openRepair()
+    const fetchNow = fetch
+    const waiting: (() => void)[] = []
+    vi.stubGlobal('fetch', async (input: string, init: RequestInit) => { await new Promise<void>((resolve) => { waiting.push(resolve) }); return fetchNow(input, init) })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm repair' }))
+    fireEvent.change(screen.getByLabelText('Meal name Soup'), { target: { value: 'Stew' } })
+    await waitFor(() => expect(waiting).toHaveLength(2))
+    await act(async () => { waiting[0]() })
+    await act(async () => { waiting[1]() })
+    await ready()
+    expect(await screen.findByText('Could not check for changes, so nothing was confirmed. Try again.')).toBeInTheDocument()
+    expect(server.state().plans.flatMap((plan) => plan.repairRevisions ?? [])).toEqual([])
   })
 
   it('confirms once when the button is pressed twice', async () => {

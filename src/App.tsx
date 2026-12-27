@@ -22,9 +22,8 @@ import './app.css'
 type Action = { type: 'replace'; state: AppStateV4 }
 type FeedbackChoice = 'accepted' | 'rejected' | NeutralReason
 
-const refusals: Record<Extract<CommitResult, { accepted: false }>['reason'], string> = {
+const refusals: Record<Exclude<Extract<CommitResult, { accepted: false }>['reason'], 'blocked'>, string> = {
   stale: 'Your household changed. Check the latest version, then try again.',
-  blocked: 'Finish with your unsaved change first.',
   invalid: 'Changes are invalid and were not applied.',
   removal: 'Shared household records cannot be deleted, so nothing was changed.',
   'too-large': 'That is too much to save at once, so nothing was changed.',
@@ -253,7 +252,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
     if (shared) {
       if (unmarksPlannedLeftovers(state, next)) { setMessage('This meal still covers a planned leftover dinner. Finish that dinner and its feedback, or change it, first.'); return { saved: false, applied: false } }
       const result = shared.household.commit(next, state)
-      if (!result.accepted) { if (result.reason === 'blocked') setBlocked((count) => count + 1); setMessage(refusals[result.reason]); return { saved: false, applied: false } }
+      if (!result.accepted) { if (result.reason === 'blocked') setBlocked((count) => count + 1); else setMessage(refusals[result.reason]); return { saved: false, applied: false } }
     } else {
       if (!appStateV4Schema.safeParse(next).success) { setSaveStatus('unsaved'); setMessage('Changes are invalid and were not applied.'); return { saved: false, applied: false } }
       saved = saveAppState(localStorage, next).saved
@@ -586,7 +585,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared }: { initialSta
     void shared.household.refresh().then((current) => {
       if (shared.household.getSnapshot().serverVersion !== serverVersion) return
       if (current) latestConfirmations.current[action]()
-      else if (shared.household.getSnapshot().save !== 'saved') setBlocked((count) => count + 1)
+      else if (!['saved', 'pending'].includes(shared.household.getSnapshot().save)) setBlocked((count) => count + 1)
       else setMessage('Could not check for changes, so nothing was confirmed. Try again.')
     }).finally(() => { confirming.current = false })
   }
