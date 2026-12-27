@@ -212,6 +212,18 @@ describe('shared household app', () => {
     expect(server.writes).toBe(1)
   })
 
+  it.each([['the same dinner', 0], ['another dinner', 1]])('does not save a leftover review of %s reopened after deciding later during the check', async (_, index) => {
+    const server = serve(twoShortfalls())
+    render(<App household={household} />)
+    await ready()
+    const later = (row: number) => { fireEvent.click(screen.getByRole('button', { name: 'Decide later' })); fireEvent.click(screen.getAllByRole('button', { name: 'Replace missing leftovers' })[row]) }
+    later(0)
+    fireEvent.click(save())
+    later(index)
+    expect(await screen.findByText(nothingSaved)).toBeInTheDocument()
+    expect(server.writes).toBe(0)
+  })
+
   it('does not save leftover choices that another edit reset during the check', async () => {
     const server = serve(twoShortfalls())
     render(<App household={household} />)
