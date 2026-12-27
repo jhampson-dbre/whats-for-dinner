@@ -77,9 +77,11 @@ One bounded Ponytail proposal pass found the native selects and small guarded mu
 
 ## Five approved flow changes · 27 December 2026
 
-The user approved five prototype changes before deciding on the design: creating a week, choosing replacement dinners, shopping over several trips, comparing a conflict, and household and recipe upkeep. This section records implementation checks only. Independent review has not run, and concrete design approval is still pending.
+The user approved five prototype changes before deciding on the design: creating a week, choosing replacement dinners, shopping over several trips, comparing a conflict, and household and recipe upkeep. Independent code and requirements reviews then ran on commit e39ff6d and found the defects listed below. The fixes have not been independently re-reviewed, and concrete design approval is still pending.
 
 The focused checks were written first. All five sections failed because the behavior was missing, then passed. A later check that larger batches appear in the shopping preview also failed before its fix. One existing assertion changed on purpose: replacing Monday's fajitas now defaults Tuesday to chickpea curry instead of repeating Thursday's chili.
+
+### First run, before the reviews
 
 A scripted Chromium run passed at 390 × 844 and 1440 × 900 with no page errors. It covered:
 
@@ -90,3 +92,12 @@ A scripted Chromium run passed at 390 × 844 and 1440 × 900 with no page errors
 - Diner, restriction, member, invitation, and recipe changes, including validation errors, cancelling, the member's view, and unchanged recorded dinners.
 
 All 16 situations had no horizontal overflow at 320, 390, 768, 1280, and 1440 pixels. The new screens were also measured at 320, 768, and 1280. Phone and desktop screenshots were inspected; that led to fixes for a stretched badge and a misleading guidance message. No screen reader was used. The captures are temporary and not in the repository.
+
+### What the reviews found, and the fixes
+
+- **Shopping:** swapped food lost its checks and appeared under both Remove and Add; marking a partly checked row unavailable erased bought items, and history called it unchecked; an unavailable ingredient was offered again after its dinner changed; fractional amounts did not match; and bought fresh food could be dropped without acknowledgement.
+- **Planning:** a week could repeat one meal seven times when only one fit; a repeat could be chosen for the person; recorded hands-on time was ignored; and an "extra dinner" reason outlived its link.
+- **Leftovers and corrections:** a larger batch could be saved with no effect; its new amounts were not shown first; same-day takeout did not ask for a reason; and takeout could be corrected to takeout.
+- **Conflict and navigation:** the conflict could show an outdated household value; typing a start date gave a wrong date; and Today did nothing from a dinner record.
+
+All are fixed. The 13 new focused checks failed against the reviewed code and then passed. The 13 new browser checks also failed against the e39ff6d script and passed after the fixes, at both sizes. The full browser run above was then repeated at 390 × 844 and 1440 × 900 and passed with no page errors, including the 16 situations at five widths. It now also confirms a swap; the 1.5× choice is opened and its amounts read, but only 2× and stop are confirmed. New phone and desktop screenshots were inspected. No screen reader was used.

@@ -450,6 +450,171 @@ change('5 household and recipe upkeep', () => {
   assert(eligible(book, mealIn(book, 'sandwiches'), { capacity: 'quick' }), 'a name-only meal can gain details');
 });
 
+// Defects found by the reviews of e39ff6d.
+const confirmTrip = (state) => confirmPreview(state, { type: 'shopping', planId: 'plan-week', expectedRevision: state.revision });
+const groupNamed = (state, name) => ui.groceryGroups(state, 'plan-week').find((group) => group.name === name);
+const lineOn = (state, slotId, name) => groceryItems(state).find((item) => item.slotId === slotId && item.name === name);
+const mark = (state, name, status) => ui.setShoppingItem(state, 'plan-week', groupNamed(state, name).id, status);
+
+change('R1 food that moves keeps its marks', () => {
+  const s = createDemoState();
+  mark(s, '450 g chicken thighs', 'checked');
+  mark(s, '200 g green beans', 'checked');
+  mark(s, '1 bunch basil', 'unavailable');
+  confirmTrip(s);
+  const swap = ui.previewChoice(s, 'plan-week', 'slot-2', { kind: 'swap', slotId: 'slot-6' });
+  const effect = groceryEffect(s, swap);
+  assert.deepEqual([effect.added, effect.removed], [[], []], 'a swap adds and removes nothing');
+  assert(effect.retained.some((item) => item.name === '450 g chicken thighs' && item.slotId === 'slot-6'));
+  assert.equal(confirmPreview(s, swap).ok, true);
+  const { shopping } = s.plans[0];
+  assert(shopping.checkedItems.includes(lineOn(s, 'slot-6', '450 g chicken thighs').id), 'the check follows the food');
+  assert.equal(shopping.checkedItems.length, 2);
+  assert.equal(shopping.unavailable.length, 1);
+  assert.equal(shopping.confirmed, true, 'the same food needs no new confirmation');
+  const scaled = createDemoState();
+  Object.assign(mealIn(scaled, 'fajitas'), { multiplier: 1.5 });
+  mark(scaled, '3 peppers', 'checked');
+  assert.equal(confirmPreview(scaled, ui.previewChoice(scaled, 'plan-week', 'slot-0', { kind: 'simpler' })).ok, true);
+  assert.equal(scaled.plans[0].shopping.checkedItems.length, 1);
+});
+
+change('R2 bought perishables need acknowledgement', () => {
+  const s = createDemoState();
+  mark(s, '450 g chicken thighs', 'checked');
+  mark(s, '200 g rice', 'checked');
+  const away = () => previewMealChange(s, 'plan-week', 'slot-2', 'soup');
+  assert.deepEqual(ui.perishableRisks(s, away()), [], 'unconfirmed checks are provisional');
+  confirmTrip(s);
+  assert.deepEqual(ui.perishableRisks(s, away()).map((item) => item.name), ['450 g chicken thighs'], 'dry food is not listed');
+  const refused = confirmPreview(s, away());
+  assert.equal(refused.ok, false);
+  assert.match(refused.reason, /already bought/i);
+  assert.equal(slotOn(s, 2).mealId, 'lemon-chicken');
+  assert.deepEqual(ui.perishableRisks(s, ui.previewChoice(s, 'plan-week', 'slot-2', { kind: 'swap', slotId: 'slot-6' })), [], 'moved food is still used');
+  assert.equal(confirmPreview(s, { ...away(), perishableAcknowledged: true }).ok, true);
+  const less = createDemoState();
+  mark(less, '500 g chicken breast', 'checked');
+  confirmTrip(less);
+  assert.deepEqual(ui.perishableRisks(less, previewMealChange(less, 'plan-week', 'slot-0', 'stir-fry')).map((item) => item.name), ['500 g chicken breast'], 'a smaller amount counts');
+  assert(!ui.isPerishable('500 ml chicken stock') && !ui.isPerishable('2 cans chopped tomatoes') && ui.isPerishable('3 salmon fillets'));
+});
+
+change('R3 variety is judged on fitting meals', () => {
+  const start = '2026-10-12';
+  const all = (capacity) => nights(start, Object.fromEntries(Array.from({ length: 7 }, (_, i) => [i, { capacity }])));
+  const s = createDemoState();
+  s.meals = s.meals.filter((meal) => ['chili', 'soup', 'salmon'].includes(meal.id));
+  const only = ui.buildWeek(s, start, all('hands-off'));
+  assert.equal(only.kind, 'guidance');
+  assert.match(only.nextStep, /Slow-cooker chili/);
+  assert.equal(ui.buildWeek(s, start, all('quick')).kind, 'plan', 'repeats stay possible with two or more');
+});
+
+change('R4 partly checked rows', () => {
+  const s = createDemoState();
+  const oil = lineOn(s, 'slot-2', '2 tbsp olive oil');
+  s.plans[0].shopping.checkedItems = [oil.id];
+  const status = () => ui.groupStatus(groupNamed(s, '6 tbsp olive oil').lines);
+  assert.equal(status(), 'Partly checked');
+  confirmTrip(s);
+  assert.equal(ui.groupStatus(ui.groupLines(s.plans[0].shopping.history[0]).find((group) => group.name === '6 tbsp olive oil').lines), 'Partly checked');
+  mark(s, '6 tbsp olive oil', 'unavailable');
+  assert.deepEqual(s.plans[0].shopping.checkedItems, [oil.id], 'bought lines stay bought');
+  assert.deepEqual(ui.affectedByUnavailable(s, 'plan-week').map((item) => item.slotId), ['slot-4', 'slot-6']);
+  mark(s, '6 tbsp olive oil', 'open');
+  assert.deepEqual([s.plans[0].shopping.checkedItems, s.plans[0].shopping.unavailable], [[oil.id], []]);
+  mark(s, '200 g rice', 'checked');
+  mark(s, '200 g rice', 'unavailable');
+  mark(s, '200 g rice', 'open');
+  assert.equal(ui.groupStatus(groupNamed(s, '200 g rice').lines), 'Checked', 'undo restores the earlier check');
+});
+
+change('R5 conflict shows the current household value', () => {
+  const s = createDemoState();
+  ui.startConflict(s);
+  changeCapacity(s, 'plan-week', 'slot-2', 'normal', s.revision);
+  confirmPreview(s, previewMealChange(s, 'plan-week', 'slot-3', 'chili'));
+  const [availability, dinner] = ui.conflictRows(s);
+  assert.deepEqual([availability.household, availability.by], ['Hands-on', null]);
+  assert.deepEqual([dinner.household, dinner.by], ['Slow-cooker chili', null]);
+  assert.equal(dinner.changedSince, true);
+});
+
+change('R8 unavailable ingredients are remembered', () => {
+  const s = createDemoState();
+  mark(s, '200 g green beans', 'unavailable');
+  mealIn(s, 'beans').ingredients.push('100 g green beans');
+  const offered = () => ui.replacementOptions(s, 'plan-week', 'slot-2').some((item) => item.mealId === 'beans');
+  assert.equal(confirmPreview(s, previewMealChange(s, 'plan-week', 'slot-2', 'soup')).ok, true);
+  assert.equal(offered(), false);
+  const [missing] = ui.rememberedUnavailable(s, 'plan-week');
+  assert.equal(missing.name, 'green beans');
+  assert.equal(ui.clearUnavailable(s, 'plan-week', missing.key).ok, true);
+  assert.equal(offered(), true);
+});
+
+change('R9 larger batches only where they work', () => {
+  const s = createDemoState();
+  assert.deepEqual(ui.futureLeftoverOptions({ ...mealIn(s, 'fajitas'), leftovers: false }), ['stop']);
+});
+
+change('R10 reasons follow removed links', () => {
+  const s = createDemoState();
+  const start = '2026-10-12';
+  const { planId } = ui.saveDraftWeek(s, ui.buildWeek(s, start, nights(start)));
+  const plan = s.plans.find((item) => item.id === planId);
+  const target = plan.slots.find((slot) => slot.sourceId);
+  const source = plan.slots.find((slot) => slot.id === target.sourceId);
+  assert.match(source.reason, /extra dinner/);
+  assert.equal(confirmPreview(s, previewMealChange(s, planId, target.id, 'takeout')).ok, true);
+  assert.doesNotMatch(source.reason, /extra dinner/);
+  assert.match(source.reason, /hands-on/);
+});
+
+change('R11 fractional amounts match', () => {
+  for (const line of ['1/2 cup olive oil', '1 1/2 cups olive oil', '½ cup olive oil', '1½ tbsp olive oil', '0.5 cup Olive oil']) assert.equal(ui.ingredientKey(line), 'olive oil', line);
+  const s = createDemoState();
+  mealIn(s, 'soup').ingredients.push('1/2 cup olive oil');
+  mark(s, '6 tbsp olive oil', 'unavailable');
+  assert(!ui.replacementOptions(s, 'plan-week', 'slot-2').some((item) => item.mealId === 'soup'));
+});
+
+change('R12 takeout is not corrected to takeout', () => {
+  const s = createDemoState();
+  ui.completeSlot(s, slotOn(s, 5));
+  assert.throws(() => previewCorrection(s, 'plan-week', 'slot-5'), /already recorded as takeout/i);
+});
+
+change('R13 repeats are never preselected', () => {
+  const s = createDemoState();
+  slotOn(s, 2).mealId = 'chickpea-spinach-curry';
+  slotOn(s, 4).mealId = 'chicken-white-bean-stew';
+  const preview = previewMealChange(s, 'plan-week', 'slot-0', 'stir-fry');
+  assert.equal(preview.changes[1].after, null);
+  assert.equal(confirmPreview(s, preview).ok, false);
+  assert.equal(ui.defaultReplacement(s, 'plan-week', 'slot-1'), null);
+});
+
+change('R14 recorded effort decides quick nights', () => {
+  const s = createDemoState();
+  const quick = { capacity: 'quick' };
+  Object.assign(slotOn(s, 2), { completed: true, activeEffortMinutes: 40 });
+  assert.equal(eligible(s, mealIn(s, 'lemon-chicken'), quick), false);
+  Object.assign(slotOn(s, 4), { completed: true, mealId: 'roast-vegetable-lasagne', activeEffortMinutes: 20 });
+  assert.equal(eligible(s, mealIn(s, 'roast-vegetable-lasagne'), quick), true);
+  s.meals = s.meals.filter((meal) => ['roast-vegetable-lasagne', 'soup'].includes(meal.id));
+  const start = '2026-10-12';
+  const week = ui.buildWeek(s, start, nights(start, { 0: { capacity: 'quick' }, 1: { capacity: 'quick' } }));
+  assert.match(week.slots.find((slot) => slot.mealId === 'roast-vegetable-lasagne').reason, /20 min hands-on.*recorded/);
+});
+
+change('R16 larger amounts are shown first', () => {
+  const amounts = ui.batchAmounts(mealIn(createDemoState(), 'fajitas'), '1.5');
+  assert.deepEqual(amounts[0], { before: '500 g chicken breast', after: '750 g chicken breast', manual: false });
+  assert.deepEqual(amounts[1], { before: '3 peppers', after: '3 peppers', manual: true });
+});
+
 if (failures.length) {
   console.error(failures.join('\n'));
   process.exit(1);

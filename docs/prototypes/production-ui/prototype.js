@@ -97,14 +97,21 @@ export function todaySelection(s) {
   if (matches.length > 1) return matches.find(({ plan, slot }) => plan.id === s.todayChoice?.planId && slot.id === s.todayChoice?.slotId && slot.date === s.todayChoice?.date) ?? null;
   return null;
 }
-function fitsCapacity(meal, capacity) {
+// Recorded hands-on effort for this recipe version outranks the recipe's own estimate.
+function recordedEffort(s, meal) {
+  const minutes = s.plans.flatMap((plan) => plan.slots).filter((slot) => slot.completed && !slot.sourceId && slot.mealId === meal.id && (slot.variant === 'simpler') === !!meal.version && slot.activeEffortMinutes != null).map((slot) => slot.activeEffortMinutes);
+  return minutes.length ? minutes.reduce((total, value) => total + value, 0) / minutes.length : null;
+}
+const handsOnEffort = (s, meal) => recordedEffort(s, meal) ?? meal.effort;
+const effortText = (s, meal) => { const recorded = recordedEffort(s, meal); return recorded === null ? `${meal.effort} min hands-on` : `${Number(recorded.toFixed(1))} min hands-on (average you've recorded)`; };
+function fitsCapacity(s, meal, capacity) {
   if (capacity === 'hands-off') return !!meal.handsOff && meal.ingredients.length > 0;
-  if (capacity === 'quick') return meal.ingredients.length > 0 && meal.effort !== undefined && meal.effort <= 30;
+  if (capacity === 'quick') return meal.ingredients.length > 0 && handsOnEffort(s, meal) <= 30;
   return true;
 }
 // `safe` is the household's explicit assertion. Removing a restriction never sets it.
 export function eligible(s, meal, slot) {
-  return !!meal?.safe && fitsCapacity(meal, slot.capacity);
+  return !!meal?.safe && fitsCapacity(s, meal, slot.capacity);
 }
 export function changeCapacity(s, planId, slotId, capacity, expectedRevision) {
   if (!s.access) return { ok: false, reason: 'Household access has ended.' };
@@ -161,14 +168,16 @@ export function buildWeek(s, start, nights) {
     let pool = usable.filter((meal) => used.get(meal.id) === least);
     const last = slots.findLast((slot) => slot.source === null)?.mealId;
     if (pool.some((meal) => meal.id !== last)) pool = pool.filter((meal) => meal.id !== last);
-    const score = (meal) => acceptanceScore(s, meal.id) + (meal.effort === undefined ? 0 : 18) + (makesLeftovers(meal) ? 8 : 0);
+    const score = (meal) => acceptanceScore(s, meal.id) + (handsOnEffort(s, meal) === undefined ? 0 : 18) + (makesLeftovers(meal) ? 8 : 0);
     const meal = [...pool].sort((a, b) => score(b) - score(a) || a.id.localeCompare(b.id))[0];
-    const reasons = [capacity === 'hands-off' ? 'A slow-cooker meal that fits a hands-off night.' : meal.effort === undefined ? 'A meal you know. Its hands-on time is unknown.' : capacity === 'quick' ? `${meal.effort} min hands-on fits a quick-cook night.` : `${meal.effort} min hands-on, on a night you can cook.`];
+    const reasons = [capacity === 'hands-off' ? 'A slow-cooker meal that fits a hands-off night.' : handsOnEffort(s, meal) === undefined ? 'A meal you know. Its hands-on time is unknown.' : `${effortText(s, meal)}, ${capacity === 'quick' ? 'which fits a quick-cook night' : 'on a night you can cook'}.`];
     if (least) reasons.push('Repeated because the other dinners that fit are used as often.');
     if (makesLeftovers(meal)) { reserved.set(target, i); reasons.push(`Makes an extra dinner for ${fullDay(dates[target])}.`); }
     used.set(meal.id, least + 1);
     slots.push({ ...base, mealId: meal.id, reason: reasons.join(' ') });
   }
+  const cooked = slots.filter((slot) => slot.mealId !== 'takeout' && slot.source === null);
+  if (cooked.length > 1 && new Set(cooked.map((slot) => slot.mealId)).size === 1) return guidance('Only one dinner fits these nights', `${mealFor(s, cooked[0].mealId).name} would be cooked ${cooked.length} times. Add or confirm another meal that fits, change some nights, or choose takeout.`);
   return { kind: 'plan', start, revision: s.revision, slots, excluded };
 }
 export function saveDraftWeek(s, week) {
@@ -207,7 +216,7 @@ function plannedDays(plan, slotId, changes) {
   return days;
 }
 const usesUnavailable = (s, plan, meal) => {
-  const missing = new Set(lineItems(s, plan.id).filter((line) => plan.shopping.unavailable.includes(line.id)).map((line) => ingredientKey(line.raw)));
+  const missing = new Set([...lineItems(s, plan.id).filter((line) => plan.shopping.unavailable.includes(line.id)).map((line) => ingredientKey(line.raw)), ...plan.shopping.missing ?? []]);
   return meal.ingredients.some((line) => missing.has(ingredientKey(line)));
 };
 const fits = (s, plan, slot, meal) => eligible(s, meal, slot) && !usesUnavailable(s, plan, meal);
@@ -218,6 +227,8 @@ export function replacementOptions(s, planId, slotId, changes = []) {
   const days = plannedDays(plan, slotId, changes);
   return s.meals.filter((meal) => fits(s, plan, slot, meal)).map((meal) => ({ mealId: meal.id, name: meal.name, repeats: days.get(meal.id) ?? [] })).sort((a, b) => (a.repeats.length ? 1 : 0) - (b.repeats.length ? 1 : 0));
 }
+// A repeat is never chosen for the household. null means every fitting dinner is already in the week, or none fits.
+export const defaultReplacement = (s, planId, slotId, changes) => replacementOptions(s, planId, slotId, changes).find((item) => !item.repeats.length)?.mealId ?? null;
 const unfinishedDependents = (plan, slotId) => plan.slots.filter((item) => item.sourceId === slotId && !item.completed);
 export function recoveryOptions(s, planId, slotId) {
   const plan = planFor(s, planId);
@@ -230,7 +241,7 @@ export function recoveryOptions(s, planId, slotId) {
     return other.id !== slot.id && !other.completed && !other.startedAt && !other.sourceId && otherMeal && other.mealId !== slot.mealId && other.date >= s.sampleDate && !plan.slots.some((item) => item.sourceId === other.id) && fits(s, plan, slot, otherMeal) && fits(s, plan, other, versionFor(meal, slot.variant));
   }).map((other) => other.id);
   const leftovers = plan.slots.filter((source) => source.id !== slot.id && source.id !== slot.sourceId && source.completed && source.leftoversProduced === true && source.date < slot.date && mealFor(s, source.mealId)?.safe && !plan.slots.some((item) => item.sourceId === source.id)).map((source) => source.id);
-  return { simpler: simpler && fits(s, plan, slot, simpler) ? { name: simpler.version, effort: simpler.effort } : null, swaps, leftovers, meals: replacementOptions(s, planId, slotId).filter((option) => slot.sourceId || slot.variant || option.mealId !== slot.mealId), takeout: slot.mealId !== 'takeout' };
+  return { simpler: simpler && fits(s, plan, slot, simpler) ? { name: simpler.version, effort: Number(handsOnEffort(s, simpler).toFixed(1)) } : null, swaps, leftovers, meals: replacementOptions(s, planId, slotId).filter((option) => slot.sourceId || slot.variant || option.mealId !== slot.mealId), takeout: slot.mealId !== 'takeout' };
 }
 export function parseChoice(value) {
   if (value === 'takeout' || value === 'simpler') return { kind: value };
@@ -277,8 +288,8 @@ function dependentChanges(s, plan, slot, changes, picks) {
   for (const dependent of plan.slots.filter((item) => item.sourceId === slot.id)) {
     if (dependent.completed) throw Error('A completed leftover dinner depends on this source. Correct that dinner first.');
     const options = replacementOptions(s, plan.id, dependent.id, [...changes, ...extra]);
-    const pick = picks[dependent.id] ?? options[0]?.mealId;
-    if (pick === undefined) throw Error('The leftover dinner needs a confirmed compatible replacement. Review its options first.');
+    const pick = picks[dependent.id] ?? defaultReplacement(s, plan.id, dependent.id, [...changes, ...extra]);
+    if (pick === null && !options.length) throw Error('The leftover dinner needs a confirmed compatible replacement. Review its options first.');
     if (pick && pick !== 'takeout' && !options.some((option) => option.mealId === pick)) throw Error('That replacement does not fit this date.');
     extra.push({ slotId: dependent.id, before: dependent.mealId, after: pick || null, sourceId: null, variant: null, pick: true });
   }
@@ -292,13 +303,14 @@ export function previewCorrection(s, planId, slotId, picks = {}) {
   const plan = planFor(s, planId);
   const slot = plan?.slots.find((item) => item.id === slotId);
   if (!slot?.completed) throw Error('Record the dinner before correcting it.');
+  if (slot.mealId === 'takeout') throw Error('This dinner is already recorded as takeout.');
   const changes = [{ slotId, before: slot.mealId, after: 'takeout', sourceId: null, variant: null }];
   return { type: 'correction', planId, slotId, expectedRevision: s.revision, before: structuredClone(slot), changes: [...changes, ...dependentChanges(s, plan, slot, changes, picks)] };
 }
 
 /* Failed leftovers: the replacement and the choice about future batches are saved together */
 export function futureLeftoverOptions(meal) {
-  return ['stop', ...(meal.ingredients.length ? ['1.5', '2'].filter((amount) => Number(amount) > (meal.multiplier ?? 1)) : [])];
+  return ['stop', ...(meal.leftovers && meal.ingredients.length ? ['1.5', '2'].filter((amount) => Number(amount) > (meal.multiplier ?? 1)) : [])];
 }
 const leftoversFailed = (plan, slot) => !!slot.sourceId && !slot.completed && plan.slots.find((item) => item.id === slot.sourceId)?.leftoversProduced === false;
 export function brokenDinners(s, planId) {
@@ -317,6 +329,21 @@ function applyFuture(meal, future) {
   meal.leftoversPaused = false;
   if (future === 'stop') { meal.leftovers = false; delete meal.multiplier; } else meal.multiplier = Number(future);
 }
+// The household's meals as they would be once a future-batch choice is saved.
+const withFuture = (s, preview) => preview.future ? { ...s, meals: s.meals.map((meal) => {
+  if (meal.id !== preview.mealId) return meal;
+  const copy = { ...meal };
+  applyFuture(copy, preview.future);
+  return copy;
+}) } : s;
+export function batchAmounts(meal, future) {
+  const next = { ...meal };
+  applyFuture(next, future);
+  const before = scaledIngredients(meal);
+  return scaledIngredients(next).map((line, i) => ({ before: before[i].name, after: line.name, manual: line.manual }));
+}
+const extraDinnerReason = / ?Makes an extra dinner for \w+\./;
+const dropExtraReason = (slot) => { if (slot?.reason) slot.reason = slot.reason.replace(extraDinnerReason, ''); };
 
 const mealChanging = ['repair', 'correction', 'failed-leftovers', 'leftover-preference'];
 export function confirmPreview(s, preview) {
@@ -329,6 +356,7 @@ export function confirmPreview(s, preview) {
     if (changes.some((item) => !item.after)) return refuse('Choose a replacement for every affected dinner.');
     const meal = preview.mealId && mealFor(s, preview.mealId);
     if (meal && !futureLeftoverOptions(meal).includes(preview.future)) return refuse('Choose what to do about future leftovers.');
+    if (!preview.perishableAcknowledged && perishableRisks(s, preview).length) return refuse('Tick the box to confirm you know about the fresh food already bought.');
     for (const item of changes) {
       const slot = plan.slots.find((candidate) => candidate.id === item.slotId);
       if (!slot || (slot.completed && !(preview.type === 'correction' && slot.id === preview.slotId))) return { ok: false, reason: 'The affected dinner is no longer available for repair.' };
@@ -336,11 +364,13 @@ export function confirmPreview(s, preview) {
     keepingShopping(s, () => {
       for (const item of changes) {
         const slot = plan.slots.find((candidate) => candidate.id === item.slotId);
+        if (slot.sourceId && slot.sourceId !== item.sourceId) dropExtraReason(plan.slots.find((candidate) => candidate.id === slot.sourceId));
         Object.assign(slot, { mealId: item.after, sourceId: item.sourceId, variant: item.variant ?? null });
         delete slot.reason;
         delete slot.startedAt;
       }
       if (meal) applyFuture(meal, preview.future);
+      if (meal && preview.future === 'stop') s.plans.flatMap((item) => item.slots).filter((slot) => slot.mealId === meal.id).forEach(dropExtraReason);
       if (preview.type === 'correction') {
         const slot = plan.slots.find((item) => item.id === preview.slotId);
         // A dinner that was never cooked says nothing about this meal's leftovers.
@@ -359,7 +389,8 @@ export function confirmPreview(s, preview) {
     plan.confirmed = true;
   } else if (preview.type === 'shopping') {
     const { shopping } = plan;
-    const snapshot = Object.freeze(lineItems(s, plan.id).map((item) => Object.freeze({ ...item, checked: shopping.checkedItems.includes(item.id), unavailable: shopping.unavailable.includes(item.id) })));
+    const snapshot = Object.freeze(markedLines(s, plan.id).map(Object.freeze));
+    shopping.bought = [...shopping.checkedItems];
     shopping.history.push(snapshot);
     shopping.snapshot ??= snapshot;
     shopping.confirmed = true;
@@ -377,7 +408,14 @@ function parseLine(line) {
   return unit ? { quantity: Number(match[1]), unit, ingredient: match[3].trim().replace(/\s+/g, ' ') } : null;
 }
 const amount = (quantity, unit, ingredient) => `${Number(quantity.toFixed(3))} ${unit === 'cup' && quantity !== 1 ? 'cups' : unit} ${ingredient}`;
-const ingredientKey = (line) => (parseLine(line)?.ingredient ?? line.trim().replace(/^[\d.\s/]+/, '')).toLowerCase().replace(/(\w{3,})s\b/g, '$1');
+// The ingredient alone, whatever its amount: "1 1/2 cups olive oil" and "2 tbsp olive oil" are both olive oil.
+export function ingredientKey(line) {
+  const text = line.trim().toLowerCase();
+  const rest = text.replace(/^[\d.,\s/⁄¼½¾⅐-⅞–-]+/, '');
+  const [, unit, ingredient] = rest === text ? [] : rest.match(/^([a-z]+)\.?\s+(?:of\s+)?(.+)$/) ?? [];
+  return (unit && Object.hasOwn(units, unit) ? ingredient : rest).replace(/\s+/g, ' ').replace(/(\w{3,})s\b/g, '$1');
+}
+const measureKey = (line) => { const value = line.manual ? null : parseLine(line.name); return value ? `${value.unit}:${value.ingredient.toLowerCase()}` : `raw:${line.name.toLowerCase()}`; };
 // Ingredient lines for one cooking occurrence, scaled only where the amount can be read.
 function scaledIngredients(meal) {
   const by = meal.leftovers ? meal.multiplier ?? 1 : 1;
@@ -397,7 +435,7 @@ function lineItems(s, planId, changes = []) {
     const seen = {};
     return lines.map((line) => {
       seen[line.name] = (seen[line.name] ?? 0) + 1;
-      return { ...line, id: `${planId}-${slot.id}-${mealId}-${line.name}${seen[line.name] > 1 ? `-${seen[line.name]}` : ''}`, slotId: slot.id, meals: [`${recorded ? recorded.mealName : meal.name} · ${slot.day}`] };
+      return { ...line, id: `${planId}-${slot.id}-${mealId}-${line.name}${seen[line.name] > 1 ? `-${seen[line.name]}` : ''}`, slotId: slot.id, mealId, meals: [`${recorded ? recorded.mealName : meal.name} · ${slot.day}`] };
     });
   });
 }
@@ -419,7 +457,16 @@ export function groupLines(lines) {
   const firstOf = (group) => list.findIndex((item) => item.sort === group.sort);
   return [...list].sort((a, b) => firstOf(a) - firstOf(b));
 }
-export const groceryGroups = (s, planId = s.selectedPlanId) => groupLines(lineItems(s, planId));
+function markedLines(s, planId) {
+  const { checkedItems, unavailable } = shoppingFor(s, planId);
+  return lineItems(s, planId).map((item) => ({ ...item, checked: checkedItems.includes(item.id), unavailable: unavailable.includes(item.id) }));
+}
+export const groceryGroups = (s, planId = s.selectedPlanId) => groupLines(markedLines(s, planId));
+export function groupStatus(lines) {
+  if (lines.every((line) => line.checked)) return 'Checked';
+  if (lines.some((line) => line.checked)) return lines.some((line) => line.unavailable) ? 'Partly checked, rest unavailable' : 'Partly checked';
+  return lines.some((line) => line.unavailable) ? 'Unavailable' : 'Unchecked';
+}
 export function setShoppingItem(s, planId, groupId, status) {
   const stop = blocked(s);
   if (stop) return refuse(stop);
@@ -427,10 +474,39 @@ export function setShoppingItem(s, planId, groupId, status) {
   if (!group) return refuse('That ingredient is no longer on this list.');
   const shopping = shoppingFor(s, planId);
   const ids = group.lines.map((line) => line.id);
-  const without = (list) => list.filter((id) => !ids.includes(id));
-  shopping.checkedItems = [...without(shopping.checkedItems), ...(status === 'checked' ? ids : [])];
-  shopping.unavailable = [...without(shopping.unavailable), ...(status === 'unavailable' ? ids : [])];
+  const keys = group.lines.map((line) => ingredientKey(line.raw));
+  const without = (list, gone) => list.filter((id) => !gone.includes(id));
+  shopping.setAside ??= [];
+  shopping.missing ??= [];
+  if (status === 'unavailable') {
+    // Food already checked stays bought, unless the whole row was checked and is now marked.
+    const open = group.lines.filter((line) => !line.checked).map((line) => line.id);
+    const marked = open.length ? open : ids;
+    shopping.setAside.push(...marked.filter((id) => shopping.checkedItems.includes(id)));
+    shopping.checkedItems = without(shopping.checkedItems, marked);
+    shopping.unavailable = [...without(shopping.unavailable, marked), ...marked];
+    shopping.missing = [...new Set([...shopping.missing, ...keys])];
+  } else {
+    const undo = status === 'open' && group.lines.some((line) => line.unavailable);
+    const checked = status === 'checked' ? ids : undo ? ids.filter((id) => shopping.checkedItems.includes(id) || shopping.setAside.includes(id)) : [];
+    shopping.checkedItems = [...without(shopping.checkedItems, ids), ...checked];
+    shopping.unavailable = without(shopping.unavailable, ids);
+    shopping.setAside = without(shopping.setAside, ids);
+    if (undo || status === 'checked') shopping.missing = without(shopping.missing, keys);
+  }
   shopping.confirmed = false;
+  return saved(s);
+}
+// Ingredients marked unavailable whose dinner has since been replaced.
+export function rememberedUnavailable(s, planId) {
+  const lines = markedLines(s, planId).filter((line) => line.unavailable).map((line) => ingredientKey(line.raw));
+  return (shoppingFor(s, planId).missing ?? []).filter((key) => !lines.includes(key)).map((key) => ({ key, name: s.meals.flatMap((meal) => [...meal.ingredients, ...meal.simpler?.ingredients ?? []]).filter((line) => ingredientKey(line) === key).map((line) => parseLine(line)?.ingredient)[0] ?? key }));
+}
+export function clearUnavailable(s, planId, key) {
+  const stop = blocked(s);
+  if (stop) return refuse(stop);
+  const shopping = shoppingFor(s, planId);
+  shopping.missing = (shopping.missing ?? []).filter((item) => item !== key);
   return saved(s);
 }
 export function affectedByUnavailable(s, planId) {
@@ -438,31 +514,50 @@ export function affectedByUnavailable(s, planId) {
   const lines = lineItems(s, planId).filter((line) => plan.shopping.unavailable.includes(line.id));
   return plan.slots.filter((slot) => !slot.completed && lines.some((line) => line.slotId === slot.id)).map((slot) => ({ slotId: slot.id, items: lines.filter((line) => line.slotId === slot.id).map((line) => line.name) }));
 }
-// Keeps checks for ingredients that stay, and asks for a new confirmation where a list changed.
+// Pairs each line before a change with the same food after it, so food that only moves dates is neither added nor removed.
+function matchLines(before, after, { checkedItems, unavailable }) {
+  const moved = new Map();
+  const left = new Set(after);
+  const marked = (line) => checkedItems.includes(line.id) || unavailable.includes(line.id) ? 0 : 1;
+  const old = [...before].sort((a, b) => marked(a) - marked(b));
+  for (const same of [(a, b) => a.id === b.id, (a, b) => a.mealId === b.mealId && a.name === b.name, (a, b) => a.name === b.name]) {
+    for (const line of old) {
+      const next = !moved.has(line.id) && [...left].find((item) => same(line, item));
+      if (next) { moved.set(line.id, next.id); left.delete(next); }
+    }
+  }
+  return { added: [...left], removed: before.filter((line) => !moved.has(line.id)), moved };
+}
+// Carries every mark with its food, and asks for a new confirmation where food is added or removed.
 function keepingShopping(s, change) {
-  const ids = (plan) => lineItems(s, plan.id).map((item) => item.id);
-  const before = new Map(s.plans.map((plan) => [plan.id, ids(plan).join('\n')]));
+  const before = new Map(s.plans.map((plan) => [plan.id, lineItems(s, plan.id)]));
   change();
   for (const plan of s.plans) {
-    const now = ids(plan);
-    if (now.join('\n') === before.get(plan.id)) continue;
-    plan.shopping.checkedItems = plan.shopping.checkedItems.filter((id) => now.includes(id));
-    plan.shopping.unavailable = plan.shopping.unavailable.filter((id) => now.includes(id));
-    plan.shopping.confirmed = false;
+    const { shopping } = plan;
+    const { added, removed, moved } = matchLines(before.get(plan.id), lineItems(s, plan.id), shopping);
+    for (const list of ['checkedItems', 'unavailable', 'bought', 'setAside']) if (shopping[list]) shopping[list] = shopping[list].filter((id) => moved.has(id)).map((id) => moved.get(id));
+    if (added.length || removed.length) shopping.confirmed = false;
   }
 }
 export function groceryEffect(s, preview) {
   const before = lineItems(s, preview.planId);
-  const planned = preview.future ? { ...s, meals: s.meals.map((meal) => {
-    if (meal.id !== preview.mealId) return meal;
-    const copy = { ...meal };
-    applyFuture(copy, preview.future);
-    return copy;
-  }) } : s;
-  const after = lineItems(planned, preview.planId, preview.changes);
-  const oldIds = new Set(before.map((item) => item.id));
-  const newIds = new Set(after.map((item) => item.id));
-  return { added: after.filter((item) => !oldIds.has(item.id)), removed: before.filter((item) => !newIds.has(item.id)), retained: after.filter((item) => oldIds.has(item.id)) };
+  const after = lineItems(withFuture(s, preview), preview.planId, preview.changes);
+  const { added, removed, moved } = matchLines(before, after, planFor(s, preview.planId).shopping);
+  const from = new Map([...moved].map(([oldId, newId]) => [newId, oldId]));
+  return { added, removed, retained: after.filter((item) => from.has(item.id)).map((item) => ({ ...item, from: from.get(item.id) })) };
+}
+const storeCupboard = /\b(cans?|tins?|jars?|stock|frozen|dried|passata|paste|sauce|ready-to-heat)\b/i;
+const freshFood = /\b(chicken|beef|pork|lamb|turkey|mince|sausages?|fish|salmon|prawns|tofu|eggs?|milk|cream|cheese|yogh?urt|peppers|broccoli|green beans|spinach|mushrooms|tomatoes|cabbage|courgettes?|aubergines?|basil)\b/i;
+export const isPerishable = (line) => freshFood.test(line) && !storeCupboard.test(line);
+// Fresh food from a confirmed shop that this change would stop using, or use less of.
+export function perishableRisks(s, preview) {
+  return s.plans.flatMap((plan) => {
+    const { checkedItems, bought = [] } = plan.shopping;
+    const before = lineItems(s, plan.id);
+    const after = lineItems(withFuture(s, preview), plan.id, plan.id === preview.planId ? preview.changes : []);
+    const total = (lines, key) => lines.filter((line) => measureKey(line) === key).reduce((sum, line) => sum + (parseLine(line.name)?.quantity ?? 1), 0);
+    return matchLines(before, after, plan.shopping).removed.filter((line) => bought.includes(line.id) && checkedItems.includes(line.id) && isPerishable(line.name) && total(after, measureKey(line)) < total(before, measureKey(line)));
+  });
 }
 
 /* Recording and readiness */
@@ -499,7 +594,7 @@ export function slotIssues(s, planId, slotId) {
   const meal = versionFor(mealFor(s, slot.mealId), slot.variant);
   const issues = [];
   if (!meal?.safe) issues.push({ kind: 'compatibility', text: 'Check this meal against your hard restrictions before cooking it.' });
-  if (!slot.sourceId && meal && !fitsCapacity(meal, slot.capacity)) issues.push({ kind: 'capacity', text: 'This dinner does not fit this date. Use Change to choose a fitting dinner and review any linked leftovers.' });
+  if (!slot.sourceId && meal && !fitsCapacity(s, meal, slot.capacity)) issues.push({ kind: 'capacity', text: 'This dinner does not fit this date. Use Change to choose a fitting dinner and review any linked leftovers.' });
   if (slot.sourceId && !leftoversCovered(s, plan, slot)) issues.push({ kind: 'leftovers', text: 'These leftovers can no longer be counted on. Choose another dinner.' });
   const missing = affectedByUnavailable(s, planId).find((item) => item.slotId === slotId);
   if (missing) issues.push({ kind: 'unavailable', text: `Marked unavailable: ${missing.items.join(', ')}.` });
@@ -537,9 +632,14 @@ export function conflictRows(s) {
   const { planId, by, theirs, mine } = s.conflict;
   const dateOf = (slotId) => slotFor(s, planId, slotId).date;
   const name = (field, value) => field === 'capacity' ? capacityNames[value] : value === 'takeout' ? 'Takeout' : mealFor(s, value)?.name ?? 'Choose a dinner';
-  const rows = theirs.map((edit) => ({ slotId: edit.slotId, date: dateOf(edit.slotId), field: edit.field === 'capacity' ? 'Cooking availability' : 'Dinner', by, before: name(edit.field, edit.before), household: name(edit.field, edit.value), mine: null }));
+  const current = (slotId, field) => { const slot = slotFor(s, planId, slotId); return field === 'capacity' ? capacityNames[slot.capacity] : dinnerTitle(s, planFor(s, planId), slot); };
+  const rows = theirs.map((edit) => {
+    const slot = slotFor(s, planId, edit.slotId);
+    const changedSince = slot[edit.field] !== edit.value;
+    return { slotId: edit.slotId, date: slot.date, field: edit.field === 'capacity' ? 'Cooking availability' : 'Dinner', by: changedSince ? null : by, changedSince, before: name(edit.field, edit.before), household: current(edit.slotId, edit.field), mine: null };
+  });
   let row = rows.find((item) => item.slotId === mine.slotId && item.field === 'Dinner');
-  if (!row) rows.push(row = { slotId: mine.slotId, date: dateOf(mine.slotId), field: 'Dinner', by: null, before: name('mealId', mine.before), household: name('mealId', slotFor(s, planId, mine.slotId).mealId) });
+  if (!row) rows.push(row = { slotId: mine.slotId, date: dateOf(mine.slotId), field: 'Dinner', by: null, before: name('mealId', mine.before), household: current(mine.slotId, 'mealId') });
   row.mine = mine.choice.kind === 'meal' ? name('mealId', mine.choice.mealId) : { takeout: 'Takeout', simpler: 'A simpler version', swap: 'Swap with another dinner', leftovers: 'Confirmed leftovers' }[mine.choice.kind];
   return rows.sort((a, b) => a.date.localeCompare(b.date));
 }
@@ -653,6 +753,7 @@ export function updateMeal(s, mealId, fields) {
   keepingShopping(s, () => {
     Object.assign(meal, { name: fields.name.trim(), effort, cook, serves, ingredients, steps, handsOff: fields.handsOff, leftovers: fields.leftovers });
     if (!fields.leftovers) { delete meal.multiplier; meal.leftoversPaused = false; }
+    for (const slot of s.plans.flatMap((plan) => plan.slots)) if (slot.mealId === mealId && !slot.completed) delete slot.reason;
     if (ingredients.length && meal.category === 'Name-only') meal.category = 'Other';
     if (ingredientsChanged && s.restrictions.length) meal.safe = false;
   });
@@ -679,11 +780,11 @@ function saveBar() {
   return `<div class="status-bar" role="status">${icon('check')}<span>${label}</span></div>`;
 }
 function conflictView() {
-  const { by, theirs, mine, planId } = state.conflict;
+  const { by, mine, planId } = state.conflict;
   const rows = conflictRows(state);
   const slot = slotFor(state, planId, mine.slotId);
   const who = by ?? 'Another member';
-  return `<section class="conflict" aria-labelledby="conflict-title"><h2 id="conflict-title" tabindex="-1">${esc(who)} changed this week while you were editing</h2><p>The household's version is saved. Your draft isn't.</p><ol class="compare">${rows.map((row) => `<li><h3>${longDate(row.date)} · ${row.field}</h3><p class="small muted">Before: ${esc(row.before)}</p><div class="compare-pair"><div><h4>Household's version${row.by ? ` · changed by ${esc(row.by)}` : ''}</h4><p>${esc(row.household)}</p></div><div class="${row.mine ? 'mine' : ''}"><h4>Your draft</h4><p>${row.mine ? esc(row.mine) : '<span class="muted">No change</span>'}</p></div></div></li>`).join('')}</ol>${state.conflictError ? `<p class="field-error" role="alert">${esc(state.conflictError)}</p>` : ''}<div class="actions">${action('Keep the household’s version', 'keep-household', 'secondary')}${action('Reapply my change', 'reapply-draft', 'primary')}</div><p class="small muted">Keeping theirs discards your draft. Reapplying opens a fresh review of ${fullDay(slot.date)}'s dinner${theirs.length > 1 ? `; ${esc(who)}'s other change stays` : ''}. Nothing is merged for you.</p></section>`;
+  return `<section class="conflict" aria-labelledby="conflict-title"><h2 id="conflict-title" tabindex="-1">${esc(who)} changed this week while you were editing</h2><p>The household's version is saved. Your draft isn't.</p><ol class="compare">${rows.map((row) => `<li><h3>${longDate(row.date)} · ${row.field}</h3><p class="small muted">Before: ${esc(row.before)}</p><div class="compare-pair"><div><h4>Household's version${row.by ? ` · changed by ${esc(row.by)}` : row.changedSince ? ' · changed again since' : ''}</h4><p>${esc(row.household)}</p></div><div class="${row.mine ? 'mine' : ''}"><h4>Your draft</h4><p>${row.mine ? esc(row.mine) : '<span class="muted">No change</span>'}</p></div></div></li>`).join('')}</ol>${state.conflictError ? `<p class="field-error" role="alert">${esc(state.conflictError)}</p>` : ''}<div class="actions">${action('Keep the household’s version', 'keep-household', 'secondary')}${action('Reapply my change', 'reapply-draft', 'primary')}</div><p class="small muted">Keeping theirs discards your draft. Reapplying opens a fresh review of ${fullDay(slot.date)}'s dinner; the rest of the household's week stays as saved. Nothing is merged for you.</p></section>`;
 }
 function heading(title, description, right = '') {
   return `<header class="page-heading"><div><h1 id="page-title" tabindex="-1">${esc(title)}</h1><p>${esc(description)}</p></div>${right ? `<div class="heading-actions">${right}</div>` : ''}</header>`;
@@ -729,7 +830,7 @@ function overlapNotice(dates) {
   const clash = plansOn(state, dates);
   return clash ? `<section class="alert"><h2>These dates overlap a confirmed week</h2><p>${esc(clash.name)} still has unfinished dinners. A second week can't be confirmed over them. Change that week, or choose a later start.</p>${action(`Open ${clash.name}`, 'open-plan', 'secondary', `data-plan="${esc(clash.id)}"`)}</section>` : '';
 }
-function newWeekView() {
+function newWeekView(nightsOnly = false) {
   beginWeek();
   const draft = state.weekDraft;
   if (draft.result && draft.result.revision !== state.revision) {
@@ -740,10 +841,12 @@ function newWeekView() {
   const label = weekLabel(draft.start);
   const { result } = draft;
   const note = draft.note ? `<section class="alert" role="status"><p>${esc(draft.note)}</p></section>` : '';
-  if (!result) return heading('Plan a week', 'Choose the dates and how much cooking each night allows.') + note + `<form id="week-form"><section class="surface week-start"><label for="week-start">Week starts</label><input id="week-start" type="date" required min="${state.sampleDate}" max="${addDays(state.sampleDate, 365)}" value="${draft.start}" /><p class="small muted">Seven dinners: ${label}</p></section>${overlapNotice(dates)}<section class="week-board content-section" aria-labelledby="nights-heading"><header class="board-heading"><div><h2 id="nights-heading">Your seven nights</h2><p>Quick-cook means up to 30 minutes hands-on. Hands-off needs leftovers or a slow-cooker meal.</p></div></header><ol class="week-list">${dates.map((date) => {
+  const nights = () => `${overlapNotice(dates)}<section class="week-board content-section" aria-labelledby="nights-heading"><header class="board-heading"><div><h2 id="nights-heading">Your seven nights</h2><p>Quick-cook means up to 30 minutes hands-on. Hands-off needs leftovers or a slow-cooker meal.</p></div></header><ol class="week-list">${dates.map((date) => {
     const night = draftNight(date);
     return `<li class="night-row"><div class="day">${shortDay(date)}<strong>${Number(date.slice(-2))}</strong></div><div><label for="night-${date}">Cooking on ${longDate(date)}</label><select id="night-${date}" data-night="${date}" ${night.takeout ? 'disabled' : ''}>${capacityOptions(night.capacity)}</select></div><label class="check-label"><input id="takeout-${date}" type="checkbox" data-takeout="${date}" ${night.takeout ? 'checked' : ''} /><span>Takeout<span class="visually-hidden"> on ${longDate(date)}</span></span></label></li>`;
-  }).join('')}</ol></section><div class="actions content-section"><button class="button primary" type="submit">Preview seven dinners</button>${action('Cancel', 'cancel-week', 'secondary')}</div></form>`;
+  }).join('')}</ol></section>`;
+  if (nightsOnly) return nights();
+  if (!result) return heading('Plan a week', 'Choose the dates and how much cooking each night allows.') + note + `<form id="week-form"><section class="surface week-start"><label for="week-start">Week starts</label><input id="week-start" type="date" required min="${state.sampleDate}" max="${addDays(state.sampleDate, 365)}" value="${draft.start}" /><p class="small muted" id="week-dates" aria-live="polite">Seven dinners: ${label}</p></section><div id="week-nights">${nights()}</div><div class="actions content-section"><button class="button primary" type="submit">Preview seven dinners</button>${action('Cancel', 'cancel-week', 'secondary')}</div></form>`;
   const notReady = result.excluded.length ? `<details class="content-section"><summary>${plural(result.excluded.length, 'meal needs', 'meals need')} a compatibility check first</summary><ul class="list">${result.excluded.map((meal) => `<li><a href="#recipe-${esc(meal.mealId)}">${esc(meal.name)}</a></li>`).join('')}</ul></details>` : '';
   if (result.kind === 'guidance') return heading('This week isn’t ready yet', label) + note + `<section class="empty-state"><h2>${esc(result.title)}</h2><p>${esc(result.nextStep)}</p><p class="small">Nothing has been saved.</p><div class="actions">${state.diners.length ? action('Add or review meals', 'go-recipes', 'primary') : action('Set up the household', 'go-household', 'primary')}${action('Change the nights', 'week-back', 'secondary')}${action('Cancel', 'cancel-week', 'text-button')}</div></section>${notReady}`;
   return heading('Check your seven dinners', `${label} · Nothing is saved yet.`) + note + overlapNotice(dates) + `<section class="week-board" aria-labelledby="preview-heading"><header class="board-heading"><div><h2 id="preview-heading">${label}</h2><p>You can change any dinner after saving the draft.</p></div>${badge('Preview')}</header><ol class="week-list">${result.slots.map((slot) => `<li class="dinner-row preview-row"><div class="day">${slot.day}<strong>${Number(slot.date.slice(-2))}</strong></div><div><div class="meal-title">${slot.mealId === 'takeout' ? 'Takeout' : `${esc(mealFor(state, slot.mealId).name)}${slot.source === null ? '' : ' leftovers'}`}</div><p class="reason">${esc(slot.reason)}</p>${slot.mealId !== 'takeout' && capacityText(slot) ? `<span class="capacity">${capacityText(slot)}</span>` : ''}</div></li>`).join('')}</ol></section>${notReady}<div class="actions content-section">${action('Save as draft', 'save-week', 'primary')}${action('Change the nights', 'week-back', 'secondary')}${action('Cancel', 'cancel-week', 'text-button')}</div>`;
@@ -764,13 +867,14 @@ function issueView(plan, slot) {
   const review = issues.some((issue) => issue.kind === 'compatibility');
   return `<div class="row-issue">${issues.map((issue) => `<p${issue.kind === 'capacity' ? ' class="capacity-mismatch" role="status"' : ''}>${esc(issue.text)}</p>`).join('')}<div class="actions">${review ? `<a class="issue-link" href="#recipe-${esc(slot.mealId)}">Review this meal</a>` : ''}${state.editSlotId === slot.id ? '' : action('Change this dinner', broken ? 'broken-repair' : 'edit-slot', 'text-button', slotAttrs(slot, plan))}</div></div>`;
 }
+const knownEffort = (meal) => meal && handsOnEffort(state, meal) !== undefined ? effortText(state, meal) : '';
 function dinnerRow(plan, slot) {
   const meal = versionFor(mealFor(state, slot.mealId), slot.variant);
   const edit = state.editSlotId === slot.id;
   const capacityId = `capacity-${plan.id}-${slot.id}`;
   const cooks = !slot.sourceId && slot.mealId !== 'takeout';
-  const effort = slot.completed && slot.record ? slot.record.effort ?? undefined : meal?.effort;
-  const notes = slot.mealId === 'takeout' ? 'Chosen by your household' : slot.sourceId ? 'Serve or reheat' : `${meal?.version ? `${meal.version} · ` : ''}${effort !== undefined ? `${effort} min hands-on` : 'Hands-on effort unknown'}`;
+  const effort = slot.completed && slot.record ? slot.record.effort === null ? '' : `${slot.record.effort} min hands-on` : knownEffort(meal);
+  const notes = slot.mealId === 'takeout' ? 'Chosen by your household' : slot.sourceId ? 'Serve or reheat' : `${meal?.version ? `${meal.version} · ` : ''}${effort || 'Hands-on effort unknown'}`;
   const source = slot.sourceId && sourceOf(plan, slot);
   const selected = cooks && !slot.variant && eligible(state, meal, slot) ? slot.mealId : slot.mealId === 'takeout' ? 'takeout' : '';
   return `<li class="dinner-row"><div class="day">${slot.day}<strong>${Number(slot.date.slice(-2))}</strong></div><div><div class="meal-title">${esc(dinnerTitle(state, plan, slot))}</div><div class="row-notes"><span>${esc(notes)}</span>${slot.completed ? '<span>Dinner recorded</span>' : ''}</div>${source ? `<span class="source-link">${fullDay(source.date)}'s cooking covers this dinner</span>` : ''}<div class="capacity-control"><label for="${esc(capacityId)}">Cooking availability · ${slot.day}, ${dayMonth(slot.date)}</label><select id="${esc(capacityId)}" data-capacity-control ${slotAttrs(slot, plan)} ${slot.completed || state.saveState === 'pending' ? 'disabled' : ''}>${capacityOptions(slot.capacity)}</select></div>${issueView(plan, slot)}</div>${action(slot.completed ? 'History' : edit ? 'Cancel' : 'Change', slot.completed ? 'history' : 'edit-slot', 'text-button row-action', `id="change-${esc(slot.id)}" aria-label="${slot.completed ? 'History' : edit ? 'Cancel change' : 'Change dinner'} for ${longDate(slot.date)}" ${slotAttrs(slot, plan)}`)}${edit ? `<div class="inline-editor"><label for="meal-choice">Dinner for ${slot.day}, ${dayMonth(slot.date)}</label>${choiceSelect('meal-choice', plan, slot, { selected, placeholder: selected ? '' : slot.variant ? 'Choose a different dinner or version' : 'Choose a dinner that fits' })}<p class="small muted">Only confirmed compatible meals that fit this date are offered. Dinners not in this week come first.</p><div class="actions">${action('Review changes', 'review-repair', 'primary', slotAttrs(slot, plan))}${action('Keep this dinner', 'cancel-edit', 'secondary')}</div></div>` : ''}</li>`;
@@ -794,28 +898,28 @@ function planView() {
 }
 
 /* Shop */
-function groceryRow(group, shopping) {
-  const has = (list) => group.lines.filter((line) => list.includes(line.id));
-  const checkedLines = has(shopping.checkedItems);
-  const checked = checkedLines.length === group.lines.length;
-  const unavailable = has(shopping.unavailable).length > 0;
+function groceryRow(group) {
+  const status = groupStatus(group.lines);
+  const checked = status === 'Checked';
+  const partial = status.startsWith('Partly');
+  const unavailable = group.lines.some((line) => line.unavailable);
   const lock = state.saveState === 'pending' ? 'disabled' : '';
   const sources = group.lines.length > 1 ? `<ul class="source-lines">${group.lines.map((line) => `<li>${esc(line.name)} · ${esc(line.meals[0])}</li>`).join('')}</ul>` : `<small>For ${esc(group.lines[0].meals[0])}</small>`;
-  return `<li class="grocery-row ${checked ? 'checked' : ''} ${unavailable ? 'unavailable' : ''}"><label class="check-label"><input type="checkbox" data-item="${esc(group.id)}" ${checked ? 'checked' : ''} ${lock} /><span><span class="item-name">${esc(group.name)}</span>${unavailable ? ` ${badge('Unavailable', 'warning')}` : ''}${group.lines[0].manual ? '<small>Adjust this amount by hand for the larger batch</small>' : ''}${checkedLines.length && !checked ? `<small>Already checked: ${checkedLines.map((line) => esc(line.name)).join(', ')}</small>` : ''}${sources}</span></label>${action(unavailable ? 'Undo unavailable' : 'Not available?', 'unavailable', 'text-button', `data-item="${esc(group.id)}" aria-label="${unavailable ? 'Undo unavailable for' : 'Mark unavailable:'} ${esc(group.name)}" ${lock}`)}</li>`;
+  return `<li class="grocery-row ${checked ? 'checked' : ''} ${unavailable ? 'unavailable' : ''}"><label class="check-label"><input type="checkbox" data-item="${esc(group.id)}" ${checked ? 'checked' : ''} ${partial ? 'data-partial' : ''} ${lock} /><span><span class="item-name">${esc(group.name)}</span>${unavailable ? ` ${badge(partial ? 'Rest unavailable' : 'Unavailable', 'warning')}` : ''}${group.lines[0].manual ? '<small>Adjust this amount by hand for the larger batch</small>' : ''}${partial ? `<small>Partly checked · already have ${group.lines.filter((line) => line.checked).map((line) => esc(line.name)).join(', ')}</small>` : ''}${sources}</span></label>${action(unavailable ? 'Undo unavailable' : partial ? 'Rest not available?' : 'Not available?', 'unavailable', 'text-button', `data-item="${esc(group.id)}" aria-label="${unavailable ? 'Undo unavailable for' : partial ? 'Mark the rest unavailable:' : 'Mark unavailable:'} ${esc(group.name)}" ${lock}`)}</li>`;
 }
 function snapshotView(snapshot, i) {
   const groups = groupLines(snapshot);
-  const status = (group) => group.lines.every((line) => line.checked) ? 'Checked' : group.lines.some((line) => line.unavailable) ? 'Unavailable' : 'Unchecked';
-  const count = (label) => groups.filter((group) => status(group) === label).length;
-  return `<h3>Confirmation ${i + 1}</h3><p class="small muted">${count('Checked')} checked · ${count('Unavailable')} unavailable · ${count('Unchecked')} unchecked</p><ul class="changes">${groups.map((group) => `<li>${esc(group.name)}<small>${esc([...new Set(group.lines.flatMap((line) => line.meals))].join(' · '))} · ${status(group)}</small></li>`).join('')}</ul>`;
+  const count = (label) => groups.filter((group) => groupStatus(group.lines).startsWith(label)).length;
+  return `<h3>Confirmation ${i + 1}</h3><p class="small muted">${count('Checked')} checked · ${count('Partly') ? `${count('Partly')} partly checked · ` : ''}${count('Unavailable')} unavailable · ${count('Unchecked')} unchecked</p><ul class="changes">${groups.map((group) => `<li>${esc(group.name)}<small>${esc([...new Set(group.lines.flatMap((line) => line.meals))].join(' · '))} · ${groupStatus(group.lines)}</small></li>`).join('')}</ul>`;
 }
 function shopView() {
   const plan = currentPlan(state);
   if (!plan?.confirmed) return heading('Shopping', 'Start with a confirmed week.') + planChoice() + `<section class="empty-state"><h2>Your list follows your plan</h2><p>Review and confirm the seven dinners first. Then the list uses their known ingredients and leaves incomplete meals for you to review.</p>${action(plan ? 'Review the week' : 'Plan a week', plan ? 'go-plan' : 'new-week')}</section>`;
   const groups = groceryGroups(state);
   const { shopping } = plan;
-  const checked = groups.filter((group) => group.lines.every((line) => shopping.checkedItems.includes(line.id))).length;
-  const unavailable = groups.filter((group) => group.lines.some((line) => shopping.unavailable.includes(line.id))).length;
+  const checked = groups.filter((group) => groupStatus(group.lines) === 'Checked').length;
+  const unavailable = groups.filter((group) => group.lines.some((line) => line.unavailable)).length;
+  const remembered = rememberedUnavailable(state, plan.id);
   const open = groups.length - checked - unavailable;
   const missing = incompleteMeals();
   const affected = affectedByUnavailable(state, plan.id);
@@ -824,8 +928,9 @@ function shopView() {
   return heading('Shopping', `${plan.name} · ${checked} of ${groups.length} known items checked`) + planChoice() + saveBar() +
     (missing.length ? `<section class="alert"><h2>Some meals have no ingredient list</h2><p>${missing.map((slot) => `${slot.day}: ${esc(dinnerTitle(state, plan, slot))}`).join(', ')}. No ingredients have been guessed. Check what these dinners need separately.</p>${action('Review the week', 'go-plan', 'secondary')}</section>` : '') +
     (affected.length ? `<section class="alert" aria-labelledby="affected-heading"><h2 id="affected-heading">Dinners using unavailable ingredients</h2><ul class="list">${affected.map((item) => { const slot = plan.slots.find((s) => s.id === item.slotId); return `<li><div><strong>${slot.day}: ${esc(dinnerTitle(state, plan, slot))}</strong><small>${esc(item.items.join(', '))}</small></div>${action('Change dinner', 'change-from-shop', 'secondary', `${slotAttrs(slot, plan)} aria-label="Change dinner for ${longDate(slot.date)}"`)}</li>`; }).join('')}</ul>${action('Review affected dinners', 'shopping-repair', 'text-button')}</section>` : '') +
+    (remembered.length ? `<section class="alert" aria-labelledby="remembered-heading"><h2 id="remembered-heading">Still marked unavailable</h2><p>The dinners that needed these have changed. Meals that use them aren't offered for this week.</p><ul class="list">${remembered.map((item) => `<li><strong>${esc(item.name)}</strong>${action('Available again', 'clear-unavailable', 'secondary', `data-item="${esc(item.key)}" aria-label="${esc(item.name)} is available again"`)}</li>`).join('')}</ul></section>` : '') +
     (trips ? `<section class="alert" role="status"><h2>${shopping.confirmed ? `Shopping confirmation ${trips} is recorded` : 'Your list has changed since the last confirmation'}</h2><p>${shopping.confirmed ? open ? `${plural(open, 'item is', 'items are')} still unchecked. Keep checking them off, then confirm again after your next trip.` : 'Everything on the list is checked or marked unavailable.' : 'Confirm again when this trip is done. Earlier confirmations stay as they were.'}</p></section><details class="surface shopping-history"><summary>Confirmed shopping history (${trips})</summary>${shopping.history.map(snapshotView).join('')}</details>` : '') +
-    `<div class="shop-layout"><section class="surface" aria-labelledby="grocery-heading"><div class="grocery-group"><h2 id="grocery-heading">Known ingredients</h2>${groups.length ? `<ul class="grocery-list">${groups.map((group) => groceryRow(group, shopping)).join('')}</ul>` : '<p class="muted">No ingredients are known for this week.</p>'}</div></section><aside class="readiness"><h2>Bring the week home</h2><p>Check what you have or have bought. Mark anything unavailable to see which dinners need a change.</p>${action(next[0], next[1], 'primary')}<p class="small">Matching measured amounts are added together. Other amounts stay separate. Leftover servings don't add ingredients.</p></aside></div><div class="action-dock"><small>${checked} of ${groups.length} checked</small>${action(next[0], next[1], 'primary')}</div>`;
+    `<div class="shop-layout"><section class="surface" aria-labelledby="grocery-heading"><div class="grocery-group"><h2 id="grocery-heading">Known ingredients</h2>${groups.length ? `<ul class="grocery-list">${groups.map((group) => groceryRow(group)).join('')}</ul>` : '<p class="muted">No ingredients are known for this week.</p>'}</div></section><aside class="readiness"><h2>Bring the week home</h2><p>Check what you have or have bought. Mark anything unavailable to see which dinners need a change.</p>${action(next[0], next[1], 'primary')}<p class="small">Matching measured amounts are added together. Other amounts stay separate. Leftover servings don't add ingredients.</p></aside></div><div class="action-dock"><small>${checked} of ${groups.length} checked</small>${action(next[0], next[1], 'primary')}</div>`;
 }
 
 /* Today */
@@ -837,11 +942,11 @@ function recoveryPanel(plan, slot) {
     options.simpler && ['simpler', 'A simpler version', `${options.simpler.name} of ${meal.name}, ${options.simpler.effort} min hands-on`],
     options.swaps.length && ['swap', 'Swap with another planned dinner', 'Both dinners fit their new dates', options.swaps.map((id) => [`swap:${id}`, slotName(id)])],
     options.leftovers.length && ['leftovers', 'Use confirmed leftovers', 'No cooking tonight', options.leftovers.map((id) => { const source = plan.slots.find((item) => item.id === id); return [`leftovers:${id}`, `${source.record?.mealName ?? mealFor(state, source.mealId).name} from ${fullDay(source.date)}`]; })],
-    options.meals.length && ['meal', 'Another household meal', 'Compatible and fits tonight', options.meals.map((item) => [item.mealId, `${item.name}${repeatNote(item.repeats)}`])],
+    options.meals.length && ['meal', 'Another household meal', 'Compatible and fits tonight', [...(options.meals[0].repeats.length ? [['', 'Choose a dinner to repeat']] : []), ...options.meals.map((item) => [item.mealId, `${item.name}${repeatNote(item.repeats)}`])]],
     options.takeout && ['takeout', 'Takeout', 'For the whole household'],
   ].filter(Boolean);
   const chosen = kinds.some(([kind]) => kind === state.recovery.kind) ? state.recovery.kind : '';
-  return `<form id="recovery-form" class="recovery content-section" ${slotAttrs(slot, plan)}><h3 id="recovery-title" tabindex="-1">What would help tonight?</h3><p class="small muted">You'll see every effect before anything is saved.</p><fieldset aria-labelledby="recovery-title">${kinds.map(([kind, label, note, choices]) => `<div class="recovery-option"><label class="check-label"><input type="radio" name="kind" id="recovery-${kind}" value="${kind}" required ${chosen === kind ? 'checked' : ''} /><span><strong>${label}</strong><small>${esc(note)}</small></span></label>${choices && chosen === kind ? `<div class="recovery-choice"><label for="recovery-choice">${{ swap: 'Swap with', leftovers: 'Leftovers', meal: 'Dinner' }[kind]}</label><select id="recovery-choice" name="choice">${choices.map(([value, text], i) => option(value, text, !i)).join('')}</select></div>` : ''}</div>`).join('')}</fieldset><div class="actions"><button type="submit" class="button primary">Review changes</button>${action('Keep tonight’s dinner', 'close-recovery', 'secondary')}</div></form>`;
+  return `<form id="recovery-form" class="recovery content-section" ${slotAttrs(slot, plan)}><h3 id="recovery-title" tabindex="-1">What would help tonight?</h3><p class="small muted">You'll see every effect before anything is saved.</p><fieldset aria-labelledby="recovery-title">${kinds.map(([kind, label, note, choices]) => `<div class="recovery-option"><label class="check-label"><input type="radio" name="kind" id="recovery-${kind}" value="${kind}" required ${chosen === kind ? 'checked' : ''} /><span><strong>${label}</strong><small>${esc(note)}</small></span></label>${choices && chosen === kind ? `<div class="recovery-choice"><label for="recovery-choice">${{ swap: 'Swap with', leftovers: 'Leftovers', meal: 'Dinner' }[kind]}</label><select id="recovery-choice" name="choice" required>${choices.map(([value, text], i) => option(value, text, !i)).join('')}</select></div>` : ''}</div>`).join('')}</fieldset><div class="actions"><button type="submit" class="button primary">Review changes</button>${action('Keep tonight’s dinner', 'close-recovery', 'secondary')}</div></form>`;
 }
 function todayView() {
   const today = `${longDate(state.sampleDate)} · Sample date`;
@@ -861,12 +966,12 @@ function todayView() {
   const issues = isBroken ? [] : slotIssues(state, plan.id, slot.id);
   const unsafe = issues.some((issue) => issue.kind === 'compatibility');
   const recovering = state.recovery?.slotId === slot.id && state.recovery.planId === plan.id && !slot.completed;
-  const effort = slot.record ? slot.record.effort : meal?.effort;
-  const facts = slot.sourceId ? 'Serve or reheat · No cooking timer' : slot.mealId === 'takeout' ? 'Your household chose takeout' : `${meal?.version ? `${meal.version} · ` : ''}${effort != null ? `${effort} min hands-on` : 'Hands-on effort unknown'}${meal?.serves ? ` · Serves ${meal.serves}` : ''}`;
+  const effort = slot.record ? slot.record.effort === null ? '' : `${slot.record.effort} min hands-on` : knownEffort(meal);
+  const facts = slot.sourceId ? 'Serve or reheat · No cooking timer' : slot.mealId === 'takeout' ? 'Your household chose takeout' : `${meal?.version ? `${meal.version} · ` : ''}${effort || 'Hands-on effort unknown'}${meal?.serves ? ` · Serves ${meal.serves}` : ''}`;
   const brokenAlert = broken.map((item) => { const source = sourceOf(plan, item); return `<section class="alert"><h2>${fullDay(item.date)}'s leftovers need another plan</h2><p>${fullDay(source.date)}'s ${esc(source.record?.mealName ?? mealFor(state, source.mealId).name)} didn't make the expected extra dinner.${item.capacity === 'hands-off' ? ` ${fullDay(item.date)} is hands-off, so it needs a slow-cooker meal or takeout.` : ''}</p>${action('Choose a dinner repair', 'broken-repair', 'secondary', slotAttrs(item, plan))}</section>`; }).join('');
   const issueAlert = issues.length ? `<section class="alert"><h2>Check this dinner first</h2>${issues.map((issue) => `<p>${esc(issue.kind === 'capacity' ? 'This dinner does not fit tonight’s cooking availability.' : issue.text)}</p>`).join('')}<div class="actions">${unsafe ? `<a class="issue-link" href="#recipe-${esc(slot.mealId)}">Review this meal</a>` : ''}${recovering ? '' : action('Change this dinner', 'recovery-options', 'text-button', attrs)}</div></section>` : '';
   const recordActions = `<div class="actions">${cooks ? action(slot.startedAt ? 'Cooking started' : 'Start cooking', 'start-cooking', 'primary', `${attrs} ${slot.startedAt || unsafe ? 'disabled' : ''}`) : ''}${action(slot.mealId === 'takeout' ? 'Dinner obtained' : "Dinner's ready", 'dinner-ready', slot.startedAt || !cooks ? 'primary' : 'secondary', `${attrs} ${isBroken ? 'disabled' : ''}`)}${cooks ? action('Record dinner without timing', 'record-without-timing', 'text-button', attrs) : ''}</div>${isBroken ? '' : recovering ? recoveryPanel(plan, slot) : `<div class="content-section">${action('Plans changed · show me options', 'recovery-options', 'secondary', `id="recovery-open" ${attrs}`)}</div>`}`;
-  const completedActions = `<div class="status-bar">${icon('check')}<span>Dinner recorded${slot.elapsed !== null ? ` · ${slot.elapsed < 1 ? 'Less than a minute' : `${slot.elapsed} minutes`} from start to ready` : ' · Cooking time unknown'}</span></div><div class="actions">${action(state.showFeedback ? 'Hide feedback' : 'Add feedback', 'toggle-feedback', 'primary')}${action('Correct this dinner', 'correct-dinner', 'secondary', attrs)}</div>${state.showFeedback ? feedbackForm(plan, slot) : '<p class="small muted">Feedback is optional. You can return to it from dinner history.</p>'}`;
+  const completedActions = `<div class="status-bar">${icon('check')}<span>Dinner recorded${slot.elapsed !== null ? ` · ${slot.elapsed < 1 ? 'Less than a minute' : `${slot.elapsed} minutes`} from start to ready` : ' · Cooking time unknown'}</span></div><div class="actions">${action(state.showFeedback ? 'Hide feedback' : 'Add feedback', 'toggle-feedback', 'primary')}${slot.mealId === 'takeout' ? '' : action('Correct this dinner', 'correct-dinner', 'secondary', attrs)}</div>${state.showFeedback ? feedbackForm(plan, slot) : '<p class="small muted">Feedback is optional. You can return to it from dinner history.</p>'}`;
   const repairs = state.repairs.filter((item) => item.planId === plan.id).length;
   return heading(selection.history ? 'Dinner record' : 'Today', `${longDate(slot.date)} · ${plan.name}${selection.history ? ' · History' : ''}`) + saveBar() + messageView() + brokenAlert + issueAlert +
     `<div class="today-layout"><section class="today-meal"><h2>${esc(dinnerTitle(state, plan, slot))}</h2><div class="row-notes"><span>${esc(facts)}</span></div>${capacityText(slot) ? `<span class="capacity">${capacityText(slot)}</span>` : ''}<p class="today-note">Expected at dinner: ${dinerNames(slot).map(esc).join(', ') || 'no diners added yet'}. One shared meal, with simple adjustments if needed.</p>${slot.completed ? completedActions : recordActions}</section><aside class="readiness"><h2>The dinner details</h2>${meal?.ingredients.length ? action('Open the recipe', 'open-recipe', 'secondary', `data-meal="${esc(meal.id)}" ${slot.variant ? 'data-version="simpler"' : ''}`) : slot.mealId === 'takeout' ? '<p>Takeout has no recipe.</p>' : '<p>This meal has no linked recipe. Ingredients stay unknown.</p>'}${slot.record?.ingredients.length ? `<details class="capacity-info"><summary>What was cooked</summary><ul class="ingredients">${slot.record.ingredients.map((line) => `<li>${esc(line)}</li>`).join('')}</ul></details>` : ''}${repairs ? `<p>${plural(repairs, 'confirmed change')} kept in this plan's history.</p>` : ''}${correctionHistory(plan.id, slot.id)}</aside></div>`;
@@ -965,9 +1070,11 @@ function changeNote(preview, plan, slot, change) {
     const options = change.pick ? replacementOptions(state, plan.id, slot.id, preview.changes) : [];
     if (days.length) parts.push(options.length && options.every((item) => item.repeats.length) ? `Every dinner that fits is already in this week. This one is also planned ${days.join(', ')}.` : `Also planned ${days.join(', ')} this week.`);
   }
-  if (change.pick && !replacementOptions(state, plan.id, slot.id, preview.changes).length) parts.push('No household meal fits this night. Choose takeout, or cancel and review a meal first.');
+  const fitting = change.pick ? replacementOptions(state, plan.id, slot.id, preview.changes) : [];
+  if (change.pick && !change.after && fitting.length) parts.push(`${fitting.every((item) => item.repeats.length) ? 'Every dinner that fits is already in this week. ' : ''}Choose a dinner or takeout.`);
+  if (change.pick && !fitting.length) parts.push('No household meal fits this night. Choose takeout, or cancel and review a meal first.');
   if (change.sourceId) parts.push(`Uses ${fullDay(plan.slots.find((item) => item.id === change.sourceId).date)}'s confirmed leftovers. No cooking.`);
-  if (change.variant && change.after === slot.mealId) parts.push(`${mealFor(state, slot.mealId).simpler.effort} min hands-on.${unfinishedDependents(plan, slot.id).length ? ' Its planned leftovers stay in place.' : ''}`);
+  if (change.variant && change.after === slot.mealId) parts.push(`${effortText(state, versionFor(mealFor(state, slot.mealId), 'simpler'))}.${unfinishedDependents(plan, slot.id).length ? ' Its planned leftovers stay in place.' : ''}`);
   if (change.after === 'takeout') parts.push('Your choice. No cooking or groceries.');
   return parts.join(' ') || 'Compatible and fits this date.';
 }
@@ -989,17 +1096,27 @@ function changeList(preview) {
 function groceryPreview(preview) {
   const effect = groceryEffect(state, preview);
   const shopping = shoppingFor(state, preview.planId);
-  const items = (list) => list.length ? `<ul class="changes">${list.map((item) => `<li>${esc(item.name)}<small>${esc(item.meals.join(' · '))}${shopping.checkedItems.includes(item.id) ? ' · Previously checked' : ''}${shopping.unavailable.includes(item.id) ? ' · Marked unavailable' : ''}</small></li>`).join('')}</ul>` : '<p>None.</p>';
-  const commitments = effect.retained.filter((item) => shopping.checkedItems.includes(item.id));
-  if (!effect.added.length && !effect.removed.length) return '<h3>Shopping effects</h3><p>The shopping list stays the same.</p>';
+  const was = (list, item) => list.includes(item.from ?? item.id);
+  const items = (list) => list.length ? `<ul class="changes">${list.map((item) => `<li>${esc(item.name)}<small>${esc(item.meals.join(' · '))}${was(shopping.checkedItems, item) ? ' · Previously checked' : ''}${was(shopping.unavailable, item) ? ' · Marked unavailable' : ''}</small></li>`).join('')}</ul>` : '<p>None.</p>';
+  const commitments = effect.retained.filter((item) => was(shopping.checkedItems, item));
+  if (!effect.added.length && !effect.removed.length) {
+    const moved = effect.retained.some((item) => item.from !== item.id);
+    return `<h3>Shopping effects</h3><p>The shopping list stays the same.${moved ? ' Food moves with its dinner, and checks and unavailable marks move with it.' : ''}</p>${moved && commitments.length ? `<h4>Retained checked commitments</h4>${items(commitments)}` : ''}`;
+  }
   return `<h3>Shopping effects</h3><p>New or changed ingredients need confirmation. The earlier shopping record stays in history.</p><h4>Add to current list · unconfirmed</h4>${items(effect.added)}<h4>Remove from current list</h4>${items(effect.removed)}<h4>Retained checked commitments</h4>${items(commitments)}`;
 }
+function perishableField(preview) {
+  const risks = perishableRisks(state, preview);
+  if (!risks.length) return '';
+  return `<section class="alert" aria-labelledby="perishable-heading"><h3 id="perishable-heading">Fresh food you've already bought</h3><p>These changes would leave some or all of it unused:</p><ul class="changes">${risks.map((item) => `<li>${esc(item.name)}<small>${esc(item.meals.join(' · '))}</small></li>`).join('')}</ul><label class="check-label"><input type="checkbox" id="perishable-ack" ${preview.perishableAcknowledged ? 'checked' : ''} /><span>I know this food may not be used. Change the plan anyway.</span></label></section>`;
+}
+const sameDayTakeout = (preview, slot) => slot.date === state.sampleDate && preview.changes[0].after === 'takeout';
 function futureFields(preview) {
   const meal = mealFor(state, preview.mealId);
   const labels = { stop: ['Stop planning leftovers from this meal', 'It can still be planned as a normal dinner.'], 1.5: ['Cook 1.5× the recipe next time', 'Measured amounts grow; others are marked to adjust by hand.'], 2: ['Cook 2× the recipe next time', 'Measured amounts grow; others are marked to adjust by hand.'] };
   const linked = state.plans.flatMap((plan) => plan.slots.filter((slot) => slot.mealId === meal.id && slot.sourceId && !slot.completed && slot.id !== preview.slotId && sourceOf(plan, slot)?.leftoversProduced == null));
   if (linked.length) labels.stop[1] += ` ${linked.map((slot) => longDate(slot.date)).join(' and ')} will be marked for a new dinner.`;
-  return `<fieldset><legend>Next time you cook ${esc(meal.name)}</legend>${futureLeftoverOptions(meal).map((value) => `<label class="check-label"><input type="radio" name="future" id="future-${value}" value="${value}" ${preview.future === value ? 'checked' : ''} /><span>${labels[value][0]}<small>${labels[value][1]}</small></span></label>`).join('')}</fieldset>${meal.ingredients.length ? `<p class="small muted">${meal.multiplier === 2 ? 'Twice the recipe still wasn’t enough, so a larger batch isn’t offered. ' : ''}This applies to later cooking, including other weeks. Food already cooked stays as recorded.</p>` : '<p class="small muted">This meal has no ingredient list, so there is no amount to increase.</p>'}`;
+  return `<fieldset><legend>Next time you cook ${esc(meal.name)}</legend>${futureLeftoverOptions(meal).map((value) => `<label class="check-label"><input type="radio" name="future" id="future-${value}" value="${value}" ${preview.future === value ? 'checked' : ''} /><span>${labels[value][0]}<small>${labels[value][1]}</small></span></label>`).join('')}</fieldset>${['1.5', '2'].includes(preview.future) ? `<h4>Amounts next time</h4><ul class="changes" id="batch-amounts">${batchAmounts(meal, preview.future).map((line) => `<li>${line.manual ? `${esc(line.before)}<small>Adjust this by hand to ${preview.future}× the recipe</small>` : `${esc(line.before)} → ${esc(line.after)}`}</li>`).join('')}</ul>` : ''}${!meal.leftovers ? '<p class="small muted">This meal is no longer set to make an extra dinner, so a larger batch isn’t offered. Turn that on in its recipe first.</p>' : meal.ingredients.length ? `<p class="small muted">${meal.multiplier === 2 ? 'Twice the recipe still wasn’t enough, so a larger batch isn’t offered. ' : ''}This applies to later cooking, including other weeks. Food already cooked stays as recorded.</p>` : '<p class="small muted">This meal has no ingredient list, so there is no amount to increase.</p>'}`;
 }
 function reasonField(preview) {
   return `<label for="recovery-reason">What changed? This helps future planning.</label><select id="recovery-reason">${[['unknown', 'Not sure'], ['external', 'An unforeseeable disruption'], ['timing', "Timing, effort or preparation didn't fit"], ['acceptance', "The shared meal didn't work for everyone"]].map(([value, label]) => option(value, label, value === (preview.reason ?? 'unknown'))).join('')}</select>`;
@@ -1013,20 +1130,18 @@ function reviewContent(preview) {
     return { title: 'Confirm this week', confirmLabel: 'Confirm the week', cancelLabel: 'Keep it as a draft', body: `<p>Save ${esc(plan.name)} as the household's plan.${links.length ? ` ${links.join(' ')}` : ''}${takeout.length ? ` Takeout is your choice on ${takeout.join(' and ')}.` : ''}</p><ul class="changes">${plan.slots.map((slot) => `<li>${slot.day} ${dayMonth(slot.date)}: ${esc(dinnerTitle(state, plan, slot))}</li>`).join('')}</ul><p>Later changes will show every affected dinner before saving.</p>` };
   }
   if (preview.type === 'shopping') {
-    const { shopping } = plan;
     const groups = groceryGroups(state, plan.id);
-    const count = (list, every) => groups.filter((group) => group.lines[every ? 'every' : 'some']((line) => list.includes(line.id))).length;
-    const checked = count(shopping.checkedItems, true);
-    const unavailable = count(shopping.unavailable, false);
+    const checked = groups.filter((group) => groupStatus(group.lines) === 'Checked').length;
+    const partly = groups.filter((group) => groupStatus(group.lines).startsWith('Partly')).length;
+    const unavailable = groups.filter((group) => group.lines.some((line) => line.unavailable)).length;
     const partial = checked < groups.length || incompleteMeals(plan).length;
-    return { title: partial ? 'Confirm partial shopping' : 'Confirm shopping', confirmLabel: 'Confirm shopping status', cancelLabel: 'Keep shopping', body: `<p>${checked} of ${groups.length} known items are checked. ${unavailable} marked unavailable.</p><p>${partial ? 'You can keep checking the rest and confirm again after another trip.' : 'You can still change the list and confirm again.'} This confirmation is kept in history and won't be edited.</p>` };
+    return { title: partial ? 'Confirm partial shopping' : 'Confirm shopping', confirmLabel: 'Confirm shopping status', cancelLabel: 'Keep shopping', body: `<p>${checked} of ${groups.length} known items are checked.${partly ? ` ${partly} partly checked.` : ''} ${unavailable} marked unavailable.</p><p>${partial ? 'You can keep checking the rest and confirm again after another trip.' : 'You can still change the list and confirm again.'} This confirmation is kept in history and won't be edited.</p>` };
   }
-  if (preview.type === 'leftover-preference') return { title: 'Leftovers from this meal', confirmLabel: 'Save choice', cancelLabel: 'Not now', body: futureFields(preview) };
+  if (preview.type === 'leftover-preference') return { title: 'Leftovers from this meal', confirmLabel: 'Save choice', cancelLabel: 'Not now', body: futureFields(preview) + perishableField(preview) };
   const slot = plan.slots.find((item) => item.id === preview.slotId);
-  if (preview.type === 'failed-leftovers') return { title: `Replace ${fullDay(slot.date)}'s leftovers`, confirmLabel: 'Save both choices', cancelLabel: 'Decide later', body: `<p>The leftovers didn't happen, so ${fullDay(slot.date)} needs a dinner now. Both choices are saved together.</p>${changeList(preview)}${futureFields(preview)}${groceryPreview(preview)}` };
-  if (preview.type === 'correction') return { title: 'Correct the completed dinner', confirmLabel: 'Confirm takeout correction', cancelLabel: 'Keep the record', body: `<p>Record that the household got takeout instead. The dinner stays recorded, false cooking evidence is removed, and any dinner relying on its leftovers needs a replacement.</p>${changeList(preview)}${groceryPreview(preview)}${reasonField(preview)}` };
-  const sameDay = slot.date === state.sampleDate && preview.changes[0].after === 'takeout';
-  return { title: 'Review the dinner changes', confirmLabel: 'Confirm these changes', cancelLabel: 'Keep the current plan', body: `<p>${preview.changes.length > 1 ? 'These dinners change together.' : 'Only this dinner changes.'} Other dates and completed dinners stay fixed.</p>${changeList(preview)}${groceryPreview(preview)}${sameDay ? reasonField(preview) : ''}` };
+  if (preview.type === 'failed-leftovers') return { title: `Replace ${fullDay(slot.date)}'s leftovers`, confirmLabel: 'Save both choices', cancelLabel: 'Decide later', body: `<p>The leftovers didn't happen, so ${fullDay(slot.date)} needs a dinner now. Both choices are saved together.</p>${changeList(preview)}${futureFields(preview)}${groceryPreview(preview)}${perishableField(preview)}${sameDayTakeout(preview, slot) ? reasonField(preview) : ''}` };
+  if (preview.type === 'correction') return { title: 'Correct the completed dinner', confirmLabel: 'Confirm takeout correction', cancelLabel: 'Keep the record', body: `<p>Record that the household got takeout instead. The dinner stays recorded, false cooking evidence is removed, and any dinner relying on its leftovers needs a replacement.</p>${changeList(preview)}${groceryPreview(preview)}${perishableField(preview)}${reasonField(preview)}` };
+  return { title: 'Review the dinner changes', confirmLabel: 'Confirm these changes', cancelLabel: 'Keep the current plan', body: `<p>${preview.changes.length > 1 ? 'These dinners change together.' : 'Only this dinner changes.'} Other dates and completed dinners stay fixed.</p>${changeList(preview)}${groceryPreview(preview)}${perishableField(preview)}${sameDayTakeout(preview, slot) ? reasonField(preview) : ''}` };
 }
 function drawDialog() {
   const { title, body, confirmLabel, cancelLabel } = reviewContent(state.preview);
@@ -1054,7 +1169,10 @@ function updatePreview() {
   if (old.type === 'correction') next = previewCorrection(state, old.planId, old.slotId, picks);
   if (old.type === 'failed-leftovers') next = previewFailedLeftovers(state, old.planId, old.slotId, picks[old.slotId], future);
   if (old.type === 'leftover-preference') next = { ...old, future };
-  state.preview = { ...next, reason, fromConflict: old.fromConflict, expectedRevision: old.expectedRevision };
+  // A different list of fresh food needs a fresh answer.
+  const risk = (preview) => perishableRisks(state, preview).map((item) => item.id).join();
+  const perishableAcknowledged = !!document.querySelector('#perishable-ack')?.checked && risk(old) === risk(next);
+  state.preview = { ...next, reason, perishableAcknowledged, fromConflict: old.fromConflict, expectedRevision: old.expectedRevision };
   drawDialog();
 }
 function announce(text) {
@@ -1083,6 +1201,7 @@ function render(focusHeading = false) {
   else if (state.invitation) content = invitationView();
   else content = ({ plan: planView, 'new-week': newWeekView, today: todayView, shop: shopView, recipes: recipesView, recipe: recipeView, household: householdView }[state.view] ?? planView)();
   main.innerHTML = content;
+  for (const el of main.querySelectorAll('[data-partial]')) el.indeterminate = true;
   if (focusHeading) document.querySelector('#page-title')?.focus({ preventScroll: true });
   else if (active) {
     const el = main.querySelector(active);
@@ -1116,8 +1235,7 @@ function reviewDinner(plan, slot, value) {
   showDialog(previewChoice(state, plan.id, slot.id, parseChoice(value), openPicks(state, plan.id, slot.id)));
 }
 function openFailedLeftovers(plan, slot) {
-  const first = replacementOptions(state, plan.id, slot.id)[0];
-  showDialog(previewFailedLeftovers(state, plan.id, slot.id, first?.mealId, null));
+  showDialog(previewFailedLeftovers(state, plan.id, slot.id, defaultReplacement(state, plan.id, slot.id), null));
 }
 function complete(slot, timed) {
   completeSlot(state, slot, timed && slot.startedAt ? Math.floor((Date.now() - slot.startedAt) / 60000) : null);
@@ -1134,11 +1252,12 @@ function report(result, message) {
 function confirmAction() {
   const { preview } = state;
   if (!preview) return;
+  preview.perishableAcknowledged = !!document.querySelector('#perishable-ack')?.checked;
   if (document.querySelector('#recovery-reason')) preview.reason = document.querySelector('#recovery-reason').value;
   const result = preview.type === 'household' ? preview.expectedRevision === state.revision ? preview.run() : { ok: false, stale: true, reason: 'The household changed. Check this again before confirming.' } : confirmPreview(state, preview);
   if (!result.ok && !result.stale) {
     document.querySelector('#dialog-error').textContent = result.reason;
-    const open = [...document.querySelectorAll('[data-pick]')].find((el) => !el.value) ?? document.querySelector('[name="future"]');
+    const open = [...document.querySelectorAll('[data-pick]')].find((el) => !el.value) ?? (preview.future ? null : document.querySelector('[name="future"]')) ?? document.querySelector('#perishable-ack');
     open?.focus();
     return;
   }
@@ -1264,7 +1383,7 @@ const clicks = {
   'broken-repair': (el) => { const { plan, slot } = contextFrom(el); openFailedLeftovers(plan, slot); },
   'open-dinner': (el) => { const { plan, slot } = contextFrom(el); openView('plan', () => { state.selectedPlanId = plan.id; }, `change-${slot.id}`); },
   'open-affected': (el) => { const plan = state.plans.find((item) => brokenDinners(state, item.id).some((slot) => slot.mealId === el.dataset.meal)); openView('plan', () => { state.selectedPlanId = plan.id; }); },
-  history: (el) => openView('today', () => { state.historyTarget = { planId: el.dataset.plan, slotId: el.dataset.slot }; state.showFeedback = true; }),
+  history: (el) => { location.hash = `record/${el.dataset.plan}/${el.dataset.slot}`; },
   // Recipes
   'open-recipe': (el) => { history.pushState(null, '', `#recipe-${el.dataset.meal}`); navigate('recipe', el.dataset.meal); if (el.dataset.version) { state.recipeVersion = el.dataset.version; render(true); } },
   'toggle-meal-form': () => { state.showMealForm = !state.showMealForm; render(); focusOn('meal-name'); },
@@ -1280,7 +1399,8 @@ const clicks = {
   'cancel-recipe': () => { state.editRecipe = false; render(); focusOn('edit-recipe'); },
   'future-leftovers': (el) => showDialog({ type: 'leftover-preference', mealId: el.dataset.meal, future: null, expectedRevision: state.revision }),
   // Shopping
-  unavailable: (el) => { const { shopping } = currentPlan(state); const group = groceryGroups(state).find((item) => item.id === el.dataset.item); const undo = group.lines.some((line) => shopping.unavailable.includes(line.id)); report(setShoppingItem(state, state.selectedPlanId, group.id, undo ? 'open' : 'unavailable'), undo ? `${group.name} is back on the list.` : `${group.name} marked unavailable. Affected dinners are listed above.`); },
+  unavailable: (el) => { const group = groceryGroups(state).find((item) => item.id === el.dataset.item); const undo = group.lines.some((line) => line.unavailable); report(setShoppingItem(state, state.selectedPlanId, group.id, undo ? 'open' : 'unavailable'), undo ? `${group.name} is back on the list.` : `${groupStatus(group.lines).startsWith('Partly') ? `The rest of ${group.name}` : group.name} marked unavailable. Affected dinners are listed above.`); },
+  'clear-unavailable': (el) => { if (report(clearUnavailable(state, state.selectedPlanId, el.dataset.item), 'Meals that use it can be offered again.')) focusOn('page-title'); },
   'confirm-shopping': () => showDialog({ type: 'shopping', planId: currentPlan(state).id, expectedRevision: state.revision }),
   'shopping-repair': () => { const [first] = affectedByUnavailable(state, state.selectedPlanId); openView('plan', null, `change-${first.slotId}`); },
   'change-from-shop': (el) => { const { plan, slot } = contextFrom(el); openDinner(plan, slot); },
@@ -1349,7 +1469,7 @@ if (typeof document !== 'undefined') {
   document.addEventListener('change', (event) => {
     const el = event.target;
     if (el.id === 'scenario') { applyScenario(el.value); return; }
-    if (el.id === 'sample-date') { if (!el.value) return; state.sampleDate = el.value; Object.assign(state, { todayChoice: null, historyTarget: null, recovery: null, showFeedback: false }); render(); return; }
+    if (el.id === 'sample-date') { if (!el.value) return; state.sampleDate = el.value; Object.assign(state, { todayChoice: null, historyTarget: null, recovery: null, showFeedback: false }); if (state.view === 'today') history.replaceState(null, '', '#today'); render(); return; }
     if (el.id === 'sample-actor') { state.actorId = el.value; state.access = state.members.some((member) => member.id === el.value); state.editing = null; render(); return; }
     if (el.matches('[data-capacity-control]')) {
       const result = changeCapacity(state, el.dataset.plan, el.dataset.slot, el.value, Number(el.dataset.revision));
@@ -1358,7 +1478,14 @@ if (typeof document !== 'undefined') {
       return;
     }
     if (el.matches('[data-pick], [name="future"]')) { try { updatePreview(); } catch (error) { document.querySelector('#dialog-error').textContent = error.message; } return; }
-    if (el.id === 'week-start') { if (el.validity.valid && el.value) { state.weekDraft.start = el.value; render(); } return; }
+    if (el.id === 'week-start') {
+      // Typing a date passes through other valid dates, so the input itself is never redrawn.
+      if (!el.validity.valid || !el.value) return;
+      state.weekDraft.start = el.value;
+      document.querySelector('#week-dates').textContent = `Seven dinners: ${weekLabel(el.value)}`;
+      document.querySelector('#week-nights').innerHTML = newWeekView(true);
+      return;
+    }
     if (el.dataset.night) { state.weekDraft.nights[el.dataset.night] = { ...draftNight(el.dataset.night), capacity: el.value }; return; }
     if (el.dataset.takeout) { state.weekDraft.nights[el.dataset.takeout] = { ...draftNight(el.dataset.takeout), takeout: el.checked }; render(); return; }
     if (el.name === 'kind' && el.form?.id === 'recovery-form') { state.recovery.kind = el.value; render(); return; }
@@ -1377,8 +1504,16 @@ if (typeof document !== 'undefined') {
   document.querySelector('#confirmation').addEventListener('close', () => { state.preview = null; });
   document.querySelector('#reset-demo').addEventListener('click', () => { document.querySelector('#scenario').value = 'week'; applyScenario('week'); });
   const views = ['today', 'plan', 'new-week', 'shop', 'recipes', 'household'];
-  const route = () => { const hash = location.hash.slice(1); return hash.startsWith('recipe-') ? ['recipe', hash.slice(7)] : [views.includes(hash) ? hash : 'plan']; };
-  window.addEventListener('hashchange', () => { const [view, recipeId] = route(); if (view === 'today') state.historyTarget = null; navigate(view, recipeId); });
-  [state.view, state.recipeId = null] = route();
+  // A dinner record has its own address, so Today always leaves it and Back returns to it.
+  const openRoute = () => {
+    const hash = location.hash.slice(1);
+    const [, planId, slotId] = hash.match(/^record\/([^/]+)\/([^/]+)$/) ?? [];
+    state.historyTarget = slotFor(state, planId, slotId)?.completed ? { planId, slotId } : null;
+    if (state.historyTarget) state.showFeedback = true;
+    if (hash.startsWith('recipe-')) return ['recipe', hash.slice(7)];
+    return [planId ? 'today' : views.includes(hash) ? hash : 'plan'];
+  };
+  window.addEventListener('hashchange', () => navigate(...openRoute()));
+  [state.view, state.recipeId = null] = openRoute();
   render();
 }

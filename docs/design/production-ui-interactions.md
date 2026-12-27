@@ -27,7 +27,9 @@ Open `docs/prototypes/production-ui/index.html` through the existing Vite develo
 - Only confirmed-compatible meals that fit the night are used. Name-only meals fit hands-on nights only.
 - The least-used fitting meals come first, and back-to-back repeats are avoided when another least-used meal fits. A meal marked as making an extra dinner reserves the first later hands-off, then quick-cook, then hands-on night.
 - Takeout is never added for the household.
-- With no diners, fewer than two ready meals, or a night nothing fits, the preview explains what to do and offers no partial week to save.
+- With no diners, fewer than two ready meals, a night nothing fits, or only one meal that fits all the cooking nights, the preview explains what to do and offers nothing to save. Repeats are fine when two or more meals fit.
+- Quick-cook fit and the reasons shown use the average hands-on time the household has recorded for that recipe version. Without a record they use the recipe's own time.
+- Typing a start date updates the nights below without redrawing the date field.
 - A draft over unfinished dinners in a confirmed week cannot be confirmed. It routes to that week. When there is more than one week, a draft can be discarded.
 - A household change after the preview rebuilds it before it can be saved.
 
@@ -41,15 +43,19 @@ The readiness column and phone action dock lead from reviewing the week to confi
 
 Confirmed-plan repair is a protected review. It lists the selected dinner and every required unfinished dependency change, then requires one confirmation. A source change must not leave a hands-off leftover target with an incompatible or unknown replacement. Completed dependent dinners block contradictory source changes until corrected first. A stale household revision cannot apply the preview.
 
-The household picks every dependent replacement. The default is a fitting dinner not already in the week; a repeat says which day it is planned, takeout is a separate choice, and shopping effects follow the picks. When nothing fits, the review stays unanswered until takeout is chosen or it is cancelled.
+The household picks every dependent replacement. The default is a fitting dinner not already in the week. When every fitting dinner would be a repeat, nothing is chosen until the person picks. A repeat says which day it is planned, takeout is a separate choice, and shopping effects follow the picks. When nothing fits, the review stays unanswered until takeout is chosen or it is cancelled.
 
 `Plans changed` opens recovery choices on Today: a stored simpler version, a swap that fits both dates, confirmed leftovers from the same week, another household meal, or takeout. Each appears only when it can be carried out, and each goes through the same review.
 
-When leftovers fail, one review asks for the replacement dinner and what to do next time: stop planning leftovers, or cook 1.5× or 2×. Neither is saved alone. Name-only meals, and meals that failed at 2×, can only stop. Amounts that cannot be scaled are marked for adjustment by hand.
+When leftovers fail, one review asks for the replacement dinner and what to do next time: stop planning leftovers, or cook 1.5× or 2×. Neither is saved alone. Choosing 1.5× or 2× lists each current and new amount before saving, and marks amounts to adjust by hand. Name-only meals, meals that failed at 2×, and meals no longer set to make an extra dinner can only stop. Choosing takeout for the same day asks the same optional reason as any other repair.
+
+Food that only moves to another date keeps its check or unavailable mark, and a swap adds and removes nothing. If a change would leave confirmed, already-bought fresh food unused or partly unused, the review names it and needs a tick before it can be confirmed. The prototype recognizes fresh food from ingredient words; production should use the stored perishable flag.
 
 ### More than one shopping trip
 
 Confirming a partial shop records it and leaves the list open. Further checks can be confirmed again, and earlier confirmations never change. Shop and Plan name the dinners using an unavailable ingredient, each with a direct change action.
+
+A combined row that is only partly checked says so in the list, the confirmation, and history. Marking it unavailable affects only the part not yet bought, and undo restores earlier checks. An unavailable ingredient stays excluded from replacements after its dinner changes, until it is bought or made available again in Shop. Different amounts of the same ingredient, including fractions, count as the same ingredient.
 
 ### Exploring meal choices
 
@@ -69,6 +75,8 @@ Confirm the week before trying a repair after shopping: in Shop, check an ingred
 
 `Start cooking` provides the observed start. `Dinner's ready` records completion; `Record dinner without timing` leaves elapsed time unknown. Feedback becomes available without opening itself. Individual acceptance and neutral absence/lack-of-hunger responses are distinct; refusal by an expected diner means the shared dinner was not accepted by everyone.
 
+A dinner opened from History has its own address, so Today always leaves it and Back returns to it. A dinner already recorded as takeout has no takeout correction.
+
 Leftover serving and takeout do not collect active cooking effort. A takeout correction keeps completion and the earlier raw record, removes false cooking evidence, and previews required unfinished leftover changes. Its reason can distinguish unforeseeable disruption from timing/effort/preparation or acceptance failure without changing the immediate recovery options.
 
 ## Household and recipe upkeep
@@ -79,7 +87,14 @@ Recipe editing covers name, times, servings, ingredients, method, and the slow-c
 
 ## Shared-state and difficult states
 
-The production integration must keep loading, pending, saved, failed, conflict, and revoked access explicit. Failure preserves the draft and offers retry. Conflict shows the household's saved version and the retained draft side by side by date and field (stacked on phone), and names who changed it. The person keeps the household's version or reapplies their change through a fresh review; cancelling that review keeps the draft. Revocation removes household content from the screen and explains the route back to authorized access. No automatic merge, offline editing, or persisted current-plan pointer is authorized.
+The production integration must keep loading, pending, saved, failed, conflict, and revoked access explicit. Failure preserves the draft and offers retry. Conflict shows the household's saved version and the retained draft side by side by date and field (stacked on phone), and names who changed it. If the week is edited again while the conflict is open, it shows the current saved value and says it changed again, without naming anyone. The person keeps the household's version or reapplies their change through a fresh review; cancelling that review keeps the draft. Revocation removes household content from the screen and explains the route back to authorized access. No automatic merge, offline editing, or persisted current-plan pointer is authorized.
+
+### Known limits
+
+- Confirmed leftovers can be reused only within the same week.
+- Suggestions for unfamiliar meals are not represented.
+- Removing a diner makes that person's restriction apply to the whole household.
+- Removing the last restriction does not confirm any meal.
 
 The prototype simulates these states. The state scenarios and model checks demonstrate selected constraints; they are not a replacement for the production adapters or complete domain behavior in the MVP.
 
@@ -91,7 +106,7 @@ The development-only direction contract is in `.impeccable/surfaces/docs-prototy
 
 ## Verification checkpoint and next gate
 
-`node scripts/check-production-ui.mjs` verifies week creation, chosen replacements, repeated shopping confirmations, conflict comparison, household and recipe upkeep, confirmed date/slot selection, repair grocery changes, retained shopping commitments, unknown and corrected feedback, dynamic readiness, source/leftover repair, stale-preview rejection without plan mutation, explicit-context correction, retained timing history, completed-dependent protection, and confirmed compatibility for replacements. `node --check docs/prototypes/production-ui/prototype.js` verifies syntax.
+`node scripts/check-production-ui.mjs` verifies week creation, chosen replacements, repeated shopping confirmations, conflict comparison, household and recipe upkeep, confirmed date/slot selection, repair grocery changes, retained shopping commitments, unknown and corrected feedback, dynamic readiness, source/leftover repair, stale-preview rejection without plan mutation, explicit-context correction, retained timing history, completed-dependent protection, and confirmed compatibility for replacements. It also covers the review fixes listed in the 27 December section of `production-ui-review.md`. `node --check docs/prototypes/production-ui/prototype.js` verifies syntax.
 
 The initial tiny-text findings were corrected. The final scoped Impeccable detector returned no findings; none were suppressed. Browser access was restored and the Vite preview restarted. Phone (390 × 844), desktop (1440 × 1000), and the user's original viewport (1280 × 720) were inspected, with captures under `.impeccable/review/`.
 

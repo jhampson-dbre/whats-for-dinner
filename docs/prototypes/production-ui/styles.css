@@ -226,7 +226,7 @@ dialog .actions { margin-top: 24px; }
 select:disabled { background: var(--color-ground); color: var(--color-secondary); }
 .week-start input { max-width: 260px; }
 .week-start p { margin: 10px 0 0; }
-.week-start + .alert { margin-top: 24px; }
+#week-nights > .alert { margin-top: 24px; }
 .source-lines { margin: 4px 0 0; padding: 0; list-style: none; font-size: .8rem; font-weight: 400; color: var(--color-secondary); }
 .grocery-list { margin: 0; padding: 0; list-style: none; }
 .grocery-row.unavailable .item-name { color: var(--color-warning); }
@@ -235,7 +235,9 @@ select:disabled { background: var(--color-ground); color: var(--color-secondary)
 .shopping-history h3 { margin-top: 20px; }
 summary { min-height: 28px; color: var(--color-cobalt); font-weight: 600; }
 .alert .list li { padding: 10px 0; align-items: center; border-color: #70500c40; }
-.alert .list small { color: inherit; }
+.alert .list small, .alert .changes small { color: inherit; }
+dialog .alert { margin: 24px 0 0; }
+dialog .alert h3 { margin-top: 0; }
 .alert .list + .button { margin-top: 12px; }
 .alert .secondary, .alert .check-label { color: var(--color-ink); }
 .recovery fieldset { margin: 16px 0; }
