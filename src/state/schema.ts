@@ -45,6 +45,12 @@ const planSchema = z.object({
   id, slots: z.array(planSlotSchema).max(31), confirmed: z.boolean().optional(), variants: z.array(planVariantSchema).max(100).optional(), scoreReasons: z.array(text).max(50).optional(), shopping: shoppingSchema.optional(), repairRevisions: z.array(repairRevisionSchema).max(100).optional(),
 }).strict()
 const v3PlanSchema = planSchema.extend({ shopping: v3ShoppingSchema.optional() })
+const shoppingItemIds = z.array(shoppingItemId).max(1_000)
+/** One confirmation: how the list stood then. Items keep their text, so their ids are enough. */
+const shoppingTripSchema = z.object({ id, confirmedAt: timestamp, incompleteMealIds: z.array(id).max(500), checkedItemIds: shoppingItemIds, unavailableItemIds: shoppingItemIds, uncheckedItemIds: shoppingItemIds }).strict()
+/** The list stays open and each confirmation is a trip. Only a list confirmed before trips existed has its own `confirmedAt`. */
+const v4ShoppingSchema = v3ShoppingSchema.extend({ confirmedAt: timestamp.optional(), trips: z.array(shoppingTripSchema).max(100).optional() })
+const v4PlanSchema = planSchema.extend({ shopping: v4ShoppingSchema.optional() })
 const leftoverLotSchema = z.object({
   id, sourcePlanId: id.optional(), sourceSlotId: id.optional(), sourceMealId: id.optional(), dinnerCoverage: z.enum(['none', 'some', 'one', 'more-than-one']).optional(), active: z.boolean().optional(),
 }).strict()
@@ -66,7 +72,7 @@ function duplicateIds(ctx: z.RefinementCtx, values: { id: string; path: (string 
   })
 }
 
-const appStateSchema = (schemaVersion: 1 | 2 | 3 | 4, recipe = recipeSchema, plan = planSchema, outcome = outcomeSchema, scheduleException = scheduleExceptionSchema) => z.object({
+const appStateSchema = <P extends typeof planSchema | typeof v4PlanSchema = typeof planSchema>(schemaVersion: 1 | 2 | 3 | 4, recipe = recipeSchema, plan: P = planSchema as P, outcome = outcomeSchema, scheduleException = scheduleExceptionSchema) => z.object({
   schemaVersion: z.literal(schemaVersion),
   household: z.object({ diners: z.array(dinerSchema).max(20), hardRestrictions: z.array(restrictionSchema).max(50), scheduleExceptions: z.array(scheduleException).max(100) }).strict(),
   meals: z.array(mealSchema).max(500), recipes: z.array(recipe).max(1_000), plans: z.array(plan).max(100), leftoverLots: z.array(leftoverLotSchema).max(500), outcomes: z.array(outcome).max(2_000),
@@ -130,6 +136,15 @@ const appStateSchema = (schemaVersion: 1 | 2 | 3 | 4, recipe = recipeSchema, pla
       sourceSlotIds.forEach((ref, refIndex) => requireReference(plan.slots.some((slot) => slot.id === ref), ['plans', planIndex, 'shopping', 'items', itemIndex, 'sourceSlotIds', refIndex], 'plan-local slot'))
     }
   }))
+  state.plans.forEach((plan, planIndex) => {
+    const items = new Set(plan.shopping?.items.map((item) => item.id))
+    const trips = (plan.shopping as z.infer<typeof v4ShoppingSchema> | undefined)?.trips ?? []
+    duplicateIds(ctx, trips.map((trip, tripIndex) => ({ id: trip.id, path: ['plans', planIndex, 'shopping', 'trips', tripIndex] })))
+    trips.forEach((trip, tripIndex) => {
+      trip.incompleteMealIds.forEach((ref) => requireReference(meals.has(ref), ['plans', planIndex, 'shopping', 'trips', tripIndex, 'incompleteMealIds'], 'meal'))
+      for (const ref of [...trip.checkedItemIds, ...trip.unavailableItemIds, ...trip.uncheckedItemIds]) requireReference(items.has(ref), ['plans', planIndex, 'shopping', 'trips', tripIndex], 'shopping item')
+    })
+  })
   state.plans.forEach((plan, planIndex) => plan.shopping?.skippedIncompleteMealIds.forEach((ref, refIndex) => requireReference(meals.has(ref), ['plans', planIndex, 'shopping', 'skippedIncompleteMealIds', refIndex], 'meal')))
   state.plans.forEach((plan, planIndex) => plan.variants?.forEach((variant, variantIndex) => {
     if (variant.mealId) requireReference(meals.has(variant.mealId), ['plans', planIndex, 'variants', variantIndex, 'mealId'], 'meal')
@@ -175,5 +190,6 @@ export const appStateV2Schema = appStateSchema(2)
 export type AppStateV2 = z.infer<typeof appStateV2Schema>
 export const appStateV3Schema = appStateSchema(3, v3RecipeSchema, v3PlanSchema, v3OutcomeSchema)
 export type AppStateV3 = z.infer<typeof appStateV3Schema>
-export const appStateV4Schema = appStateSchema(4, v4RecipeSchema, v3PlanSchema, v3OutcomeSchema, v4ScheduleExceptionSchema)
-export type AppStateV4 = Omit<AppStateV3, 'schemaVersion' | 'household' | 'recipes'> & { schemaVersion: 4; household: Omit<AppStateV3['household'], 'scheduleExceptions'> & { scheduleExceptions: Array<AppStateV3['household']['scheduleExceptions'][number] & { handsOff?: true }> }; recipes: Array<AppStateV3['recipes'][number] & { handsOffSlowCooker?: true }> }
+export const appStateV4Schema = appStateSchema(4, v4RecipeSchema, v4PlanSchema, v3OutcomeSchema, v4ScheduleExceptionSchema)
+type PlanV4 = Omit<AppStateV3['plans'][number], 'shopping'> & { shopping?: z.infer<typeof v4ShoppingSchema> }
+export type AppStateV4 = Omit<AppStateV3, 'schemaVersion' | 'household' | 'recipes' | 'plans'> & { schemaVersion: 4; plans: PlanV4[]; household: Omit<AppStateV3['household'], 'scheduleExceptions'> & { scheduleExceptions: Array<AppStateV3['household']['scheduleExceptions'][number] & { handsOff?: true }> }; recipes: Array<AppStateV3['recipes'][number] & { handsOffSlowCooker?: true }> }

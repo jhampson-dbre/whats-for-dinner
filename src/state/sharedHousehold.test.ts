@@ -9,6 +9,7 @@ const householdId = '31a95af5-89dc-4858-9546-5c039852f63a'
 /** Revisioned stand-in for /api/records: pinned pages, compare-and-set, and idempotent replay. */
 function fakeServer(initial: AppStateV4 = createEmptyAppState()) {
   const rows = toRecords(initial)
+  const people = new Map<string, string>()
   const requests = new Map<string, { body: string; revision: number }>()
   const posts: Array<{ expectedRevision: number; idempotencyKey: string; changes: RecordChange[] }> = []
   const gets: URL[] = []
@@ -16,8 +17,11 @@ function fakeServer(initial: AppStateV4 = createEmptyAppState()) {
     revision: 0, posts, gets, pageSize: 100,
     /** Runs in place of, or before, the next matching request. */
     next: undefined as undefined | ((method: string, apply: () => Response) => Response | Promise<Response>),
-    write(change: (state: AppStateV4) => AppStateV4) {
-      for (const row of changedRecords(rows, toRecords(change(fromRecords([...rows.values()]))))) rows.set(`${row.kind}:${row.id}`, row)
+    write(change: (state: AppStateV4) => AppStateV4, name?: string) {
+      for (const row of changedRecords(rows, toRecords(change(fromRecords([...rows.values()]))))) {
+        rows.set(`${row.kind}:${row.id}`, row)
+        if (name) people.set(`${row.kind}:${row.id}`, name)
+      }
       server.revision += 1
     },
     state: () => fromRecords([...rows.values()]),
@@ -30,7 +34,7 @@ function fakeServer(initial: AppStateV4 = createEmptyAppState()) {
           const revision = url.searchParams.get('revision')
           if (revision !== null && Number(revision) !== server.revision) return Response.json({}, { status: 409 })
           const after = Number(url.searchParams.get('after') ?? 0)
-          const matching = [...rows.values()].map((row, index) => ({ ...row, seq: index + 1 })).filter((row) => row.kind === url.searchParams.get('kind') && row.seq > after)
+          const matching = [...rows.values()].map((row, index) => ({ ...row, seq: index + 1, changedBy: people.has(`${row.kind}:${row.id}`) ? { name: people.get(`${row.kind}:${row.id}`), self: false } : null })).filter((row) => row.kind === url.searchParams.get('kind') && row.seq > after)
           const records = matching.slice(0, server.pageSize)
           return Response.json({ revision: server.revision, records, nextCursor: matching.length > records.length ? records.at(-1)!.seq : null })
         }
@@ -369,14 +373,32 @@ describe('shared household state', () => {
     expect(server.state().household.hardRestrictions).toHaveLength(1)
   })
 
-  it('gives shopping items ids the records API accepts', async () => {
+  it('saves a shopping list longer than one write before the trip that refers to it', async () => {
     const initial = withMeal(createEmptyAppState(), 'soup')
     initial.plans.push({ id: 'plan', confirmed: true, slots: [{ id: 'slot', date: '2026-08-17', mealId: 'soup' }] })
     const server = fakeServer(initial)
     const store = await open(server)
-    edit(store, (state) => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, shopping: { confirmedAt: '2026-08-17T12:00:00.000Z', partial: false, skippedIncompleteMealIds: [], items: [{ id: 'slot:0', label: 'Beans', sourceLines: ['Beans'], sourceSlotIds: ['slot'], mealIds: ['soup'], perishable: false, availability: 'available' as const }] } })) }))
+    const items = Array.from({ length: 150 }, (_, index) => ({ id: `item${index}`, label: `Item ${index}`, sourceLines: [`Item ${index}`], sourceSlotIds: ['slot'], mealIds: ['soup'], perishable: false, availability: 'skipped' as const }))
+    const trip = { id: 'trip', confirmedAt: '2026-08-17T12:00:00.000Z', incompleteMealIds: [], checkedItemIds: [], unavailableItemIds: [], uncheckedItemIds: items.map((item) => item.id) }
+    expect(edit(store, (state) => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, shopping: { partial: false, skippedIncompleteMealIds: [], items, trips: [trip] } })) }))).toEqual({ accepted: true })
     await settled(store)
-    expect(server.posts[0].changes.find((change) => change.kind === 'shopping-item')).toMatchObject({ id: 'slot_0', value: { id: 'slot_0' } })
+    expect(server.posts.map((post) => post.changes.length)).toEqual([100, 52])
+    expect(server.posts[0].changes[0]).toMatchObject({ kind: 'plan' })
+    expect(server.posts[1].changes.at(-1)).toMatchObject({ kind: 'shopping-trip' })
     expect(store.getSnapshot().state).toEqual(server.state())
+  })
+
+  it('names whoever changed the same thing, and otherwise whoever changed anything', async () => {
+    const server = fakeServer(withMeal(withMeal(createEmptyAppState(), 'soup'), 'stew'))
+    const conflictAfter = async (...changes: Array<[string, string]>) => {
+      const store = await open(server)
+      for (const [name, id] of changes) server.write((state) => withMeal(state, id, `${id} by ${name} ${server.revision}`), name)
+      edit(store, (state) => withMeal(state, 'soup', 'Mine'))
+      await settled(store)
+      expect(store.getSnapshot().save).toBe('conflict')
+      return store.getSnapshot().changedBy?.map((person) => person.name)
+    }
+    expect(await conflictAfter(['Robin', 'soup'], ['Alex', 'stew'])).toEqual(['Robin'])
+    expect(await conflictAfter(['Alex', 'stew'])).toEqual(['Alex'])
   })
 })

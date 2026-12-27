@@ -9,6 +9,7 @@ vi.mock('@supabase/supabase-js', () => ({ createClient }))
 
 import handler from '../api/records'
 import App from '../src/App'
+import { confirmTrip, setAvailability, shoppingHistory, shoppingList } from '../src/domain/shoppingList'
 import type { AppStateV4 } from '../src/state/schema'
 import { createSharedHousehold } from '../src/state/sharedHousehold'
 
@@ -29,7 +30,7 @@ describe('shared household across the app, API, and database', () => {
     vi.stubEnv('SUPABASE_SECRET_KEY', 'server-only-key')
     db = new PGlite()
     await db.exec('create role anon; create role authenticated; create role service_role; create schema auth; create table auth.users (id uuid primary key)')
-    for (const name of ['20260927000000_household_access.sql', '20260927000001_household_records.sql']) await db.exec(await readFile(resolve('supabase/migrations', name), 'utf8'))
+    for (const name of ['20260927000000_household_access.sql', '20260927000001_household_records.sql', '20260927000002_household_backup.sql', '20261227000000_tablet_codes.sql', '20261227000001_shopping_trips.sql']) await db.exec(await readFile(resolve('supabase/migrations', name), 'utf8'))
     await db.query('insert into public.households(id) values ($1)', [householdId])
     for (const [role, id] of Object.entries(users)) {
       await db.query('insert into auth.users(id) values ($1)', [id])
@@ -190,6 +191,7 @@ describe('shared household across the app, API, and database', () => {
     await edit(member, (state) => ({ ...state, meals: state.meals.map((meal) => meal.id === 'soup' ? { ...meal, name: 'lentil soup' } : meal) }))
     fireEvent.change(screen.getByLabelText('Meal name soup'), { target: { value: 'tomato soup' } })
     expect(await screen.findByRole('alert', undefined, slow)).toHaveTextContent('Meal: tomato soup')
+    expect(screen.getByRole('alert')).toHaveTextContent('member@example.com changed your household first')
     expect(screen.getByLabelText('Meal name lentil soup')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Use the household’s version' }))
     await saved()
@@ -197,6 +199,27 @@ describe('shared household across the app, API, and database', () => {
     await db.query('delete from public.household_memberships where household_id = $1 and user_id = $2', [householdId, users.member])
     await member.refresh()
     expect(member.getSnapshot()).toMatchObject({ access: 'revoked', state: undefined })
+  }, 90_000)
+
+  it('keeps shopping open across trips for everyone, including a list confirmed the older way', async () => {
+    const member = await join()
+    await edit(member, week)
+    const row = (state: AppStateV4, label: string) => shoppingList(state, 'plan').rows.find((item) => item.label === label)!
+    const mark = (label: string, availability: 'available' | 'skipped' | 'unavailable') => (state: AppStateV4) => setAvailability(state, 'plan', row(state, label).id, availability)
+    expect(await edit(member, mark('1 cup soup base', 'available'))).toBe('saved')
+    expect(await edit(member, (state) => confirmTrip(state, 'plan', '2026-08-16T10:00:00.000Z'))).toBe('saved')
+    expect(await edit(member, mark('soup garnish', 'unavailable'))).toBe('saved')
+    expect(await edit(member, (state) => confirmTrip(state, 'plan', '2026-08-18T10:00:00.000Z'))).toBe('saved')
+    const state = (await join()).getSnapshot().state!
+    expect(shoppingHistory(state, 'plan').map((trip) => trip.rows.filter((item) => item.status !== 'open').map((item) => [item.label, item.status]))).toEqual([
+      [['1 cup soup base', 'checked']], [['1 cup soup base', 'checked'], ['soup garnish', 'unavailable']],
+    ])
+
+    const older = { confirmedAt: '2026-08-16T10:00:00.000Z', partial: false, skippedIncompleteMealIds: [], items: [{ id: 'old_0', label: '1 cup chili base', sourceLines: ['1 cup chili base'], sourceSlotIds: ['old-one'], mealIds: ['chili'], perishable: false, availability: 'available' as const }] }
+    expect(await edit(member, (current) => ({ ...current, plans: [...current.plans, { id: 'older', confirmed: true, slots: [{ id: 'old-one', date: '2026-08-10', mealId: 'chili', recipeId: 'chili-recipe' }], shopping: older }] }))).toBe('saved')
+    expect(await edit(member, (current) => setAvailability(current, 'older', shoppingList(current, 'older').rows[0].id, 'skipped'))).toBe('saved')
+    const [first] = shoppingHistory((await join()).getSnapshot().state!, 'older')
+    expect(first).toMatchObject({ confirmedAt: older.confirmedAt, rows: [{ label: '1 cup chili base', status: 'checked' }] })
   }, 90_000)
 
   it('returns a repair’s reason exactly as it was saved', async () => {

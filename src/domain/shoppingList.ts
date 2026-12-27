@@ -1,0 +1,191 @@
+import type { AppStateV4 } from '../state/schema'
+import { buildGroceryList, combinedLabel, normalizedIngredientLine } from './grocery'
+
+type Plan = AppStateV4['plans'][number]
+type Slot = Plan['slots'][number]
+type Shopping = NonNullable<Plan['shopping']>
+type Item = Shopping['items'][number] & { id: string }
+type Trip = NonNullable<Shopping['trips']>[number]
+type Availability = Item['availability']
+
+export type RowStatus = 'open' | 'checked' | 'partly-checked' | 'unavailable' | 'rest-unavailable'
+/** What one dinner needs of one ingredient. */
+export type ShoppingLine = { slotId: string; mealId: string; label: string; checked: boolean; unavailable: boolean }
+export type ShoppingRow = { id: string; label: string; status: RowStatus; perishable: boolean; adjustByHand: boolean; lines: ShoppingLine[] }
+export type TripRecord = { id: string; confirmedAt: string; incompleteMeals: string[]; rows: Array<{ label: string; status: RowStatus; meals: string[] }> }
+type Need = { key: string; slotId: string; mealId: string; label: string; sourceLines: string[]; item?: Item }
+
+const findPlan = (state: AppStateV4, planId: string) => state.plans.find((plan) => plan.id === planId && plan.confirmed)
+const keyOf = (item: { sourceLines: string[] }) => normalizedIngredientLine(item.sourceLines[0] ?? '')
+/** Lists saved in one browser before items had ids still need something stable to refer to. */
+const itemsOf = (plan?: Plan): Item[] => plan?.shopping?.items.map((item, index) => ({ ...item, id: item.id ?? `saved_${index}` })) ?? []
+const covers = (item: Shopping['items'][number], slot: { id: string; mealId?: string }, line: string) => item.sourceSlotIds
+  ? item.sourceSlotIds.some((id, index) => id === slot.id && item.sourceLines[index] === line)
+  : item.sourceLines.includes(line) && Boolean(slot.mealId && item.mealIds.includes(slot.mealId))
+const unavailableKeys = (items: Shopping['items']) => new Set(items.filter((item) => item.availability === 'unavailable').flatMap((item) => item.sourceLines.map(normalizedIngredientLine)))
+
+/** Every ingredient each dinner in the week needs, with the saved item that says how it stands. */
+function needs(state: AppStateV4, plan: Plan): Need[] {
+  const items = itemsOf(plan)
+  return plan.slots.flatMap((slot) => {
+    const alone = { ...state, plans: state.plans.map((other) => other.id === plan.id ? { ...plan, slots: [slot] } : other) }
+    return buildGroceryList(alone, plan.id).items.map(({ label, sourceLines }) => {
+      // An item bought for this one need is only enough while the need is for the same amount.
+      const item = items.filter((candidate) => sourceLines.every((line) => covers(candidate, slot, line))
+        && (candidate.sourceLines.length !== sourceLines.length || candidate.label === label || candidate.availability === 'unavailable')).at(-1)
+      return { key: normalizedIngredientLine(sourceLines[0]), slotId: slot.id, mealId: slot.mealId!, label, sourceLines, item }
+    })
+  })
+}
+
+function statusOf(lines: Array<{ checked: boolean; unavailable: boolean }>): RowStatus {
+  const checked = lines.filter((line) => line.checked).length
+  if (checked === lines.length) return 'checked'
+  if (lines.some((line) => line.unavailable)) return checked ? 'rest-unavailable' : 'unavailable'
+  return checked ? 'partly-checked' : 'open'
+}
+
+function rowsWithNeeds(state: AppStateV4, plan: Plan) {
+  const all = needs(state, plan)
+  const unavailable = unavailableKeys(plan.shopping?.items ?? [])
+  return buildGroceryList(state, plan.id).items.map((grocery) => {
+    const key = normalizedIngredientLine(grocery.sourceLines[0])
+    const matching = all.filter((need) => need.key === key && grocery.sourceSlotIds.includes(need.slotId))
+    const lines = matching.map((need) => {
+      const checked = need.item?.availability === 'available'
+      return { slotId: need.slotId, mealId: need.mealId, label: need.label, checked, unavailable: !checked && unavailable.has(key) }
+    })
+    const row: ShoppingRow = {
+      id: grocery.id, label: grocery.label, status: statusOf(lines), lines, adjustByHand: grocery.manualQuantityAdjustment === true,
+      perishable: matching.some((need) => need.item?.availability === 'available' && need.item.perishable),
+    }
+    return { row, needs: matching }
+  })
+}
+
+const asTrip = (id: string, confirmedAt: string, incompleteMealIds: string[], items: Item[]): Trip => {
+  const ids = (availability: Availability) => items.filter((item) => item.availability === availability).map((item) => item.id)
+  return { id, confirmedAt, incompleteMealIds, checkedItemIds: ids('available'), unavailableItemIds: ids('unavailable'), uncheckedItemIds: ids('skipped') }
+}
+
+/** Confirmations so far. A list confirmed before trips existed is itself its first trip. */
+function tripsOf(plan: Plan | undefined, newId: () => string = () => 'first'): Trip[] {
+  const shopping = plan?.shopping
+  if (!shopping) return []
+  if (shopping.trips?.length || !shopping.confirmedAt) return shopping.trips ?? []
+  return [asTrip(newId(), shopping.confirmedAt, shopping.skippedIncompleteMealIds, itemsOf(plan))]
+}
+
+/** Saves a changed list. Past confirmations are kept as they were. */
+function withItems(state: AppStateV4, plan: Plan, items: Item[], trip?: Trip): AppStateV4 {
+  const trips = [...tripsOf(plan, () => crypto.randomUUID()), ...(trip ? [trip] : [])]
+  const shopping: Shopping = { ...(plan.shopping ?? { partial: false, skippedIncompleteMealIds: [] }), items, ...(trips.length && { trips }) }
+  return { ...state, plans: state.plans.map((other) => other.id === plan.id ? { ...plan, shopping } : other) }
+}
+
+const newItem = (need: Need, availability: Availability): Item => ({
+  id: crypto.randomUUID(), label: need.label, sourceLines: need.sourceLines, sourceSlotIds: need.sourceLines.map(() => need.slotId), mealIds: [need.mealId], perishable: false, availability,
+})
+
+export function shoppingList(state: AppStateV4, planId: string): { rows: ShoppingRow[]; incompleteSlotIds: string[]; changedSinceTrip: boolean } {
+  const plan = findPlan(state, planId)
+  if (!plan) return { rows: [], incompleteSlotIds: [], changedSinceTrip: false }
+  const { incompleteMeals } = buildGroceryList(state, planId)
+  const all = needs(state, plan)
+  const last = tripsOf(plan).at(-1)
+  const now = (trip: Trip) => JSON.stringify([trip.checkedItemIds, trip.unavailableItemIds, trip.uncheckedItemIds].map((ids) => [...ids].sort()))
+  const current = [...new Map(all.flatMap(({ item }) => item ? [[item.id, item]] : [])).values()]
+  return {
+    rows: rowsWithNeeds(state, plan).map(({ row }) => row),
+    incompleteSlotIds: plan.slots.filter((slot) => !slot.dinnerReadyAt && !slot.leftoverFromSlotId && !slot.leftoverLotIds?.length && incompleteMeals.some((meal) => meal.mealId === slot.mealId)).map((slot) => slot.id),
+    changedSinceTrip: Boolean(last) && (all.some((need) => !need.item) || now(last!) !== now(asTrip('', '', [], current))),
+  }
+}
+
+/**
+ * Checks, unchecks, or marks unavailable one row of the list, or one item from `stillUnavailable`.
+ * What is already checked stays checked when the rest is marked unavailable, and when that mark is undone.
+ */
+export function setAvailability(state: AppStateV4, planId: string, id: string, availability: Availability): AppStateV4 {
+  const plan = findPlan(state, planId)
+  if (!plan) return state
+  const items = itemsOf(plan)
+  const found = rowsWithNeeds(state, plan).find(({ row }) => row.id === id)
+  const key = found?.needs[0]?.key ?? items.filter((item) => item.id === id).map(keyOf)[0]
+  if (key === undefined) return state
+  const marked = items.filter((item) => item.availability === 'unavailable' && item.sourceLines.some((line) => normalizedIngredientLine(line) === key)).map((item) => item.id)
+  const wanted = (found?.needs ?? []).filter((need) => availability === 'available' || (need.item?.availability !== 'available') || (availability === 'skipped' && !marked.length))
+  const changed = new Map<string, Availability>(availability === 'unavailable' ? [] : marked.map((itemId) => [itemId, 'skipped']))
+  const added: Item[] = []
+  for (const need of wanted) {
+    if (need.item && (availability !== 'available' || need.item.sourceLines.length !== need.sourceLines.length || need.item.label === need.label)) changed.set(need.item.id, availability)
+    else if (availability !== 'skipped') added.push(newItem(need, availability))
+  }
+  return withItems(state, plan, [...items.map((item) => changed.has(item.id) ? { ...item, availability: changed.get(item.id)! } : item), ...added])
+}
+
+/** Bought items that spoil are pointed out before a change to their dinner is confirmed. */
+export function setPerishable(state: AppStateV4, planId: string, rowId: string, perishable: boolean): AppStateV4 {
+  const plan = findPlan(state, planId)
+  const found = plan && rowsWithNeeds(state, plan).find(({ row }) => row.id === rowId)
+  if (!found) return state
+  const ids = new Set(found.needs.flatMap(({ item }) => item?.availability === 'available' ? [item.id] : []))
+  return withItems(state, plan, itemsOf(plan).map((item) => ids.has(item.id) ? { ...item, perishable } : item))
+}
+
+/** Records how the whole list stands now. The list stays open for the next trip. */
+export function confirmTrip(state: AppStateV4, planId: string, confirmedAt: string): AppStateV4 {
+  const plan = findPlan(state, planId)
+  if (!plan) return state
+  const unavailable = unavailableKeys(plan.shopping?.items ?? [])
+  const added: Item[] = []
+  const listed = new Map(needs(state, plan).map((need) => {
+    const item = need.item ?? newItem(need, unavailable.has(need.key) ? 'unavailable' : 'skipped')
+    if (!need.item) added.push(item)
+    return [item.id, item]
+  }))
+  const incomplete = buildGroceryList(state, planId).incompleteMeals.map((meal) => meal.mealId)
+  return withItems(state, plan, [...itemsOf(plan), ...added], asTrip(crypto.randomUUID(), confirmedAt, incomplete, [...listed.values()]))
+}
+
+export function shoppingHistory(state: AppStateV4, planId: string): TripRecord[] {
+  const plan = findPlan(state, planId)
+  const items = new Map(itemsOf(plan).map((item) => [item.id, item]))
+  const mealName = (id: string) => state.meals.find((meal) => meal.id === id)?.name ?? 'Meal'
+  return tripsOf(plan).map((trip) => {
+    const groups = new Map<string, Array<{ item: Item; checked: boolean; unavailable: boolean }>>()
+    // In list order, whatever each item's state was then.
+    const checked = new Set(trip.checkedItemIds), unavailable = new Set(trip.unavailableItemIds), listed = new Set([...checked, ...unavailable, ...trip.uncheckedItemIds])
+    for (const [id, item] of items) if (listed.has(id)) groups.set(keyOf(item), [...(groups.get(keyOf(item)) ?? []), { item, checked: checked.has(id), unavailable: unavailable.has(id) }])
+    return {
+      id: trip.id, confirmedAt: trip.confirmedAt, incompleteMeals: trip.incompleteMealIds.map(mealName),
+      rows: [...groups.values()].map((group) => ({ label: combinedLabel(group.map(({ item }) => item.label)), status: statusOf(group), meals: [...new Set(group.flatMap(({ item }) => item.mealIds.map(mealName)))] })),
+    }
+  })
+}
+
+/** Whether this dinner needs something marked unavailable that has not already been bought for it. */
+export function waitsOnIngredient(plan: Plan, slot: Slot, recipe?: { ingredients?: string[] }): boolean {
+  const items = plan.shopping?.items ?? []
+  const unavailable = unavailableKeys(items)
+  return recipe?.ingredients?.some((line) => unavailable.has(normalizedIngredientLine(line)) && !items.some((item) => item.availability === 'available' && covers(item, slot, line))) ?? false
+}
+
+export function dinnersMissingIngredients(state: AppStateV4, planId: string): Array<{ slotId: string; ingredients: string[] }> {
+  const plan = findPlan(state, planId)
+  if (!plan) return []
+  const lines = rowsWithNeeds(state, plan).flatMap(({ row }) => row.lines.filter((line) => line.unavailable))
+  return plan.slots.filter((slot) => !slot.dinnerReadyAt).flatMap((slot) => {
+    const ingredients = [...new Set(lines.filter((line) => line.slotId === slot.id).map((line) => line.label))]
+    return ingredients.length ? [{ slotId: slot.id, ingredients }] : []
+  })
+}
+
+/** Unavailable marks that no dinner is waiting on any more. They still keep meals from being offered this week. */
+export function stillUnavailable(state: AppStateV4, planId: string): Array<{ id: string; label: string }> {
+  const plan = findPlan(state, planId)
+  if (!plan) return []
+  const waiting = new Set(rowsWithNeeds(state, plan).filter(({ row }) => row.lines.some((line) => line.unavailable)).flatMap(({ needs: [need] }) => need.key))
+  const marks = itemsOf(plan).filter((item) => item.availability === 'unavailable' && !item.sourceLines.some((line) => waiting.has(normalizedIngredientLine(line))))
+  return [...new Map(marks.map((item) => [keyOf(item), { id: item.id, label: item.label }])).values()]
+}

@@ -1,5 +1,5 @@
 import type { AppStateV4 } from './schema'
-import { canSave, changedRecords, fromRecords, nextBatch, recordKey, recordKinds, toRecords, validSharedState, withRecordIds, type RecordChange, type RecordKind } from './records'
+import { canSave, changedRecords, fromRecords, nextBatch, recordKey, recordKinds, toRecords, validSharedState, type RecordChange, type RecordKind } from './records'
 
 /** What sign-in supplies. */
 export type HouseholdSession = {
@@ -31,6 +31,8 @@ export type SharedSnapshot = {
    * While `refreshFailed` is set it may be out of date, or still `base` if that version never loaded.
    */
   base?: AppStateV4
+  /** During a conflict, who last changed what this change also touched, or else anything. Empty when they have left. */
+  changedBy?: ChangedBy[]
   /** Changes when `state` was replaced from the server. Previews and form controls built earlier are stale. */
   serverVersion: number
   refreshFailed: boolean
@@ -39,8 +41,9 @@ export type SharedSnapshot = {
 export type CommitResult = { accepted: true } | { accepted: false; reason: 'stale' | 'blocked' | 'invalid' | 'removal' | 'too-large' }
 export type SharedHousehold = ReturnType<typeof createSharedHousehold>
 
-type Row = RecordChange & { seq: number }
-type Loaded = { status: 200; revision: number; records: Map<string, RecordChange>; state: AppStateV4 } | { status: number; records?: undefined }
+export type ChangedBy = { name: string; self: boolean }
+type Row = RecordChange & { seq: number; changedBy?: ChangedBy | null }
+type Loaded = { status: 200; revision: number; records: Map<string, RecordChange>; changedBy: Map<string, ChangedBy>; state: AppStateV4 } | { status: number; records?: undefined }
 
 const unreachable = 0
 const timeoutMs = 30_000
@@ -64,11 +67,11 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
     epoch += 1
     records = new Map()
     inFlight = undefined
-    publish({ access: 'revoked', save: 'saved', state: undefined, draft: undefined, base: undefined, revision: undefined, refreshFailed: false })
+    publish({ access: 'revoked', save: 'saved', state: undefined, draft: undefined, base: undefined, changedBy: undefined, revision: undefined, refreshFailed: false })
   }
   const showHousehold = (loaded: Extract<Loaded, { status: 200; revision: number }>, next: Partial<SharedSnapshot> = {}) => {
     records = loaded.records
-    publish({ access: 'ready', save: 'saved', state: loaded.state, revision: loaded.revision, draft: undefined, base: undefined, serverVersion: snapshot.serverVersion + 1, refreshFailed: false, ...next })
+    publish({ access: 'ready', save: 'saved', state: loaded.state, revision: loaded.revision, draft: undefined, base: undefined, changedBy: undefined, serverVersion: snapshot.serverVersion + 1, refreshFailed: false, ...next })
   }
 
   const request = async (path: string, body?: string, renewed = false): Promise<{ status: number; body?: Record<string, unknown> }> => {
@@ -113,12 +116,23 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
       if (status !== 200) continue
       try {
         const plain = rows.sort((a, b) => a.seq - b.seq).map(({ kind, id, planId, position, value }): RecordChange => ({ kind, id, ...(planId != null && { planId, position }), value }))
-        return { status: 200, revision, records: new Map(plain.map((row) => [recordKey(row), row])), state: fromRecords(plain) }
+        const changedBy = new Map(rows.flatMap((row) => row.changedBy ? [[recordKey(row), row.changedBy] as const] : []))
+        return { status: 200, revision, changedBy, records: new Map(plain.map((row) => [recordKey(row), row])), state: fromRecords(plain) }
       } catch {
         return { status: unreachable }
       }
     }
     return { status }
+  }
+
+  /** Everything an open conflict shows: the change and its base, beside who made the household's version. */
+  const conflictWith = (loaded: Extract<Loaded, { status: 200; revision: number }>, base: AppStateV4): Partial<SharedSnapshot> => {
+    const before = toRecords(base)
+    const mine = new Set(snapshot.draft && changedRecords(before, toRecords(snapshot.draft)).map(recordKey))
+    const theirs = changedRecords(before, loaded.records).map(recordKey)
+    const shared = theirs.filter((key) => mine.has(key))
+    const people = (shared.length ? shared : theirs).flatMap((key) => loaded.changedBy.get(key) ?? [])
+    return { save: 'conflict', draft: snapshot.draft, base, changedBy: [...new Map(people.map((person) => [person.name, person])).values()] }
   }
 
   const openConflict = async () => {
@@ -129,7 +143,7 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
     if (!loaded.records) { publish({ save: 'conflict', state: base, base, serverVersion: snapshot.serverVersion + 1, refreshFailed: true }); return }
     // The server also answers 409 for a few history rules. Nobody else saved, so retrying cannot help.
     if (loaded.revision === revision) publish({ save: 'rejected' })
-    else showHousehold(loaded, { save: 'conflict', draft: snapshot.draft, base })
+    else showHousehold(loaded, conflictWith(loaded, base))
   }
 
   const send = async () => {
@@ -175,7 +189,7 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
       publish(snapshot.access === 'ready' ? { refreshFailed: true } : { access: loaded.status === 401 ? 'signed-out' : 'load-failed' })
       return false
     }
-    showHousehold(loaded, snapshot.save === 'conflict' ? { save: 'conflict', draft: snapshot.draft, base: snapshot.base } : {})
+    showHousehold(loaded, snapshot.save === 'conflict' && snapshot.base ? conflictWith(loaded, snapshot.base) : {})
     return true
   }
 
@@ -184,14 +198,13 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
 
   const accept = (next: AppStateV4, from: AppStateV4): CommitResult => {
     if (from !== snapshot.state) return { accepted: false, reason: 'stale' }
-    const draft = withRecordIds(next)
-    if (!validSharedState(draft)) return { accepted: false, reason: 'invalid' }
-    const target = toRecords(draft)
+    if (!validSharedState(next)) return { accepted: false, reason: 'invalid' }
+    const target = toRecords(next)
     if ([...toRecords(from).keys()].some((key) => !target.has(key))) return { accepted: false, reason: 'removal' }
     if (!canSave(records, changedRecords(records, target))) return { accepted: false, reason: 'too-large' }
     const alreadySending = snapshot.save === 'pending'
     epoch += 1
-    publish({ state: draft, draft, base: undefined, save: 'pending' })
+    publish({ state: next, draft: next, base: undefined, changedBy: undefined, save: 'pending' })
     if (!alreadySending) sending = send()
     return { accepted: true }
   }
@@ -241,7 +254,7 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
       }
       epoch += 1
       inFlight = undefined
-      publish({ save: 'saved', state: fromRecords([...records.values()]), draft: undefined, base: undefined, serverVersion: snapshot.serverVersion + 1, refreshFailed: false })
+      publish({ save: 'saved', state: fromRecords([...records.values()]), draft: undefined, base: undefined, changedBy: undefined, serverVersion: snapshot.serverVersion + 1, refreshFailed: false })
       return true
     },
   }

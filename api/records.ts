@@ -8,20 +8,22 @@ import { normalizedIngredientLine } from '../src/domain/grocery.js'
 
 const uuid = z.string().uuid()
 const recordId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)
-const kinds = ['settings', 'meal', 'recipe', 'plan', 'slot', 'shopping-item', 'repair', 'outcome', 'leftover-lot'] as const
+const kinds = ['settings', 'meal', 'recipe', 'plan', 'slot', 'shopping-item', 'shopping-trip', 'repair', 'outcome', 'leftover-lot'] as const
 type Kind = typeof kinds[number]
 const kind = z.enum(kinds)
 const root = appStateV4Schema.shape
 const plan = root.plans.element
 const shopping = plan.shape.shopping.unwrap()
 const item = shopping.shape.items.element.extend({ id: recordId })
+const trip = shopping.shape.trips.unwrap().element
 const schemas = {
   settings: root.household,
   meal: root.meals.element,
   recipe: root.recipes.element,
-  plan: plan.omit({ slots: true, shopping: true, repairRevisions: true }).extend({ shopping: shopping.omit({ items: true }).optional() }),
+  plan: plan.omit({ slots: true, shopping: true, repairRevisions: true }).extend({ shopping: shopping.omit({ items: true, trips: true }).optional() }),
   slot: plan.shape.slots.element,
   'shopping-item': item,
+  'shopping-trip': trip,
   repair: plan.shape.repairRevisions.unwrap().element,
   outcome: root.outcomes.element,
   'leftover-lot': root.leftoverLots.element,
@@ -35,7 +37,7 @@ type Row = Change & { seq: number }
 type Key = { kind: string; id: string }
 type Incoming = Key & { sourceKinds: Kind[] }
 type Ref = { sourceKind: Kind; sourceId: string; targetKind: string; targetId: string }
-const children = new Set<Kind>(['slot', 'shopping-item', 'repair'])
+const children = new Set<Kind>(['slot', 'shopping-item', 'shopping-trip', 'repair'])
 const maxRecordBytes = 32 * 1024
 const maxChangesetBytes = 256 * 1024
 const json = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } })
@@ -73,6 +75,9 @@ export function refs(row: Change): Ref[] {
     many('diner', value.expectedDinerIds)
   } else if (row.kind === 'shopping-item') {
     many('meal', value.mealIds); many('slot', value.sourceSlotIds)
+  } else if (row.kind === 'shopping-trip') {
+    many('meal', value.incompleteMealIds)
+    many('shopping-item', value.checkedItemIds); many('shopping-item', value.unavailableItemIds); many('shopping-item', value.uncheckedItemIds)
   } else if (row.kind === 'repair') {
     add('slot', value.slotId); add('leftover-lot', value.leftoverLotId); add('adaptation', value.adaptationId)
   } else if (row.kind === 'outcome') {
@@ -87,10 +92,9 @@ export function refs(row: Change): Ref[] {
 }
 
 function historyAllowed(old: Row | undefined, next: Change, changes: Change[], loaded: Map<string, Row>): boolean {
-  if (next.kind === 'shopping-item' && !old && object(loaded.get(`plan:${next.planId}`)?.value).shopping) return false
   if (!old) return true
   if (children.has(next.kind) && (old.planId !== next.planId || old.position !== next.position)) return false
-  if (next.kind === 'outcome' || next.kind === 'repair') return false
+  if (next.kind === 'outcome' || next.kind === 'repair' || next.kind === 'shopping-trip') return false
   const before = object(old.value)
   const after = object(next.value)
   if (next.kind === 'plan') {
@@ -98,7 +102,8 @@ function historyAllowed(old: Row | undefined, next: Change, changes: Change[], l
     if (before.confirmed === true && after.confirmed !== true) return false
     if (before.confirmed === true && !isDeepStrictEqual({ ...before, shopping: undefined }, { ...after, shopping: undefined })) return false
   }
-  if (next.kind === 'shopping-item') return false
+  // What an item is stays fixed, because earlier trips refer to it.
+  if (next.kind === 'shopping-item' && !isDeepStrictEqual({ ...before, availability: undefined, perishable: undefined }, { ...after, availability: undefined, perishable: undefined })) return false
   if (next.kind === 'leftover-lot' && (!isDeepStrictEqual({ ...before, active: undefined }, { ...after, active: undefined }) || (before.active === false && after.active !== false))) return false
   if (next.kind === 'slot') {
     if (before.feedbackDismissed === true && after.feedbackDismissed !== true) return false
@@ -133,7 +138,7 @@ export function validChange(row: Change): boolean {
 // Reuse V4's reference and safety rules, while removing its local-file lifetime caps.
 const serverPlan = plan.safeExtend({
   repairRevisions: z.array(schemas.repair).optional(),
-  shopping: shopping.safeExtend({ items: z.array(item) }).optional(),
+  shopping: shopping.safeExtend({ items: z.array(item), trips: z.array(trip).optional() }).optional(),
 })
 const serverState = appStateV4Schema.safeExtend({
   meals: z.array(schemas.meal), recipes: z.array(schemas.recipe), plans: z.array(serverPlan),
@@ -151,10 +156,10 @@ export function validHousehold(rows: Row[]): boolean {
       ...value,
       slots: local('slot').map((row) => row.value),
       repairRevisions: local('repair').map((row) => row.value),
-      ...(value.shopping ? { shopping: { ...(value.shopping as object), items: local('shopping-item').map((row) => row.value) } } : {}),
+      ...(value.shopping ? { shopping: { ...(value.shopping as object), items: local('shopping-item').map((row) => row.value), trips: local('shopping-trip').map((row) => row.value) } } : {}),
     }
   })
-  if (byKind('shopping-item').some((row) => !plans.some((value) => (value as Record<string, unknown>).id === row.planId && value.shopping))) return false
+  if ([...byKind('shopping-item'), ...byKind('shopping-trip')].some((row) => !plans.some((value) => (value as Record<string, unknown>).id === row.planId && value.shopping))) return false
   return serverState.safeParse({
     schemaVersion: 4,
     household: settings[0]?.value ?? { diners: [], hardRestrictions: [], scheduleExceptions: [] },
@@ -191,6 +196,7 @@ function validationRows(rows: Row[], changes: Change[]): Row[] {
       leftoverLotIds: filtered(value, 'leftoverLotIds', 'leftover-lot'),
       leftoverDependencyIds: filtered(value, 'leftoverDependencyIds', 'leftover-lot'),
     }
+    else if (row.kind === 'shopping-item') shallow = { ...value, mealIds: filtered(value, 'mealIds', 'meal') }
     else if (row.kind === 'outcome') shallow = { ...value,
       mealId: ref(value, 'mealId', 'meal'), recipeId: ref(value, 'recipeId', 'recipe'),
       correctionOfOutcomeId: ref(value, 'correctionOfOutcomeId', 'outcome'), personFeedback: undefined,

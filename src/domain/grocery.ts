@@ -42,7 +42,16 @@ export function unavailableShoppingTargets(state: GroceryState, planId: string, 
 }
 
 function plural(unit: string, quantity: number): string {
-  return quantity === 1 ? unit : unit === 'tbsp' ? 'tbsp' : `${unit}s`
+  return quantity === 1 || ['tbsp', 'tsp', 'oz'].includes(unit) ? unit : `${unit}s`
+}
+
+/** One label for amounts of the same ingredient. Amounts that cannot be read are not added. */
+export function combinedLabel(labels: string[]): string {
+  const values = labels.map(parsed)
+  const [first] = values
+  if (labels.length === 1 || !first || values.some((value) => !value)) return labels[0]
+  const quantity = Number(values.reduce((total, value) => total + value!.quantity, 0).toFixed(10))
+  return `${quantity} ${plural(first.unit, quantity)} ${first.ingredient}`
 }
 
 export function buildGroceryList(state: GroceryState, planId: string): GroceryList {
