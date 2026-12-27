@@ -1,3 +1,26 @@
-:root { font-family: system-ui, sans-serif; color: #17231b; background: #f7f5ef; }
+@font-face { font-family: 'Public Sans'; src: url('./assets/PublicSans.ttf') format('truetype'); font-weight: 100 900; font-display: swap; }
+:root {
+  --cobalt: #1c4595;
+  --cobalt-deep: #123572;
+  --paper: #fff;
+  --ground: #f3f5fc;
+  --periwinkle: #eaedf8;
+  --yellow: #f1c75b;
+  --ink: #182238;
+  --secondary: #47536e;
+  --line: #cbd3e6;
+  --success: #245f48;
+  --success-ground: #e5f1e9;
+  --warning: #70500c;
+  --warning-ground: #fff2ca;
+  --error: #963b37;
+  --error-ground: #fae8e5;
+  font-family: 'Public Sans', system-ui, sans-serif;
+  line-height: 1.5;
+  color: var(--ink);
+  background: var(--ground);
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
 body { margin: 0; }
-button, input { font: inherit; }
+button, input, select, textarea { font: inherit; }

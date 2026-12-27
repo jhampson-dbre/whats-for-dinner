@@ -80,10 +80,10 @@ export function SharedSaveStatus({ shared: { household, snapshot }, blocked, onD
   useEffect(() => { alert.current?.focus() }, [save, blocked])
   const drop = () => { void household.discardDraft().then((dropped) => { if (dropped) onDropped() }) }
   if (save === 'saved' || save === 'pending') return (
-    <p aria-live="polite"><span>{save === 'saved' ? 'Saved for your household.' : 'Saving for your household…'}</span>{refreshFailed && <span> The last check for updates failed.</span>} <button disabled={save === 'pending'} onClick={() => void household.refresh()}>Check for updates</button></p>
+    <p className="save-status" aria-live="polite"><span>{save === 'saved' ? 'Saved for your household.' : 'Saving for your household…'}</span>{refreshFailed && <span> The last check for updates failed.</span>} <button disabled={save === 'pending'} onClick={() => void household.refresh()}>Check for updates</button></p>
   )
   return (
-    <div role="alert" tabIndex={-1} ref={alert}>
+    <div className="save-alert" role="alert" tabIndex={-1} ref={alert}>
       {save === 'conflict' ? <>
         <p>{people(changedBy)} changed your household first, so your change was not saved.{!refreshFailed && ' The household’s version is shown below.'} Your unsaved change:</p>
         <ul>{base && draft && [...new Set(changedRecords(toRecords(base), toRecords(draft)).map((row) => describe(row, draft)))].map((label) => <li key={label}>{label}</li>)}</ul>

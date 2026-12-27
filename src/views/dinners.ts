@@ -1,0 +1,34 @@
+import { handsOnMinutes, leftoverConsumer, type DinnerIssue } from '../domain/dinnerIssues'
+import { effectiveCapacity } from '../domain/weeklyPlan'
+import type { AppStateV4 } from '../state/schema'
+import { dateRange } from '../ui/dates'
+
+export type Plan = AppStateV4['plans'][number]
+export type Slot = Plan['slots'][number]
+export type Capacity = ReturnType<typeof effectiveCapacity>
+
+export const planDates = (plan: Plan) => dateRange(plan.slots.map((slot) => slot.date))
+export const count = (value: number, one: string, many = `${one}s`) => `${value} ${value === 1 ? one : many}`
+
+export function dinnerName(state: AppStateV4, slot: { mealId?: string }): string {
+  return state.meals.find((meal) => meal.id === slot.mealId)?.name ?? 'Takeout'
+}
+export const dinnerTitle = (state: AppStateV4, slot: Slot) => `${dinnerName(state, slot)}${leftoverConsumer(slot) ? ' leftovers' : ''}`
+
+export type Issue = DinnerIssue | 'failed-leftovers' | 'changed'
+
+export function issueText(state: AppStateV4, slot: Slot, issue: Issue): string {
+  const name = dinnerName(state, slot)
+  const { minutes } = handsOnMinutes(state, slot)
+  switch (issue) {
+    case 'failed-leftovers': return 'The dinner before this didn’t leave enough. Choose another dinner.'
+    case 'leftovers': return 'These leftovers are no longer available. Choose another dinner.'
+    case 'inactive': return `${name} is no longer one of your active meals.`
+    case 'compatibility': return `Check that ${name} is compatible with your household.`
+    case 'recipe': return `This dinner’s recipe is no longer linked to ${name}.`
+    case 'ingredient': return 'An ingredient for this dinner is marked unavailable.'
+    case 'capacity': return effectiveCapacity(state, slot.date) === 'hands-off' ? 'This night is hands-off, so it needs leftovers or a slow-cooker recipe.'
+      : minutes === undefined ? 'This is a quick night, and this dinner’s hands-on time isn’t known.' : `This is a quick night, and this dinner takes about ${Math.round(minutes)} minutes hands-on.`
+    case 'changed': return 'Something this dinner depends on has changed. Check it, then keep it or change it.'
+  }
+}
