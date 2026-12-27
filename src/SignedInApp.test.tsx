@@ -28,7 +28,7 @@ function serve() {
   const state = createEmptyAppState()
   state.meals.push({ id: 'soup', name: 'Soup', active: true })
   const rows = toRecords(state)
-  const server = { revision: 0, member: true, down: false, writers: [] as string[], write: undefined as undefined | ((token: string) => Response | undefined | Promise<Response | undefined>)
+  const server = { revision: 0, member: true, down: false, writers: [] as string[], write: undefined as undefined | ((token: string) => Response | undefined | Promise<Response | undefined>) }
   vi.stubGlobal('fetch', async (input: string, init: RequestInit = {}) => {
     const url = new URL(input, 'https://dinner.example')
     const token = new Headers(init.headers).get('authorization')!.replace('Bearer ', '')
