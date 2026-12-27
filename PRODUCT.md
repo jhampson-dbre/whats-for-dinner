@@ -43,7 +43,7 @@ It is not a recipe-discovery or chat-first product. Variety and learning serve t
 
 The current frontend is a browser-local household prototype. Household access, bounded record APIs, and operator backup/restore are implemented backend foundations; the frontend does not yet connect to those capabilities. Their presence does not establish a deployed or launch-ready shared app.
 
-The agreed release target is a small invited cohort using the shared app across devices. Production households start empty; no pilot-data migration or import is planned. Verified signup may be open, but household access requires an email-bound invitation. Shared use is online only.
+The agreed release target is a small invited cohort using the shared app across devices. Production households start empty; no pilot-data migration or import is planned. Verified signup may be open, but household access requires an email-bound invitation, or a one-time tablet code that the household creator issues for a named family member. Shared use is online only.
 
 The backend uses Supabase Auth/Postgres and thin server endpoints intended for Vercel. Secrets stay server-side and each read or write checks current membership. The release must expose loading, pending, saved, failed, conflict, and revoked-access states. A conflict retains the user's draft and requires resolution; no automatic merge, realtime collaboration, or offline editing is in scope.
 
