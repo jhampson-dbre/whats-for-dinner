@@ -228,4 +228,26 @@ describe('shopping list', () => {
     expect(wastesFreshFood(moved, change(moved, 'mon', takeout), risks('mon'))).toBe(true)
     expect(wastesFreshFood(state, change(state, 'wed', takeout), risks('wed'))).toBe(true)
   })
+
+  it.each(['skipped', 'unavailable'] as const)('warns when bought fresh food is dropped while the same meal on another night is %s', (availability) => {
+    let state = change(week(), 'tue', { mealId: 'pasta', recipeId: 'pasta-r' })
+    const salt = () => shoppingList(state, 'plan').rows.filter((item) => item.label === 'salt')
+    state = setAvailability(state, 'plan', salt()[0].id, 'available')
+    state = setPerishable(state, 'plan', salt()[0].id, true)
+    state = setAvailability(state, 'plan', salt()[1].id, availability)
+    state = confirmTrip(state, 'plan', '2026-08-16T10:00:00.000Z')
+    const { id } = state.plans[0].shopping!.items.find((item) => item.perishable)!
+    expect(wastesFreshFood(state, change(state, 'mon', takeout), [{ itemId: id, sourceSlotId: 'mon', sourceLine: 'salt' }])).toBe(true)
+  })
+
+  it('follows both purchases when the larger amount was bought too', () => {
+    let state = mark(week(), '3 cups tomatoes', 'available')
+    state = setPerishable(state, 'plan', row(state, '3 cups tomatoes').id, true)
+    state = { ...state, recipes: state.recipes.map((recipe) => recipe.id === 'soup-r' ? { ...recipe, leftoverQuantityMultiplier: 2 as const } : recipe) }
+    state = mark(state, '5 cups tomatoes', 'available')
+    const risks = state.plans[0].shopping!.items.filter((item) => item.perishable).map((item) => ({ itemId: item.id, sourceSlotId: item.sourceSlotIds![0], sourceLine: item.sourceLines[0] }))
+    const moved = swapped(state)
+    expect(wastesFreshFood(state, moved, risks)).toBe(false)
+    expect(wastesFreshFood(moved, change(moved, 'mon', takeout), [])).toBe(true)
+  })
 })

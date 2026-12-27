@@ -24,8 +24,11 @@ const covers = (item: Shopping['items'][number], slot: { id: string; mealId?: st
   : item.sourceLines.includes(line) && Boolean(slot.mealId && item.mealIds.includes(slot.mealId))
 const unavailableKeys = (items: Shopping['items']) => new Set(items.filter((item) => item.availability === 'unavailable').flatMap((item) => item.sourceLines.map(normalizedIngredientLine)))
 
-/** Every ingredient each dinner in the week needs, with the saved item that says how it stands. */
-function needs(state: AppStateV4, plan: Plan): Need[] {
+/**
+ * Every ingredient each dinner in the week needs, with the saved item that says how it stands. `mayTake` limits which
+ * dinners can claim a purchase in another amount that was made for a different date.
+ */
+function needs(state: AppStateV4, plan: Plan, mayTake: (slotId: string, item: Item) => boolean = () => true): Need[] {
   const items = itemsOf(plan)
   // An item bought for this one need is only enough while the need is for the same amount.
   const enough = (item: Item, { label, sourceLines }: Need) => item.sourceLines.length !== sourceLines.length || item.label === label || item.availability === 'unavailable'
@@ -53,11 +56,11 @@ function needs(state: AppStateV4, plan: Plan): Need[] {
   }
   // What was bought before the amount changed is not enough to check a row, but it is still meant for the dinner.
   const bought = items.filter((item) => item.availability === 'available')
-  const short = all.filter((need) => need.item?.availability !== 'available' && !need.otherAmount)
-  for (const need of short) need.otherAmount = bought.filter((item) => need.sourceLines.every((line) => covers(item, { id: need.slotId, mealId: need.mealId }, line))).at(-1)
-  for (const need of short) {
+  const rest = all.filter((need) => !need.otherAmount)
+  for (const need of rest) need.otherAmount = bought.filter((item) => item !== need.item && need.sourceLines.every((line) => covers(item, { id: need.slotId, mealId: need.mealId }, line))).at(-1)
+  for (const need of rest) {
     if (need.otherAmount) continue
-    need.otherAmount = bought.filter((item) => item.mealIds.includes(need.mealId) && take(free.get(item.id)!, need.sourceLines)).at(-1)
+    need.otherAmount = bought.filter((item) => item !== need.item && item.mealIds.includes(need.mealId) && take(free.get(item.id)!, need.sourceLines) && mayTake(need.slotId, item)).at(-1)
     if (need.otherAmount) free.set(need.otherAmount.id, take(free.get(need.otherAmount.id)!, need.sourceLines)!)
   }
   return all
@@ -218,17 +221,23 @@ export function freshFoodFor(state: AppStateV4, plan: Plan): Array<{ slotId: str
  * dinners had been bought, which also finds food for a dinner that lists no ingredients of its own, such as leftovers.
  */
 export function wastesFreshFood(before: AppStateV4, after: AppStateV4, reported: Array<{ itemId?: string; sourceSlotId?: string; sourceLine: string }>): boolean {
-  const uses = (state: AppStateV4) => {
+  const uses = (state: AppStateV4, mayTake?: (planId: string, slotId: string, item: Item) => boolean) => {
     const counts = new Map<string, number>()
-    for (const plan of state.plans.filter((item) => item.confirmed)) for (const { item, otherAmount, sourceLines } of needs(state, plan)) for (const line of sourceLines) {
-      const used = item?.availability === 'available' ? item : otherAmount
-      if (!used?.perishable) continue
-      const food = `${plan.id}:${used.id}:${line}`
-      counts.set(food, (counts.get(food) ?? 0) + 1)
+    const dinners = new Set<string>()
+    for (const plan of state.plans.filter((item) => item.confirmed)) for (const { slotId, item, otherAmount, sourceLines } of needs(state, plan, mayTake && ((id, food) => mayTake(plan.id, id, food)))) for (const used of [item, otherAmount]) {
+      if (used?.availability !== 'available' || !used.perishable) continue
+      dinners.add(`${plan.id}:${slotId}:${used.id}`)
+      for (const line of sourceLines) {
+        const food = `${plan.id}:${used.id}:${line}`
+        counts.set(food, (counts.get(food) ?? 0) + 1)
+      }
     }
-    return counts
+    return { counts, dinners }
   }
-  const [prior, next] = [uses(before), uses(after)]
+  const mealOf = (state: AppStateV4, planId: string, slotId: string) => state.plans.find((plan) => plan.id === planId)?.slots.find((slot) => slot.id === slotId)?.mealId
+  const { counts: prior, dinners } = uses(before)
+  // Only a dinner this change moved can take over food. One that stays put and was not using it leaves it to waste.
+  const { counts: next } = uses(after, (planId, slotId, item) => dinners.has(`${planId}:${slotId}:${item.id}`) || mealOf(before, planId, slotId) !== mealOf(after, planId, slotId))
   if ([...prior].some(([food, count]) => (next.get(food) ?? 0) < count)) return true
   return reported.some(({ itemId, sourceSlotId, sourceLine }) => {
     const plan = before.plans.find((candidate) => itemId && candidate.shopping?.items.some((item) => item.id === itemId))
