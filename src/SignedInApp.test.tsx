@@ -15,6 +15,7 @@ import App from './App'
 import SessionGate from './session/SessionGate'
 import { toRecords } from './state/records'
 import { createEmptyAppState } from './state/storage'
+import { go } from './test/screens'
 
 const home = '31a95af5-89dc-4858-9546-5c039852f63a'
 const lost = /The last change made here may not have been saved/
@@ -54,7 +55,7 @@ const open = async () => {
   render(<StrictMode><SessionGate>{(household) => <App household={household} />}</SessionGate></StrictMode>)
   await screen.findByText('Saved for your household.')
 }
-const rename = (name: string) => fireEvent.change(screen.getByLabelText(/^Meal name ./), { target: { value: name } })
+const rename = (name: string) => { go('Recipes'); fireEvent.change(screen.getByLabelText(/^Meal name ./), { target: { value: name } }) }
 const failToSave = async () => {
   server.write = () => Response.json({}, { status: 500 })
   rename('Stew')
@@ -89,6 +90,7 @@ describe('unsaved changes when a sign-in ends', () => {
     await screen.findByText('Saved for your household.')
     fireEvent(document, new Event('visibilitychange'))
     await screen.findByText('Saved for your household.')
+    go('Recipes')
     expect(screen.getByLabelText('Meal name Soup')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'OK' }))
     expect(screen.queryByText(lost)).not.toBeInTheDocument()
@@ -116,6 +118,7 @@ describe('unsaved changes when a sign-in ends', () => {
     await emit('SIGNED_IN', session('alex'))
     await screen.findByText('Saved for your household.')
     expect(screen.getByText(lost)).toBeInTheDocument()
+    go('Recipes')
     expect(screen.getByLabelText('Meal name Soup')).toBeInTheDocument()
     rename('Curry')
     await waitFor(() => expect(server.writers).toEqual(['token-alex']))

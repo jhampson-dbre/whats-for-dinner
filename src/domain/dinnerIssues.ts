@@ -1,4 +1,5 @@
 import type { AppStateV4 } from '../state/schema'
+import { leftoversUncovered } from './failedLeftovers'
 import { mealEligibility } from './mealEligibility'
 import { correctedOutcomes } from './outcomes'
 import { waitsOnIngredient } from './shoppingList'
@@ -36,7 +37,7 @@ export function dinnerIssues(state: AppStateV4, plan: Plan, slot: Slot): DinnerI
   const { minutes } = handsOnMinutes(state, slot)
   const capacity = effectiveCapacity(state, slot.date)
   const issues: DinnerIssue[] = []
-  if (slot.leftoverLotIds?.some((lotId) => state.leftoverLots.some((lot) => lot.id === lotId && lot.active === false))) issues.push('leftovers')
+  if (slot.leftoverLotIds?.some((lotId) => state.leftoverLots.some((lot) => lot.id === lotId && lot.active === false)) || leftoversUncovered(state, plan, slot)) issues.push('leftovers')
   if (!meal?.active) issues.push('inactive')
   if (!mealEligibility({ hardRestrictions: state.household.hardRestrictions, diners: state.household.diners, safetyReview: meal?.safetyReview }).eligible) issues.push('compatibility')
   if (leftoverConsumer(slot)) return issues

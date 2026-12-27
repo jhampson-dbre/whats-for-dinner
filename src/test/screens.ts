@@ -1,6 +1,4 @@
 import { fireEvent, screen, within } from '@testing-library/react'
-import { APP_STATE_STORAGE_KEY } from '../state/storage'
-import type { AppStateV4 } from '../state/schema'
 import type { Destination } from '../ui/useDestination'
 
 /** Opens one of the app's five screens. */
@@ -13,13 +11,15 @@ export function chooseWeek(planId: string) {
   if (choice) fireEvent.change(choice, { target: { value: planId } })
 }
 
-/** A saved dinner's row on Plan. Reads the browser-saved state to find it. */
+/** A confirmed dinner's row on Plan, in whichever week holds it. */
 export function dinnerRow(slotId: string): HTMLElement {
-  const { plans } = JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY)!) as AppStateV4
-  const plan = plans.find((item) => item.slots.some((slot) => slot.id === slotId))!
   go('Plan')
-  chooseWeek(plan.id)
-  return document.querySelectorAll<HTMLElement>('.week-board .dinner-row')[plan.slots.findIndex((slot) => slot.id === slotId)]
+  const find = () => document.getElementById(`change-${slotId}`)?.closest<HTMLElement>('.week-board .dinner-row')
+  const weeks = [...(screen.queryByLabelText<HTMLSelectElement>('Week')?.options ?? [])].map((option) => option.value).filter(Boolean)
+  for (const week of weeks) if (!find()) chooseWeek(week)
+  const row = find()
+  if (!row) throw new Error(`No dinner ${slotId} on Plan`)
+  return row
 }
 
 export function openDinner(slotId: string) {
@@ -28,8 +28,9 @@ export function openDinner(slotId: string) {
 
 /** Opens the ways to change a dinner, or to correct one that was recorded. */
 export function changeDinner(slotId: string) {
-  const change = within(dinnerRow(slotId)).queryByRole('button', { name: /^Change dinner/ })
-  if (change) return fireEvent.click(change)
+  const change = within(dinnerRow(slotId)).queryByRole('button', { name: /^(Change|Close) dinner/ })
+  if (change?.getAttribute('aria-expanded') === 'true') return
+  if (change) return void fireEvent.click(change)
   openDinner(slotId)
   fireEvent.click(screen.getByRole('button', { name: 'We had takeout instead' }))
 }

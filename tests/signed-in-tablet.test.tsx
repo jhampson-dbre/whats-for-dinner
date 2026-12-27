@@ -19,6 +19,7 @@ import records from '../api/records'
 import App from '../src/App'
 import SessionGate from '../src/session/SessionGate'
 import { createSharedHousehold } from '../src/state/sharedHousehold'
+import { go } from '../src/test/screens'
 
 const householdId = '31a95af5-89dc-4858-9546-5c039852f63a'
 const cook = '11111111-1111-4111-8111-111111111111'
@@ -77,7 +78,9 @@ it('loads the shared household on a tablet signed in with a code, and shares its
   render(<SessionGate>{(household) => <App household={household} />}</SessionGate>)
   fireEvent.change(await screen.findByLabelText('Code'), { target: { value: 'abcd-2345' } })
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
-  fireEvent.change(await screen.findByLabelText('Meal name Lentil soup', undefined, slow), { target: { value: 'Tomato soup' } })
+  await screen.findByRole('navigation', { name: 'Main' }, slow)
+  go('Recipes')
+  fireEvent.change(screen.getByLabelText('Meal name Lentil soup'), { target: { value: 'Tomato soup' } })
   await screen.findByText('Saved for your household.', undefined, slow)
 
   await creator.refresh()

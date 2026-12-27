@@ -5,5 +5,5 @@ import { afterEach } from 'vitest'
 afterEach(() => {
   cleanup()
   // The open screen is kept in the address, which outlives a test.
-  window.history.replaceState(null, '', window.location.pathname)
+  if (typeof window !== 'undefined') window.history.replaceState(null, '', window.location.pathname)
 })

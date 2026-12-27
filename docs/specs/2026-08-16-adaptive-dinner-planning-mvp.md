@@ -229,8 +229,9 @@ leftover link, and grocery effect before one atomic confirm.
 
 One planned source links to at most one later target, and each actual leftover lot
 reserves at most one dinner. Replacing a source removes and replans unfinished targets;
-replacing a target removes its link. Replacing an unfinished actual-leftover target
-reactivates its reserved lot, while completed consumers remain fixed. Confirmation
+replacing a target removes its link. A reserved actual-leftover lot stays active; the
+dinner that links to it makes it unavailable to others. Replacing an unfinished
+actual-leftover target releases its lot, while completed consumers remain fixed. Confirmation
 appends repair-revision evidence for every changed slot.
 
 On a hands-off repair, either a valid planned-leftover dependency or a user-selected
@@ -309,12 +310,29 @@ One planned leftover yield represents exactly one reservable future household di
 additional reported leftovers are feedback and are not auto-allocated in the MVP. If a
 source meal does not produce that dinner, its dependent unfinished dinner is immediately
 flagged and repaired. Future leftover planning for that meal is suspended until the user
-chooses either **Remove leftover planning** or **Increase recipe quantity**.
+chooses either **Stop planning leftovers** or a larger recipe quantity.
+
+Saving a shortfall opens one review that names the cooked dinner and the dinner it no
+longer covers. It asks two separate questions: what replaces that dinner, and what to do
+the next time the source meal is cooked. The household may decide later; the dinner stays
+blocked and its row reopens the review. Replacement choices are eligible household meals
+with linked recovery meals first, confirmed leftovers from an earlier dinner, and takeout.
+The failed meal is never offered to cook again. A meal already in the week or new to the household is
+labelled and never chosen by default. Stopping returns the meal's recipes to normal
+amounts and asks for a replacement for every other unfinished dinner that relied on its
+future leftovers, all in the same save. Leftovers already made and confirmed keep their
+dinner, unless that meal can no longer be served. If another of the meal's leftover pairs is waiting for feedback, that comes first.
+A leftover night that has gone by without being recorded is listed too, with takeout
+already chosen.
+Reducing a later batch whose confirmed perishables were already bought needs explicit
+acknowledgement. The preview shows the changed dinner, next-time amounts, and grocery
+changes for dinners nobody has started; cooked food is never rebought or rescaled.
 
 Increasing quantity is a future preference on the specific failed leftover-producing
 recipe; it cannot repair food already cooked. Name-only meals can only remove leftover
 planning. The user selects `1.5x` or `2x`, and the immediate dependent dinner is still
-repaired. After a failed `2x` yield, further increase is not offered and leftover
+repaired. Only amounts larger than the batch that was actually cooked are offered, and an
+amount already chosen since then can be kept. After a failed `2x` yield, further increase is not offered and leftover
 planning remains suspended until removed. The preference and immediate repair are saved
 only together after preview and confirmation. Grocery derivation scales only quantities
 the existing decimal-and-known-unit parser can parse. Other raw ingredient lines remain

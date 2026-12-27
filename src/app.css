@@ -122,7 +122,10 @@ button.dinner-title:hover { color: var(--cobalt); background: none; text-decorat
 .feedback { margin-top: 24px; }
 .feedback label { display: grid; gap: 4px; max-width: 320px; margin-bottom: 14px; }
 .repair-options label { display: grid; gap: 4px; justify-items: start; }
-.repair-options select, .feedback select, .feedback input { width: 100%; max-width: 320px; }
+.failed-leftovers fieldset { display: grid; gap: 8px; justify-items: start; }
+.failed-leftovers p > label { display: grid; gap: 4px; }
+.failed-leftovers label:has([type='radio'], [type='checkbox']) { display: flex; gap: 10px; align-items: start; padding-block: 10px; font-weight: 400; }
+.failed-leftovers select, .repair-options select, .feedback select, .feedback input { width: 100%; max-width: 320px; }
 .repair-options button { max-width: 100%; }
 .repair-options label:has(input[type='checkbox']) { display: flex; gap: 10px; align-items: start; margin-bottom: 12px; font-weight: 400; }
 

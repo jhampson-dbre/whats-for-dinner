@@ -41,7 +41,7 @@ function DinnerRow({ state, plan, slot, issues, editing, actions }: { state: App
     <div className="row-controls">
       <CapacitySelect state={state} date={slot.date} disabled={Boolean(slot.dinnerReadyAt)} onChange={actions.onCapacity} />
       {slot.dinnerReadyAt
-        ? <button className="text-button" aria-label={`History for ${date}`} onClick={() => actions.onOpen(slot.id)}>History</button>
+        ? <button className="text-button" id={`change-${slot.id}`} aria-label={`History for ${date}`} onClick={() => actions.onOpen(slot.id)}>History</button>
         : <button className="text-button" id={`change-${slot.id}`} aria-expanded={open} aria-label={`${open ? 'Close' : 'Change'} dinner for ${date}`} onClick={() => open ? actions.onStopChanging() : actions.onChange(slot.id)}>{open ? 'Close' : 'Change'}</button>}
     </div>
     {issues.length > 0 && <div className="row-issue">

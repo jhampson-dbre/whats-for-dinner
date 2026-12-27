@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { adaptSharedMeal, missingLeftoverDependencies, previewRepair } from './repair'
+import { adaptSharedMeal, previewRepair } from './repair'
 import { replanRemainingWeek, type ReplanState } from './weeklyPlan'
 
 const plan = { id: 'plan', confirmed: true, slots: [
@@ -27,11 +27,6 @@ describe('repair', () => {
     expect(() => previewRepair(state(plan), plan, { slotId: 'done', kind: 'swap', mealId: 'soup' })).toThrow('unfinished')
     expect(adaptSharedMeal({ dinerId: 'ava', issue: 'spice', name: 'Mild seasoning', solvesIssue: true, coordinatedCooking: true, secondEntree: false, unplannedProtein: false, separateTimeline: false, extraEffort: false })).toMatchObject({ valid: true })
     expect(adaptSharedMeal({ dinerId: 'ava', issue: 'spice', name: 'Separate chicken', solvesIssue: true, coordinatedCooking: false, secondEntree: true, unplannedProtein: true, separateTimeline: true, extraEffort: true })).toMatchObject({ valid: false })
-  })
-
-  it('flags only future slots that depend on missing leftovers', () => {
-    const dependent = { ...plan, slots: [{ ...plan.slots[0] }, { ...plan.slots[1], leftoverFromSlotId: 'done' }, plan.slots[2]] }
-    expect(missingLeftoverDependencies(dependent, 'done')).toEqual(['target'])
   })
 
   it('clears a stale recipe when replacing a meal and links selected leftovers', () => {
