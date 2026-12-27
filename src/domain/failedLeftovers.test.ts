@@ -69,10 +69,10 @@ describe('failed leftovers', () => {
   })
 
   it('offers only confirmed leftovers from an earlier dinner that nothing else needs', () => {
-    const withLot = (coverage: 'one' | 'more-than-one' | 'some', date: string, reserved = false) => household((state) => {
+    const withLot = (coverage: 'one' | 'more-than-one' | 'some', date: string, reserved = false, eaten = false) => household((state) => {
       state.plans.push({ id: 'earlier', confirmed: true, slots: [
         { id: 'old', date, mealId: 'soup', recipeId: 'soup-recipe', dinnerReadyAt: '2026-08-15T18:00:00.000Z' },
-        ...(reserved ? [{ id: 'old-next', date: '2026-08-20', mealId: 'soup', leftoverFromSlotId: 'old' }] : []),
+        ...(reserved ? [{ id: 'old-next', date: '2026-08-20', mealId: 'soup', leftoverFromSlotId: 'old', ...(eaten && { dinnerReadyAt: '2026-08-20T18:00:00.000Z' }) }] : []),
       ] })
       state.leftoverLots.push({ id: 'lot', sourcePlanId: 'earlier', sourceSlotId: 'old', sourceMealId: 'soup', dinnerCoverage: coverage, active: true })
     })
@@ -81,7 +81,8 @@ describe('failed leftovers', () => {
     expect(lots(withLot('some', '2026-08-15'))).toEqual([])
     expect(lots(withLot('one', '2026-08-18'))).toEqual([])
     expect(lots(withLot('one', '2026-08-15', true))).toEqual([])
-    expect(lots(withLot('more-than-one', '2026-08-15', true))).toHaveLength(1)
+    expect(lots(withLot('more-than-one', '2026-08-15', true))).toEqual([])
+    expect(lots(withLot('more-than-one', '2026-08-15', true, true))).toHaveLength(1)
   })
 
   it('offers larger batches only when they can be cooked and have not already failed', () => {
@@ -169,22 +170,25 @@ describe('failed leftovers', () => {
     const next = confirmFailedLeftover(made, target, choice, context())
     expect(appStateV4Schema.safeParse(next).error).toBeUndefined()
     expect(next.plans[0].slots[4]).toEqual({ id: 'fri', date: '2026-08-21', mealId: 'chili', leftoverLotIds: ['lot'] })
+    expect(next.plans[0].repairRevisions?.[1]).toMatchObject({ slotId: 'fri', kind: 'leftovers', leftoverLotId: 'lot' })
     expect(() => confirmFailedLeftover(cooked(false), target, choice, context())).toThrow('Finish the feedback for Chili on 2026-08-20')
+    const skipped = { ...made, outcomes: made.outcomes.slice(0, 1), leftoverLots: [] }
+    expect(() => confirmFailedLeftover(skipped, target, choice, context())).toThrow('Finish the feedback')
     expect(() => confirmFailedLeftover(cooked(false), target, { ...choice, future: 2 }, context())).not.toThrow()
   })
 
-  it('replaces another dinner that is already short, and only unlinks old dinners nobody recorded', () => {
+  it('replaces another dinner that is already short, and suggests takeout for old dinners nobody recorded', () => {
     const state = household((next) => {
       next.plans.push({ id: 'old', confirmed: true, slots: [{ id: 'july', date: '2026-07-01', mealId: 'chili' }, { id: 'july-next', date: '2026-07-02', mealId: 'chili', leftoverFromSlotId: 'july' }] })
       next.plans[0].slots.push({ id: 'thu', date: '2026-08-20', mealId: 'chili', dinnerReadyAt: '2026-08-20T18:00:00.000Z', feedbackDismissed: true }, { id: 'fri', date: '2026-08-21', mealId: 'chili', leftoverFromSlotId: 'thu' })
       next.outcomes.unshift({ id: 'thu-outcome', planId: 'plan', planSlotId: 'thu', mealId: 'chili', leftoverCoverage: 'some' })
     })
     const monday = unresolvedFailedLeftovers(state).find((item) => item.dependentSlotId === 'tue')!
-    expect(otherLeftoverDinners(state, monday, {}).map((item) => item.slotId)).toEqual(['fri'])
-    const next = confirmFailedLeftover(state, target, { replacement: { kind: 'meal', mealId: 'tacos' }, future: 'stop', others: { fri: { kind: 'takeout' } } }, context())
+    expect(otherLeftoverDinners(state, monday, {}).map(({ slotId, past, replacement }) => ({ slotId, past, replacement }))).toEqual([{ slotId: 'fri', past: false, replacement: { kind: 'meal', mealId: 'tacos' } }, { slotId: 'july-next', past: true, replacement: { kind: 'takeout' } }])
+    const next = confirmFailedLeftover(state, target, { replacement: { kind: 'meal', mealId: 'tacos' }, future: 'stop', others: { fri: { kind: 'takeout' }, 'july-next': { kind: 'takeout' } } }, context())
     expect(unresolvedFailedLeftovers(next)).toEqual([])
-    expect(next.plans[1].slots[1]).toEqual({ id: 'july-next', date: '2026-07-02', mealId: 'chili' })
-    expect(next.plans[1].repairRevisions).toBeUndefined()
+    expect(next.plans[1].slots[1].mealId).toBeUndefined()
+    expect(next.plans[1].repairRevisions).toEqual([expect.objectContaining({ slotId: 'july-next', kind: 'takeout' })])
   })
 
   it('asks before shrinking a later batch that was already bought fresh', () => {

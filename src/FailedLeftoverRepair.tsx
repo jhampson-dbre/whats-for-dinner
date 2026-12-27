@@ -95,7 +95,7 @@ export function FailedLeftoverRepair({ state, failure, today, focusHeading, onCo
     </fieldset>
     {others.length > 0 && <fieldset><legend>Other nights that relied on {meal.name} leftovers</legend>
       <p>Stopping means these dinners need a replacement too.</p>
-      {others.map((item) => <DinnerSelect key={item.slotId} label={`New dinner for ${fullDate(item.date)}`} options={item.options} value={valueOf(item.replacement)} onChange={(value) => { setOtherPicks((current) => ({ ...current, [item.slotId]: value })); setAcknowledged(false) }} />)}
+      {others.map((item) => <DinnerSelect key={item.slotId} label={item.past ? `What happened on ${fullDate(item.date)}? It wasn’t recorded` : `New dinner for ${fullDate(item.date)}`} options={item.options} value={valueOf(item.replacement)} onChange={(value) => { setOtherPicks((current) => ({ ...current, [item.slotId]: value })); setAcknowledged(false) }} />)}
     </fieldset>}
     <h3>What will change</h3>
     {!preview || !choice ? <p>{typeof result === 'string' ? result : 'Answer both questions to see the changes.'}</p> : <>

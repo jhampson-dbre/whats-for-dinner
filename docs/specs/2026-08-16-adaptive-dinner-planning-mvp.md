@@ -322,6 +322,7 @@ labelled and never chosen by default. Stopping returns the meal's recipes to nor
 amounts and asks for a replacement for every other unfinished dinner that relied on its
 future leftovers, all in the same save. Leftovers already made and confirmed keep their
 dinner. If another of the meal's leftover pairs is waiting for feedback, that comes first.
+An older leftover night nobody recorded is listed too, with takeout already chosen.
 Reducing a later batch whose confirmed perishables were already bought needs explicit
 acknowledgement. The preview shows the changed dinner, next-time amounts, and grocery
 changes for dinners nobody has started; cooked food is never rebought or rescaled.

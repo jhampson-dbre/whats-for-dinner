@@ -20,7 +20,8 @@ export type ReplacementOptions = {
 }
 export type FailedLeftoverOptions = ReplacementOptions & { future: FutureBatch[] }
 /** Another dinner that needs a replacement before its meal can stop planning leftovers. */
-export type OtherLeftoverDinner = { planId: string; slotId: string; date: string; options: ReplacementOptions; replacement?: Replacement }
+/** `past` is a dinner nobody recorded from before the one that fell short. */
+export type OtherLeftoverDinner = { planId: string; slotId: string; date: string; past: boolean; options: ReplacementOptions; replacement?: Replacement }
 export type FailedLeftoverPreview = {
   groceries: { added: string[]; removed: string[]; changed: Array<{ before: string; after: string }>; manual: string[]; alreadyShopped: boolean }
   /** Amounts the next time the source recipe is cooked. No `after` means adjust by hand. */
@@ -60,7 +61,7 @@ function availableLeftovers(state: AppStateV4, date: string): FailedLeftoverOpti
   return state.leftoverLots.flatMap((lot) => {
     const source = slots.find((slot) => slot.id === lot.sourceSlotId)
     const meal = state.meals.find((item) => item.id === lot.sourceMealId)
-    const promised = lot.dinnerCoverage === 'one' && slots.some((slot) => slot.leftoverFromSlotId === lot.sourceSlotId)
+    const promised = slots.some((slot) => slot.leftoverFromSlotId === lot.sourceSlotId && (lot.dinnerCoverage === 'one' || !slot.dinnerReadyAt))
     const available = lot.active !== false && (lot.dinnerCoverage === 'one' || lot.dinnerCoverage === 'more-than-one') && !promised && !slots.some((slot) => slot.leftoverLotIds?.includes(lot.id))
     return available && source?.dinnerReadyAt && source.date < date && meal ? [{ leftoverLotId: lot.id, name: meal.name, cookedDate: source.date }] : []
   })
@@ -114,22 +115,25 @@ function replaceDinner(state: AppStateV4, target: Target, replacement: Replaceme
  * Settles every other dinner linked to `mealId`, because a meal cannot stop planning leftovers while a dinner
  * is still linked to it and unfinished. Leftovers that were already made keep their dinner.
  */
-function releaseLinks(state: AppStateV4, mealId: string, since: string): { state: AppStateV4; replace: Target[]; awaitingFeedback?: string } {
+function releaseLinks(state: AppStateV4, mealId: string): { state: AppStateV4; replace: Target[]; kept: Array<Target & { replacement: Replacement }>; awaitingFeedback?: string } {
   const replace: Target[] = []
+  const kept: Array<Target & { replacement: Replacement }> = []
   let awaitingFeedback: string | undefined
   const plans = state.plans.map((plan) => ({ ...plan, slots: plan.slots.map((slot) => {
     const source = slot.leftoverFromSlotId && slot.mealId === mealId && plan.slots.find((item) => item.id === slot.leftoverFromSlotId)
     if (!source) return slot
-    if (source.dinnerReadyAt && !source.feedbackDismissed) { awaitingFeedback ??= source.date; return slot }
+    const reported = state.outcomes.some((outcome) => outcome.planId === plan.id && outcome.planSlotId === source.id)
+    if (source.dinnerReadyAt && (!source.feedbackDismissed || (!slot.dinnerReadyAt && !reported))) { awaitingFeedback ??= source.date; return slot }
     if (slot.dinnerReadyAt) { if (!slot.feedbackDismissed) awaitingFeedback ??= slot.date; return slot }
     const lot = source.dinnerReadyAt && !leftoversUncovered(state, plan, slot) && state.leftoverLots.find((item) => item.sourceSlotId === source.id && item.active !== false && !state.plans.some((other) => other.slots.some((consumer) => consumer.leftoverLotIds?.includes(item.id))))
-    if (lot) return { ...without(without(slot, 'leftoverFromSlotId'), 'recipeId'), leftoverLotIds: [lot.id] }
-    // A dinner nobody recorded before this one needs no replacement.
-    if (!source.dinnerReadyAt && slot.date < since) return without(slot, 'leftoverFromSlotId')
+    if (lot) {
+      kept.push({ planId: plan.id, slotId: slot.id, mealId, replacement: { kind: 'leftovers', leftoverLotId: lot.id } })
+      return { ...without(without(slot, 'leftoverFromSlotId'), 'recipeId'), leftoverLotIds: [lot.id] }
+    }
     replace.push({ planId: plan.id, slotId: slot.id, mealId })
     return slot
   }) }))
-  return { state: { ...state, plans }, replace, awaitingFeedback }
+  return { state: { ...state, plans }, replace, kept, awaitingFeedback }
 }
 
 /** The other dinners to replace when stopping, in order. Each one's options account for the choices before it. */
@@ -138,15 +142,16 @@ export function otherLeftoverDinners(state: AppStateV4, failure: FailedLeftover,
     try { return replacement && replaceDinner(current, target, replacement) } catch { return undefined }
   }
   const { since } = locate(state, failure)
-  const released = releaseLinks(attempt(state, targetOf(failure), choice.replacement) ?? state, failure.mealId, since)
+  const released = releaseLinks(attempt(state, targetOf(failure), choice.replacement) ?? state, failure.mealId)
   let current = released.state
   return released.replace.filter((target) => target.slotId !== failure.dependentSlotId).map((target) => {
     const slot = current.plans.find((plan) => plan.id === target.planId)!.slots.find((item) => item.id === target.slotId)!
     const options = replacementOptions(current, target)
-    const chosen = choice.others?.[target.slotId] ?? (options.defaultMealId ? { kind: 'meal' as const, mealId: options.defaultMealId } : undefined)
+    const past = slot.date < since
+    const chosen = choice.others?.[target.slotId] ?? (past ? { kind: 'takeout' as const } : options.defaultMealId ? { kind: 'meal' as const, mealId: options.defaultMealId } : undefined)
     const next = attempt(current, target, chosen)
     current = next ?? current
-    return { planId: target.planId, slotId: target.slotId, date: slot.date, options, ...(next && { replacement: chosen }) }
+    return { planId: target.planId, slotId: target.slotId, date: slot.date, past, options, ...(next && { replacement: chosen }) }
   })
 }
 
@@ -162,13 +167,14 @@ function repaired(state: AppStateV4, target: Pick<FailedLeftover, 'planId' | 'de
   if (!failure) throw new Error('These leftovers no longer need a repair.')
   const { future } = choice
   if (!failedLeftoverOptions(state, failure).future.includes(future)) throw new Error('Choose what to do the next time you cook this meal.')
-  const { meal, since } = locate(state, failure)
+  const { meal } = locate(state, failure)
   const replaced: Array<{ planId: string; slotId: string; replacement: Replacement }> = [{ ...targetOf(failure), replacement: choice.replacement }]
   let next = replaceDinner(state, targetOf(failure), choice.replacement)
   if (future !== 'stop') return { failure, replaced, next: { ...next, recipes: next.recipes.map((recipe) => recipe.id === failure.recipeId ? { ...recipe, leftoverQuantityMultiplier: future } : recipe) } }
-  const released = releaseLinks(next, meal.id, since)
+  const released = releaseLinks(next, meal.id)
   if (released.awaitingFeedback) throw new Error(`Finish the feedback for ${meal.name} on ${released.awaitingFeedback} before you stop planning its leftovers.`)
   next = released.state
+  replaced.push(...released.kept)
   for (const other of released.replace) {
     const replacement = choice.others?.[other.slotId]
     if (!replacement) throw new Error('Choose a new dinner for each night that relied on these leftovers.')
