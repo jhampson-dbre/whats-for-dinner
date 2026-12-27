@@ -74,3 +74,19 @@ Browser acceptance changed Monday directly in Plan, observed the retained fajita
 The first batched phone/desktop inspection prompted one bounded legibility correction: native labels and mismatch guidance now use the existing 14px supporting text size. Confirmation measured seven 44px-high phone controls, 14px labels and warning copy, and no horizontal overflow (375px layout and scroll width). Captures are `.impeccable/review/plan-cooking-availability-phone.png` and `plan-cooking-availability-desktop.png`; full-page captures include fixed navigation and the transient save announcement at their capture positions. Temporary viewport overrides were cleared.
 
 One bounded Ponytail proposal pass found the native selects and small guarded mutation sufficient; no simplification candidate was accepted. Independent code and conformance reviews apply to this changed concern only; their final verdicts are recorded with the delivery checkpoint. The interaction brief, DESIGN.md, and matching native-field/dated-row sidecar examples describe the new location. Concrete design approval remains pending.
+
+## Five approved flow changes · 27 December 2026
+
+The user approved five prototype changes before deciding on the design: creating a week, choosing replacement dinners, shopping over several trips, comparing a conflict, and household and recipe upkeep. This section records implementation checks only. Independent review has not run, and concrete design approval is still pending.
+
+The focused checks were written first. All five sections failed because the behavior was missing, then passed. A later check that larger batches appear in the shopping preview also failed before its fix. One existing assertion changed on purpose: replacing Monday's fajitas now defaults Tuesday to chickpea curry instead of repeating Thursday's chili.
+
+A scripted Chromium run passed at 390 × 844 and 1440 × 900 with no page errors. It covered:
+
+- An empty household reaching a confirmed week; no diners, one meal, and a night nothing fits; an overlapping draft; discarding a draft; a preview refreshed after a restriction change; and Today and Shop on the new week.
+- Replacement picks, all options repeating, no option fitting, takeout, failed leftovers saved with 2× and with stop, and a stale control. On Today, the simpler version, confirmed leftovers, and takeout were confirmed; the swap and another household meal were opened in review and cancelled. The focused checks cover confirming a swap and the 1.5× choice.
+- Two shopping confirmations with the first unchanged, undoing an unavailable item, and reaching each affected dinner.
+- Both conflict choices, with the draft kept after cancelling and after an unrelated save.
+- Diner, restriction, member, invitation, and recipe changes, including validation errors, cancelling, the member's view, and unchanged recorded dinners.
+
+All 16 situations had no horizontal overflow at 320, 390, 768, 1280, and 1440 pixels. The new screens were also measured at 320, 768, and 1280. Phone and desktop screenshots were inspected; that led to fixes for a stretched badge and a misleading guidance message. No screen reader was used. The captures are temporary and not in the repository.

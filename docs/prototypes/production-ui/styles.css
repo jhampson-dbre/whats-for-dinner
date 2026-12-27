@@ -130,6 +130,7 @@ input[type='checkbox'], input[type='radio'] { accent-color: var(--color-cobalt);
 .check-label { display: flex; align-items: start; gap: 10px; min-height: 44px; font-weight: 400; }
 .check-label input { margin-top: 4px; }
 .check-label span { display: block; }
+.check-label .badge { display: inline-block; }
 fieldset { min-width: 0; margin: 26px 0; padding: 0; border: 0; }
 legend { padding: 0; margin-bottom: 12px; font-weight: 700; }
 .content-section { margin-top: 36px; }
@@ -206,6 +207,76 @@ dialog .actions { margin-top: 24px; }
 .loading-view h2 { margin-bottom: 12px; }
 .loading-view p { margin-bottom: 28px; }
 .loading-view .button { margin-top: 16px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.situation-panel label:not(:first-child) { margin-top: 12px; }
+.plan-tools { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 20px; margin-bottom: 24px; }
+.plan-tools > div:first-child:not(.actions) { flex: 0 1 340px; min-width: 0; }
+.row-issue { margin-top: 12px; padding: 10px 12px; border-radius: 6px; background: var(--color-warning-ground); color: var(--color-warning); font-size: .875rem; }
+.row-issue p { margin: 0 0 4px; padding: 0; background: none; }
+.row-issue .actions { gap: 4px 18px; }
+.issue-link { display: inline-flex; align-items: center; min-height: 44px; font-size: .875rem; font-weight: 650; }
+.row-issue .text-button { font-size: .875rem; text-decoration: underline; text-underline-offset: .22em; }
+.reason { margin: 6px 0 0; font-size: .875rem; color: var(--color-secondary); }
+.preview-row { grid-template-columns: 50px minmax(0, 1fr); }
+.night-row { display: grid; grid-template-columns: 50px minmax(0, 1fr) auto; align-items: end; gap: 16px; padding: 16px 24px; border-bottom: 1px solid var(--color-line); }
+.night-row:last-child { border-bottom: 0; }
+.night-row .day { align-self: center; }
+.night-row .check-label { align-items: center; margin: 0; }
+.night-row .check-label input { margin-top: 0; }
+select:disabled { background: var(--color-ground); color: var(--color-secondary); }
+.week-start input { max-width: 260px; }
+.week-start p { margin: 10px 0 0; }
+.week-start + .alert { margin-top: 24px; }
+.source-lines { margin: 4px 0 0; padding: 0; list-style: none; font-size: .8rem; font-weight: 400; color: var(--color-secondary); }
+.grocery-list { margin: 0; padding: 0; list-style: none; }
+.grocery-row.unavailable .item-name { color: var(--color-warning); }
+.grocery-row .check-label small { font-size: .8rem; }
+.shopping-history { margin-bottom: 24px; }
+.shopping-history h3 { margin-top: 20px; }
+summary { min-height: 28px; color: var(--color-cobalt); font-weight: 600; }
+.alert .list li { padding: 10px 0; align-items: center; border-color: #70500c40; }
+.alert .list small { color: inherit; }
+.alert .list + .button { margin-top: 12px; }
+.alert .secondary, .alert .check-label { color: var(--color-ink); }
+.recovery fieldset { margin: 16px 0; }
+.recovery-option { padding: 12px 0; border-bottom: 1px solid var(--color-line); }
+.recovery-option .check-label small, dialog .check-label small { display: block; color: var(--color-secondary); font-weight: 400; }
+.recovery-choice { padding: 6px 0 6px 28px; }
+.conflict { margin-bottom: 24px; padding: 24px; background: white; border: 2px solid var(--color-warning); border-radius: 12px; }
+.conflict > h2 { margin-bottom: 8px; }
+.conflict > p:last-child { margin: 14px 0 0; }
+.compare { margin: 20px 0; padding: 0; list-style: none; }
+.compare > li { padding: 16px 0; border-top: 1px solid var(--color-line); }
+.compare h3 + p { margin: 4px 0 10px; }
+.compare-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.compare-pair > div { padding: 12px 14px; background: var(--color-ground); border-radius: 6px; }
+.compare-pair > .mine { background: var(--color-periwinkle); }
+.compare h4 { margin: 0 0 4px; font-size: .875rem; font-weight: 600; color: var(--color-secondary); }
+.compare-pair p { margin: 0; font-weight: 700; }
+.compare-pair .muted { font-weight: 400; }
+.field-error { margin: 8px 0 0; color: var(--color-error); font-size: .875rem; font-weight: 600; }
+.field-error:empty { display: none; }
+[aria-invalid] { border-color: var(--color-error) !important; }
+.recipe-form { max-width: 720px; }
+.recipe-form > label:not(.check-label), .number-fields { margin-top: 20px; }
+.recipe-form > label:first-child { margin-top: 0; }
+.recipe-form .check-label { margin-top: 12px; }
+.recipe-form .actions { margin-top: 20px; }
+.recipe-form p.muted { margin: 8px 0 0; }
+.number-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+textarea { resize: vertical; }
+.row-actions { display: flex; gap: 18px; flex: 0 0 auto; }
+.list li > div:first-child { min-width: 0; overflow-wrap: anywhere; }
+.inline-form { width: 100%; }
+.inline-form label:not(:first-child), .inline-form .actions { margin-top: 12px; }
+.inline-form p { margin: 10px 0 0; }
+#restriction-form select, #restriction-form p { margin-bottom: 14px; }
+#restriction-form input { margin-bottom: 14px; }
+.access-list { margin: 8px 0 24px; }
+dialog h3 { margin-top: 24px; }
+dialog h4 { margin: 16px 0 0; font-size: .875rem; }
+dialog .changes { margin: 8px 0; }
+[tabindex='-1']:focus { outline: none; }
 @media (max-width: 1180px) {
   main { padding: 38px 30px 80px; }
   .app-shell { grid-template-columns: 212px minmax(0, 1fr); }
@@ -266,6 +337,13 @@ dialog .actions { margin-top: 24px; }
   .empty-state { padding: 28px 20px; }
   .alert { padding: 16px; }
   .form-row { grid-template-columns: minmax(0, 1fr); }
+  .night-row { grid-template-columns: 36px minmax(0, 1fr); gap: 6px 10px; padding: 14px 16px; }
+  .night-row .day { align-self: start; }
+  .night-row > .check-label { grid-column: 2; }
+  .preview-row { grid-template-columns: 36px minmax(0, 1fr); }
+  .conflict { padding: 18px 16px; }
+  .compare-pair, .number-fields { grid-template-columns: minmax(0, 1fr); }
+  .conflict .actions { flex-direction: column; align-items: stretch; }
   .feedback-row { grid-template-columns: 70px minmax(0, 1fr); gap: 12px; }
   dialog { padding: 22px; }
   dialog .actions { flex-direction: column; align-items: stretch; }

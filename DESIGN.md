@@ -229,7 +229,7 @@ Paper containers group a set of rows or a related form. The week board has a per
 
 Visible labels precede native inputs, selects, and textareas. White fields use a quiet blue-gray border (#a5b2cd), recorded control corners, and cobalt caret and focus. Placeholder text is a darker muted blue-gray (#586581). Checkboxes and radio buttons remain native and use cobalt accent, with visible label text.
 
-No separate custom validation-error or disabled-field visual variant is established by this prototype; native field behavior remains in effect.
+Recipe editing marks an invalid field with a Failure Red border and a short message directly below it, linked with `aria-describedby`. Disabled selects use Cool Ground with secondary ink. Multi-line recipe text uses a native textarea.
 
 ### Navigation
 
@@ -237,13 +237,13 @@ Five labeled task links share the same order: Today, Plan, Shop, Recipes, Househ
 
 ### State feedback
 
-Saved, pending, and failed messages occupy the same status position below the heading. Conflict and consequential change warnings use labeled alert surfaces. Loading uses static periwinkle placeholders. The brief saved-state animation changes yellow to the success ground with the recorded duration (140ms) and easing; reduced-motion preference disables animation and transitions.
+Saved, pending, and failed messages occupy the same status position below the heading. Consequential change warnings use labeled alert surfaces. A conflict uses a paper surface outlined in Caution Ochre, with the household's version and the draft in paired panels by date and field; the pairs stack on phone. Loading uses static periwinkle placeholders. The brief saved-state animation changes yellow to the success ground with the recorded duration (140ms) and easing; reduced-motion preference disables animation and transitions.
 
 **The State With Words Rule.** A state color always accompanies a readable status, label, or action. Saved and pending updates use status regions; failed saves use an alert.
 
 ### Dated rows and grocery rows
 
-The date column anchors a dinner's label, practical effort or leftover note, cooking-availability select, and change/history action. Every Plan date offers Hands-on, Quick-cook, and Hands-off, including dates that previously had no capacity badge. Completed records disable this control. Local mismatch guidance connects a changed setting to the dinner's Change action; protected meal reviews still show required leftover and grocery effects. Household keeps shared diners, restrictions, and access, while dated availability belongs to Plan. A grocery row pairs a native checkbox with the ingredient name, meal provenance, and unavailable-item action. Checked groceries gain a strike-through and muted name as well as the checked control. These are recurring record patterns, not separate decorative tiles.
+The date column anchors a dinner's label, practical effort or leftover note, cooking-availability select, and change/history action. Every Plan date offers Hands-on, Quick-cook, and Hands-off, including dates that previously had no capacity badge. Completed records disable this control. Local mismatch guidance connects a changed setting to the dinner's Change action; protected meal reviews still show required leftover and grocery effects. Rows needing attention carry a Caution Ground note inside the row, with a direct review link or change action. Household keeps shared diners, restrictions, and access, while dated availability belongs to Plan. A grocery row pairs a native checkbox with the ingredient name, meal provenance, and an unavailable action that can be undone. A combined amount lists each original line and dinner beneath it. Checked groceries gain a strike-through and muted name as well as the checked control. These are recurring record patterns, not separate decorative tiles.
 
 ## Do's and Don'ts
 
