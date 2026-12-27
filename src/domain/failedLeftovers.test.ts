@@ -110,6 +110,15 @@ describe('failed leftovers', () => {
     expect(after(2, '2026-08-16T10:00:00.000Z').future).toEqual(['stop'])
   })
 
+  it('judges a dinner recorded late by the day it was cooked', () => {
+    const state = household((next) => { next.plans[0].slots.push({ id: 'thu', date: '2026-08-20', mealId: 'chili', recipeId: 'chili-recipe' }, { id: 'fri', date: '2026-08-21', mealId: 'chili', leftoverFromSlotId: 'thu' }) })
+    const next = confirmFailedLeftover(state, target, { replacement: { kind: 'takeout' }, future: 2 }, { ...context(), now: '2026-08-22T12:00:00.000Z' })
+    Object.assign(next.plans[0].slots[3], { dinnerReadyAt: '2026-08-23T12:00:00.000Z', feedbackDismissed: true })
+    next.outcomes.push({ id: 'thu-outcome', planId: 'plan', planSlotId: 'thu', mealId: 'chili', recipeId: 'chili-recipe', leftoverCoverage: 'none' })
+    expect(failedLeftoverOptions(next, failure(next)).future).toEqual(['stop', 2])
+    expect(buildGroceryList(next, 'plan').items[0].label).toBe('4 cups beans')
+  })
+
   it('never rescales other dinners that were cooked before a larger batch was chosen', () => {
     const state = household((next) => {
       next.plans[0].slots.push({ id: 'thu', date: '2026-08-20', mealId: 'chili', recipeId: 'chili-recipe', cookingStartedAt: '2026-08-20T17:00:00.000Z', dinnerReadyAt: '2026-08-20T18:00:00.000Z' }, { id: 'sat', date: '2026-08-22', mealId: 'chili', recipeId: 'chili-recipe' })

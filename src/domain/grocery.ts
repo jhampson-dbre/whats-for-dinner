@@ -59,8 +59,9 @@ export const batchReason = (recipeId: string, amount: 1 | 1.5 | 2) => `Next batc
 /** The batch size a dinner was cooked at, or will be if nobody has started it. */
 export function batchMultiplier(plans: Plan[], recipe: Recipe, slot: Slot): number {
   const current = recipe.leftoverQuantityMultiplier ?? 1
-  const cookedAt = Date.parse(slot.cookingStartedAt ?? slot.dinnerReadyAt ?? '')
-  if (Number.isNaN(cookedAt)) return current
+  if (!slot.cookingStartedAt && !slot.dinnerReadyAt) return current
+  // A dinner recorded without timing may be recorded days late, so it counts as cooked by the end of its own day.
+  const cookedAt = slot.cookingStartedAt ? Date.parse(slot.cookingStartedAt) : Math.min(Date.parse(slot.dinnerReadyAt!), new Date(`${slot.date}T23:59:59`).getTime())
   const choices = plans.flatMap((plan) => plan.repairRevisions ?? []).flatMap((revision) => {
     const amount = ([1, 1.5, 2] as const).find((value) => revision.reason === batchReason(recipe.id, value))
     return amount ? [{ amount, at: Date.parse(revision.createdAt) }] : []

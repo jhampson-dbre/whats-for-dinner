@@ -321,9 +321,9 @@ The failed meal is never offered to cook again. A meal already in the week or ne
 labelled and never chosen by default. Stopping returns the meal's recipes to normal
 amounts and asks for a replacement for every other unfinished dinner that relied on its
 future leftovers, all in the same save. Leftovers already made and confirmed keep their
-dinner. If another of the meal's leftover pairs is waiting for feedback, that comes first.
+dinner, unless that meal can no longer be served. If another of the meal's leftover pairs is waiting for feedback, that comes first.
 A leftover night that has gone by without being recorded is listed too, with takeout
-already chosen. A dinner whose meal can no longer be served gets a replacement instead.
+already chosen.
 Reducing a later batch whose confirmed perishables were already bought needs explicit
 acknowledgement. The preview shows the changed dinner, next-time amounts, and grocery
 changes for dinners nobody has started; cooked food is never rebought or rescaled.
