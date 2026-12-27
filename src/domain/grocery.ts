@@ -1,10 +1,8 @@
-import { correctedOutcomes, type RawOutcome } from './outcomes.js'
-
 type Meal = { id: string; name: string }
 type Recipe = { id: string; mealId?: string; ingredients?: string[]; leftoverQuantityMultiplier?: 1.5 | 2 }
-type Slot = { id: string; date: string; mealId?: string; recipeId?: string; dinnerReadyAt?: string; leftoverFromSlotId?: string; leftoverLotIds?: string[] }
-type Plan = { id: string; confirmed?: boolean; slots: Slot[] }
-type GroceryState = { meals: Meal[]; recipes: Recipe[]; plans: Plan[]; outcomes?: Array<RawOutcome & { planSlotId?: string }> }
+type Slot = { id: string; date: string; mealId?: string; recipeId?: string; cookingStartedAt?: string; dinnerReadyAt?: string; leftoverFromSlotId?: string; leftoverLotIds?: string[] }
+type Plan = { id: string; confirmed?: boolean; slots: Slot[]; repairRevisions?: Array<{ createdAt: string; reason?: string }> }
+type GroceryState = { meals: Meal[]; recipes: Recipe[]; plans: Plan[] }
 
 export type GroceryItem = { id: string; label: string; sourceLines: string[]; sourceSlotIds: string[]; mealIds: string[]; manualQuantityAdjustment?: true }
 export type GroceryList = { items: GroceryItem[]; incompleteMeals: { mealId: string; mealName: string }[]; complete: boolean }
@@ -55,10 +53,24 @@ export function scaledIngredientLine(line: string, multiplier: number): string |
   return `${quantity} ${plural(value.unit, quantity)} ${value.ingredient}`
 }
 
+/** Kept in repair history so a dinner cooked before the choice is not taken for one cooked at the new amount. */
+export const batchReason = (recipeId: string, amount: 1 | 1.5 | 2) => `Next batch of ${recipeId}: ${amount}x`
+
+/** The batch size a dinner was cooked at, or will be if nobody has started it. */
+export function batchMultiplier(plans: Plan[], recipe: Recipe, slot: Slot): number {
+  const current = recipe.leftoverQuantityMultiplier ?? 1
+  const cookedAt = Date.parse(slot.cookingStartedAt ?? slot.dinnerReadyAt ?? '')
+  if (Number.isNaN(cookedAt)) return current
+  const choices = plans.flatMap((plan) => plan.repairRevisions ?? []).flatMap((revision) => {
+    const amount = ([1, 1.5, 2] as const).find((value) => revision.reason === batchReason(recipe.id, value))
+    return amount ? [{ amount, at: Date.parse(revision.createdAt) }] : []
+  }).sort((a, b) => a.at - b.at)
+  return choices.some((choice) => choice.at > cookedAt) ? choices.filter((choice) => choice.at <= cookedAt).at(-1)?.amount ?? 1 : current
+}
+
 export function buildGroceryList(state: GroceryState, planId: string): GroceryList {
   const plan = state.plans.find((item) => item.id === planId && item.confirmed)
   if (!plan) return { items: [], incompleteMeals: [], complete: true }
-  const fellShort = new Set(correctedOutcomes(state.outcomes ?? []).flatMap((outcome) => outcome.planSlotId && (outcome.leftoverCoverage === 'none' || outcome.leftoverCoverage === 'some') ? [outcome.planSlotId] : []))
   const items: GroceryItem[] = []
   const merged = new Map<string, { quantity: number; item: GroceryItem }>()
   const incompleteMeals: GroceryList['incompleteMeals'] = []
@@ -68,8 +80,7 @@ export function buildGroceryList(state: GroceryState, planId: string): GroceryLi
     if (!meal) continue
     const recipe = state.recipes.find((item) => item.id === slot.recipeId) ?? state.recipes.find((item) => item.mealId === meal.id)
     if (!recipe?.ingredients?.length) { incompleteMeals.push({ mealId: meal.id, mealName: meal.name }); continue }
-    // A larger batch chosen after a shortfall is for later cooking, so it never rescales the dinner that fell short.
-    const multiplier = fellShort.has(slot.id) ? 1 : recipe.leftoverQuantityMultiplier ?? 1
+    const multiplier = batchMultiplier(state.plans, recipe, slot)
     for (const [lineIndex, sourceLine] of recipe.ingredients.entries()) {
       const value = parsed(sourceLine)
       if (!value) { items.push({ id: `${slot.id}:${lineIndex}`, label: sourceLine, sourceLines: [sourceLine], sourceSlotIds: [slot.id], mealIds: [meal.id], ...(multiplier !== 1 && { manualQuantityAdjustment: true as const }) }); continue }

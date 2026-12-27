@@ -36,6 +36,14 @@ function DinnerSelect({ label, options, value, onChange }: { label: string; opti
   </select></label></p>
 }
 
+function TakeoutReason({ label, value, onChange }: { label: string; value: TakeoutContext | ''; onChange: (context: TakeoutContext | '') => void }) {
+  return <p><label>{label} <select value={value} onChange={(event) => onChange(event.target.value as TakeoutContext | '')}>
+    <option value="">Not sure</option>
+    <option value="unforeseeable-disruption">Something unexpected came up</option>
+    <option value="predictable-planning-or-acceptance-failure">The plan didn’t fit the time, effort, or people</option>
+  </select></label></p>
+}
+
 export function FailedLeftoverRepair({ state, failure, today, focusHeading, onConfirm, onCorrect, onClose }: {
   state: AppStateV4
   failure: FailedLeftover
@@ -55,6 +63,7 @@ export function FailedLeftoverRepair({ state, failure, today, focusHeading, onCo
   const [takeoutContext, setTakeoutContext] = useState<TakeoutContext | ''>('')
   const [future, setFuture] = useState<FutureBatch | undefined>(options.future.length === 1 ? options.future[0] : undefined)
   const [otherPicks, setOtherPicks] = useState<Record<string, string>>({})
+  const [otherContexts, setOtherContexts] = useState<Record<string, TakeoutContext | ''>>({})
   const [acknowledged, setAcknowledged] = useState(false)
   const heading = useRef<HTMLHeadingElement>(null)
   useEffect(() => { if (focusHeading) heading.current?.focus() }, [focusHeading])
@@ -65,9 +74,9 @@ export function FailedLeftoverRepair({ state, failure, today, focusHeading, onCo
   const replacement = parseReplacement(picked, sameDay ? takeoutContext || undefined : 'planned')
   const others = future === 'stop' ? otherLeftoverDinners(state, failure, { replacement, others: Object.fromEntries(Object.entries(otherPicks).flatMap(([slotId, value]) => {
     const date = state.plans.flatMap((item) => item.slots).find((slot) => slot.id === slotId)?.date
-    const chosen = parseReplacement(value, date && date > today ? 'planned' : undefined)
+    const chosen = parseReplacement(value, date && date > today ? 'planned' : otherContexts[slotId] || undefined)
     return chosen ? [[slotId, chosen]] : []
-  })) }) : []
+  })) }, today) : []
   const choice = replacement && future ? { replacement, future, ...(others.length > 0 && { others: Object.fromEntries(others.flatMap((item) => item.replacement ? [[item.slotId, item.replacement]] : [])) }) } : undefined
   const result = choice && tryPreview(state, failure, choice)
   const preview = typeof result === 'object' ? result : undefined
@@ -84,24 +93,23 @@ export function FailedLeftoverRepair({ state, failure, today, focusHeading, onCo
     {capacity !== 'normal' && <p>{day} is a {capacity === 'hands-off' ? 'hands-off night, so only slow-cooker meals are offered' : 'quick-cook night, so only meals with 30 minutes or less hands-on are offered'}, along with any confirmed leftovers and takeout.</p>}
     {options.meals.length === 0 && options.leftovers.length === 0 && <p>No household dinner fits {day}. Choose takeout, or decide later and review your meals first.</p>}
     {options.meals.length > 0 && !options.defaultMealId && !picked && <p>Every dinner that fits is already in this week or new to your household, so nothing is chosen for you.</p>}
-    {picked === 'takeout' && sameDay && <p><label>What led to takeout? (optional) <select value={takeoutContext} onChange={(event) => setTakeoutContext(event.target.value as TakeoutContext | '')}>
-      <option value="">Not sure</option>
-      <option value="unforeseeable-disruption">Something unexpected came up</option>
-      <option value="predictable-planning-or-acceptance-failure">The plan didn’t fit the time, effort, or people</option>
-    </select></label></p>}
+    {picked === 'takeout' && sameDay && <TakeoutReason label="What led to takeout? (optional)" value={takeoutContext} onChange={setTakeoutContext} />}
     <fieldset><legend>Next time you cook {meal.name}</legend>
-      {options.future.map((value) => <label key={value}><input type="radio" name="future-batch" checked={future === value} onChange={() => { setFuture(value); setAcknowledged(false) }} /> {value === 'stop' ? 'Stop planning leftovers from it' : `Cook ${value}x the recipe and keep planning leftovers`}</label>)}
+      {options.future.map((value) => <label key={value}><input type="radio" name="future-batch" checked={future === value} onChange={() => { setFuture(value); setAcknowledged(false) }} /> {value === 'stop' ? 'Stop planning leftovers from it' : value === recipe?.leftoverQuantityMultiplier ? `Keep the ${value}x recipe you already chose, and keep planning leftovers` : `Cook ${value}x the recipe and keep planning leftovers`}</label>)}
       {options.future.length === 1 && <p>{!meal.plannedLeftoverDinner ? `${meal.name} is no longer set to cover a leftover dinner, so a larger batch isn’t offered.` : recipe?.leftoverQuantityMultiplier === 2 ? 'Twice the recipe still wasn’t enough, so a larger batch isn’t offered.' : 'This meal has no ingredient list, so there is no amount to increase.'}</p>}
     </fieldset>
     {others.length > 0 && <fieldset><legend>Other nights that relied on {meal.name} leftovers</legend>
       <p>Stopping means these dinners need a replacement too.</p>
-      {others.map((item) => <DinnerSelect key={item.slotId} label={item.past ? `What happened on ${fullDate(item.date)}? It wasn’t recorded` : `New dinner for ${fullDate(item.date)}`} options={item.options} value={valueOf(item.replacement)} onChange={(value) => { setOtherPicks((current) => ({ ...current, [item.slotId]: value })); setAcknowledged(false) }} />)}
+      {others.map((item) => <div key={item.slotId}><DinnerSelect label={item.past ? `What happened on ${fullDate(item.date)}? It wasn’t recorded` : `New dinner for ${fullDate(item.date)}`} options={item.options} value={valueOf(item.replacement)} onChange={(value) => { setOtherPicks((current) => ({ ...current, [item.slotId]: value })); setAcknowledged(false) }} />
+        {item.replacement?.kind === 'takeout' && item.date <= today && <TakeoutReason label={`What led to takeout on ${fullDate(item.date)}? (optional)`} value={otherContexts[item.slotId] ?? ''} onChange={(value) => { setOtherPicks((current) => ({ ...current, [item.slotId]: 'takeout' })); setOtherContexts((current) => ({ ...current, [item.slotId]: value })) }} />}
+      </div>)}
     </fieldset>}
     <h3>What will change</h3>
     {!preview || !choice ? <p>{typeof result === 'string' ? result : 'Answer both questions to see the changes.'}</p> : <>
       <ul>
         <li>{fullDate(dependent.date)}: {meal.name} leftovers → {describe(options, picked)}</li>
         {others.map((item) => <li key={item.slotId}>{fullDate(item.date)}: {meal.name} leftovers → {describe(item.options, valueOf(item.replacement))}</li>)}
+        {preview.kept.map((item) => <li key={item.slotId}>{fullDate(item.date)}: keeps its confirmed {meal.name} leftovers</li>)}
         <li>Later {meal.name}: {choice.future === 'stop' ? 'no leftovers planned, normal recipe amounts' : `${choice.future}x the recipe, leftovers still planned`}</li>
       </ul>
       {preview.batch.length > 0 && <><h4>{meal.name} amounts next time</h4><ul>{preview.batch.map((line, index) => <li key={index}>{line.after ? `${line.before} → ${line.after}` : `${line.before} (adjust by hand)`}</li>)}</ul></>}

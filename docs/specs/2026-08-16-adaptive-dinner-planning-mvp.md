@@ -322,7 +322,8 @@ labelled and never chosen by default. Stopping returns the meal's recipes to nor
 amounts and asks for a replacement for every other unfinished dinner that relied on its
 future leftovers, all in the same save. Leftovers already made and confirmed keep their
 dinner. If another of the meal's leftover pairs is waiting for feedback, that comes first.
-An older leftover night nobody recorded is listed too, with takeout already chosen.
+A leftover night that has gone by without being recorded is listed too, with takeout
+already chosen. A dinner whose meal can no longer be served gets a replacement instead.
 Reducing a later batch whose confirmed perishables were already bought needs explicit
 acknowledgement. The preview shows the changed dinner, next-time amounts, and grocery
 changes for dinners nobody has started; cooked food is never rebought or rescaled.
@@ -330,7 +331,8 @@ changes for dinners nobody has started; cooked food is never rebought or rescale
 Increasing quantity is a future preference on the specific failed leftover-producing
 recipe; it cannot repair food already cooked. Name-only meals can only remove leftover
 planning. The user selects `1.5x` or `2x`, and the immediate dependent dinner is still
-repaired. After a failed `2x` yield, further increase is not offered and leftover
+repaired. Only amounts larger than the batch that was actually cooked are offered, and an
+amount already chosen since then can be kept. After a failed `2x` yield, further increase is not offered and leftover
 planning remains suspended until removed. The preference and immediate repair are saved
 only together after preview and confirmation. Grocery derivation scales only quantities
 the existing decimal-and-known-unit parser can parse. Other raw ingredient lines remain
