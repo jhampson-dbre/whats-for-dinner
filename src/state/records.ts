@@ -1,0 +1,117 @@
+import { z } from 'zod'
+import { appStateV4Schema, type AppStateV4 } from './schema'
+
+export const recordKinds = ['settings', 'meal', 'recipe', 'plan', 'slot', 'shopping-item', 'repair', 'outcome', 'leftover-lot'] as const
+export type RecordKind = typeof recordKinds[number]
+export type RecordChange = { kind: RecordKind; id: string; planId?: string; position?: number; value: unknown }
+
+const maxChanges = 100
+const maxRecordBytes = 32 * 1024
+// The server allows 256 KiB for the whole request; leave room for its envelope.
+const maxBatchBytes = 255 * 1024
+
+export const recordKey = ({ kind, id }: { kind: string; id: string }) => `${kind}:${id}`
+const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
+
+// Shared history outlives the browser-only document caps, as in api/records.ts.
+const plan = appStateV4Schema.shape.plans.element
+const shopping = plan.shape.shopping.unwrap()
+const sharedStateSchema = appStateV4Schema.safeExtend({
+  meals: z.array(appStateV4Schema.shape.meals.element),
+  recipes: z.array(appStateV4Schema.shape.recipes.element),
+  plans: z.array(plan.safeExtend({
+    repairRevisions: z.array(plan.shape.repairRevisions.unwrap().element).optional(),
+    shopping: shopping.safeExtend({ items: z.array(shopping.shape.items.element) }).optional(),
+  })),
+  leftoverLots: z.array(appStateV4Schema.shape.leftoverLots.element),
+  outcomes: z.array(appStateV4Schema.shape.outcomes.element),
+})
+
+export function validSharedState(state: AppStateV4): boolean {
+  return sharedStateSchema.safeParse(state).success
+}
+
+/** Grocery ids contain ":", which record ids do not allow. */
+export function withRecordIds(state: AppStateV4): AppStateV4 {
+  if (!state.plans.some((plan) => plan.shopping?.items.some((item) => item.id?.includes(':')))) return state
+  return { ...state, plans: state.plans.map((plan) => plan.shopping ? { ...plan, shopping: { ...plan.shopping, items: plan.shopping.items.map((item) => ({ ...item, id: item.id?.replaceAll(':', '_') })) } } : plan) }
+}
+
+export function toRecords(state: AppStateV4): Map<string, RecordChange> {
+  const rows: RecordChange[] = [{ kind: 'settings', id: 'settings', value: state.household }]
+  const add = (kind: RecordKind, values: Array<{ id?: string }>, planId?: string) => values.forEach((value, position) => rows.push({ kind, id: value.id ?? '', ...(planId !== undefined && { planId, position }), value }))
+  add('meal', state.meals)
+  add('recipe', state.recipes)
+  for (const { slots, repairRevisions, shopping, ...header } of state.plans) {
+    const { items, ...evidence } = shopping ?? { items: [] }
+    rows.push({ kind: 'plan', id: header.id, value: { ...header, ...(shopping && { shopping: evidence }) } })
+    add('slot', slots, header.id)
+    add('shopping-item', items, header.id)
+    add('repair', repairRevisions ?? [], header.id)
+  }
+  add('leftover-lot', state.leftoverLots)
+  add('outcome', state.outcomes)
+  // JSON drops the undefined fields that the app uses to clear a value.
+  return new Map(rows.map((row) => [recordKey(row), JSON.parse(JSON.stringify(row)) as RecordChange]))
+}
+
+/** Rebuilds the working state. Rows of one kind must be in server order. Throws if they do not form a valid household. */
+export function fromRecords(rows: RecordChange[]): AppStateV4 {
+  const values = (kind: RecordKind, planId?: string) => rows.filter((row) => row.kind === kind && row.planId === planId)
+    .sort((a, b) => (a.position ?? 0) - (b.position ?? 0)).map((row) => row.value)
+  const plans = values('plan').map((value) => {
+    const header = value as { id: string; shopping?: object }
+    const repairRevisions = values('repair', header.id)
+    return {
+      ...header, slots: values('slot', header.id),
+      ...(repairRevisions.length && { repairRevisions }),
+      ...(header.shopping && { shopping: { ...header.shopping, items: values('shopping-item', header.id) } }),
+    }
+  })
+  return sharedStateSchema.parse({
+    schemaVersion: 4,
+    household: values('settings')[0] ?? { diners: [], hardRestrictions: [], scheduleExceptions: [] },
+    meals: values('meal'), recipes: values('recipe'), plans, leftoverLots: values('leftover-lot'), outcomes: values('outcome'),
+  }) as AppStateV4
+}
+
+function same(a: unknown, b: unknown): boolean {
+  if (a === b) return true
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
+  const keys = Object.keys(a)
+  return keys.length === Object.keys(b).length && keys.every((key) => key in b && same((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
+}
+
+const emptySettings = { diners: [], hardRestrictions: [], scheduleExceptions: [] }
+
+export function changedRecords(before: Map<string, RecordChange>, after: Map<string, RecordChange>): RecordChange[] {
+  return [...after].filter(([key, row]) => !same(before.get(key)?.value ?? (row.kind === 'settings' ? emptySettings : undefined), row.value))
+    .map(([key, row]) => { const prior = before.get(key); return prior?.planId === undefined ? row : { ...row, planId: prior.planId, position: prior.position } })
+}
+
+/** Clearing a compatibility check is always safe on its own, so these may be saved ahead of the rest. */
+function clearsSafetyReview(before: Map<string, RecordChange>, row: RecordChange): boolean {
+  const prior = before.get(recordKey(row))
+  return row.kind === 'meal' && Boolean(prior) && (row.value as { safetyReview?: string }).safetyReview === 'unknown'
+    && same({ ...(prior!.value as object), safetyReview: 'unknown' }, row.value)
+}
+
+const fits = (changes: RecordChange[]) => changes.length <= maxChanges && bytes(changes) <= maxBatchBytes
+
+/**
+ * The next write. A changeset is atomic, except that clearing more compatibility checks than
+ * one write holds goes first, so a new restriction is never saved beside an old approval.
+ */
+export function nextBatch(before: Map<string, RecordChange>, changes: RecordChange[]): RecordChange[] {
+  if (fits(changes)) return changes
+  const batch: RecordChange[] = []
+  for (const row of changes.filter((change) => clearsSafetyReview(before, change))) {
+    if (!fits([...batch, row])) break
+    batch.push(row)
+  }
+  return batch.length ? batch : changes
+}
+
+export function canSave(before: Map<string, RecordChange>, changes: RecordChange[]): boolean {
+  return changes.every((row) => bytes(row.value) <= maxRecordBytes) && (fits(changes) || fits(changes.filter((row) => !clearsSafetyReview(before, row))))
+}

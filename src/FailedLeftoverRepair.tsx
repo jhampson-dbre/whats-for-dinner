@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type RefObject } from 'react'
 import { effectiveCapacity } from './domain/weeklyPlan'
 import { failedLeftoverOptions, otherLeftoverDinners, previewFailedLeftover, type FailedLeftover, type FailedLeftoverPreview, type FailedLeftoverChoice, type FutureBatch, type Replacement, type ReplacementOptions } from './domain/failedLeftovers'
 import type { AppStateV4 } from './state/schema'
 
+export type ReadyRepair = { choice: FailedLeftoverChoice; perishableAcknowledged: boolean } | undefined
 type TakeoutContext = Extract<Replacement, { kind: 'takeout' }>['takeoutContext']
 
 const format = (date: string, options: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat('en-US', { ...options, timeZone: 'UTC' }).format(new Date(`${date}T00:00:00Z`))
@@ -44,12 +45,14 @@ function TakeoutReason({ label, value, onChange }: { label: string; value: Takeo
   </select></label></p>
 }
 
-export function FailedLeftoverRepair({ state, failure, today, focusHeading, onConfirm, onCorrect, onClose }: {
+export function FailedLeftoverRepair({ state, failure, today, focusHeading, readyRef, onConfirm, onCorrect, onClose }: {
   state: AppStateV4
   failure: FailedLeftover
   today: string
   focusHeading: boolean
-  onConfirm: (choice: FailedLeftoverChoice, perishableAcknowledged: boolean) => void
+  /** Kept up to date with what is on screen, because checking for the household's latest version takes a moment. */
+  readyRef: RefObject<ReadyRepair>
+  onConfirm: () => void
   onCorrect: () => void
   onClose: () => void
 }) {
@@ -80,6 +83,11 @@ export function FailedLeftoverRepair({ state, failure, today, focusHeading, onCo
   const choice = replacement && future ? { replacement, future, ...(others.length > 0 && { others: Object.fromEntries(others.flatMap((item) => item.replacement ? [[item.slotId, item.replacement]] : [])) }) } : undefined
   const result = choice && tryPreview(state, failure, choice)
   const preview = typeof result === 'object' ? result : undefined
+  const canSave = Boolean(preview && (preview.perishable.length === 0 || acknowledged))
+  useEffect(() => {
+    readyRef.current = canSave && choice ? { choice, perishableAcknowledged: acknowledged } : undefined
+    return () => { readyRef.current = undefined }
+  })
   const noIngredients = [replacement, ...others.map((item) => item.replacement)].flatMap((item) => {
     const chosen = item?.kind === 'meal' ? state.meals.find((candidate) => candidate.id === item.mealId) : undefined
     return chosen && !state.recipes.some((entry) => (entry.mealId === chosen.id || chosen.recipeIds?.includes(entry.id)) && entry.ingredients?.length) ? [chosen.name] : []
@@ -127,7 +135,7 @@ export function FailedLeftoverRepair({ state, failure, today, focusHeading, onCo
       {preview.perishable.length > 0 && <label><input type="checkbox" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} /> Some fresh food you already bought may not be used: {preview.perishable.join(', ')}. Change the plan anyway.</label>}
     </>}
     <p className="actions">
-      <button disabled={!preview || (preview.perishable.length > 0 && !acknowledged)} onClick={() => choice && onConfirm(choice, acknowledged)}>{others.length > 0 ? 'Save all choices' : 'Save both choices'}</button>
+      <button disabled={!canSave} onClick={onConfirm}>{others.length > 0 ? 'Save all choices' : 'Save both choices'}</button>
       <button onClick={onClose}>Decide later</button>
       <button onClick={onCorrect}>There were enough leftovers</button>
     </p>

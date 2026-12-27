@@ -1,0 +1,39 @@
+# Shared household state in the client
+
+`App` takes an optional `household` session. With one, every screen reads and writes the shared records through `src/state/sharedHousehold.ts`. Without one, the app keeps using this browser's own saved data, exactly as before. The two never mix: shared mode does not read, change, import, or upload the browser's `whats-for-dinner.app-state` value.
+
+## Connecting sign-in
+
+`SessionGate` passes the session to `App`, or nothing when sign-in is not configured:
+
+```tsx
+<SessionGate>{(household) => <App household={household} />}</SessionGate>
+```
+
+- `getAccessToken` gives tokens for one person only (`accessTokenFor` in `src/session/session.ts`): `null` once that person is signed out or someone else has signed in, and an error when that is unknown, such as offline. The store asks for a renewed token once after a 401. `SessionGate` also remounts `App` when the person changes. Together these mean one person's change can never be sent as another's.
+- `onUnsaved` reports an unsaved change and whether it was settled or lost. The callback given at mount is used throughout.
+
+**When a session ends with an unsaved change**, the change is dropped with the rest of the household's data, and a notice says that the last change may not have been saved. It stays, across a new sign-in, until someone presses OK or the page is reloaded. Nothing more is sent for it, although a write already on its way may still land. The change is not kept for a later sign-in, because the next person to use a shared tablet may be someone else. Choosing Sign out with an unsaved change asks first.
+
+## What the store guarantees
+
+`createSharedHousehold(session)` exposes `getSnapshot`, `subscribe`, `refresh`, `commit`, `reapply`, `retry`, `discardDraft`, and `renew` (which supplies a newer token source). Later screens should use these and not add their own persistence.
+
+- **One revision.** Loading pins every page to one household revision and starts again if it changes midway.
+- **Changed records only.** `commit(next, from)` compares `next` with the last saved records. `from` must be the `state` object that `next` was worked out from; if the state has moved on, the commit is refused as `stale`. Carry it, with the plan and slot ids, through any preview or confirmation.
+- **Honest status.** `save` is `pending`, `saved`, `failed`, `signed-out`, `rejected`, or `conflict`. Edits made while a save is pending go out together in the next write. Every other unsaved state blocks new edits until the person decides; trying one brings the notice back into view and keeps what was typed in a form.
+- **Safe retry.** After a lost connection or a 5xx the write may have landed. `retry()` repeats it with the same idempotency key. `discardDraft()` reloads first.
+- **No merging.** On a conflict, `state` is the household's version, `draft` is the unsaved change, and `base` is what the draft was made from. That is enough to show a comparison. If `refreshFailed` is also set, the last check failed: `state` may be out of date, and is still `base` if the household's version never loaded. `reapply` is blocked until a refresh succeeds. `reapply(next, state)` saves a change reviewed against `state`; until it is accepted the draft stays. `commit` stays blocked, so an unrelated edit cannot replace the draft.
+- **Stale previews.** `serverVersion` changes whenever `state` is replaced from the server. Drop previews and controls built before it. Refresh runs on load, on return to the app, on request, and before each week, repair, or shopping confirmation. While an unsaved change waits for a decision, a refresh only checks access. An expired sign-in found by a refresh is reported only as `refreshFailed`. `SessionGate` handles an ended session itself; if the server refuses even a renewed token, the gate treats that as a connection problem and keeps the session.
+- **Revoked access.** A 403 removes all household content from memory.
+
+Unsaved changes live only in memory, so nothing about the household is left on a shared tablet. Leaving the page with one asks first where the browser supports that prompt; mobile browsers may not.
+
+## Limits that come from the records API
+
+- Nothing can be deleted. A commit that would remove a meal, recipe, plan, or history entry is refused as `removal`. Reset, backup import, and replacing an untouched week are therefore not offered in shared mode; an overlapping week is repaired dinner by dinner.
+- A write holds at most 100 records. Clearing compatibility checks is split across writes, always before the restriction or diner change that caused it. Anything else over the limit is refused as `too-large`, including confirming one week's shopping with 100 or more separate ingredients.
+- A meal cannot be unmarked as covering a leftover dinner while an unfinished dinner relies on it. The API would then refuse every save on those dinners. Choosing "Stop planning leftovers" in the leftover repair replaces them in the same save, so it is accepted.
+- Leftovers are used by linking a dinner to them. Their record stays active; only changing the source dinner or correcting its feedback deactivates it, permanently.
+- Shopping is fixed once confirmed, so several trips per week need an API change.
+- Records do not say who changed them, so a conflict cannot name the person.
