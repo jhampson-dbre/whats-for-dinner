@@ -11,3 +11,9 @@ section { margin: 2rem 0; }
 .recipe-import fieldset { display: grid; gap: .5rem; }
 .weekly-plan-preview { padding: 1rem; border: 1px solid #c8c6bd; border-radius: .5rem; }
 .weekly-plan-preview small { color: #4b534c; }
+.household-bar { display: flex; flex-wrap: wrap; gap: .75rem; align-items: start; justify-content: flex-end; padding: .5rem 1rem; border-bottom: 1px solid #c8c6bd; }
+.household-bar details { margin-right: auto; }
+.household-bar ul { display: grid; gap: .5rem; padding: 0; list-style: none; }
+.household-bar p { margin: 0; }
+.household-bar details p { margin: .75rem 0; }
+.tablet-code { font: 600 1.75rem ui-monospace, monospace; letter-spacing: .1em; text-transform: uppercase; }

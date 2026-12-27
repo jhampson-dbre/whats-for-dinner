@@ -46,11 +46,11 @@ afterEach(() => {
   vi.resetModules()
 })
 
-async function run(expected: string, databaseUrl = 'postgresql://postgres:postgres@localhost/postgres') {
+async function run(expected: string, databaseUrl = 'postgresql://postgres:postgres@localhost/postgres', args = ['verify', 'copied-dir', expected, 'offsite://backup/one']) {
   process.env.DATABASE_URL = databaseUrl
   process.env.BACKUP_KEY_HEX = '01'.repeat(32)
   process.env.BACKUP_OPERATOR = 'test'
-  process.argv = ['node', 'household-backup.ts', 'verify', 'copied-dir', expected, 'offsite://backup/one']
+  process.argv = ['node', 'household-backup.ts', ...args]
   await import('../scripts/household-backup.ts')
 }
 
@@ -121,4 +121,9 @@ it('keeps corrected effort inactive when its slot later becomes a leftover consu
   ]
   await run(fixture(rows, [{ outcomeId: 'o1', mealId: 'm1', recipeId: '', minutes: 20, active: false }]))
   expect(state.queries.some((entry) => entry.text.includes('insert into public.household_backup_audit'))).toBe(true)
+})
+
+it('refuses to invite a placeholder tablet address', async () => {
+  await expect(run('', undefined, ['invite', 'archive-dir', '11111111-1111-4111-8111-111111111111', 'tablet-1@tablet.invalid', 'https://dinner.example/'])).rejects.toThrow(/add this family member again/i)
+  expect(state.queries.map((entry) => entry.text)).toEqual(['select current_user'])
 })
