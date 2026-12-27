@@ -24,8 +24,8 @@ Open `docs/prototypes/production-ui/index.html` through the existing Vite develo
 
 `Plan a week` (empty household) and `Plan another week` open one flow: choose the first date, set each night's cooking availability or explicit takeout, preview seven dinners with a plain reason each, save a draft, then confirm it. The empty state ends when a week exists.
 
-- Only confirmed-compatible meals that fit the night are used. Name-only meals fit hands-on nights only.
-- The least-used fitting meals come first, and back-to-back repeats are avoided when another least-used meal fits. A meal marked as making an extra dinner reserves the first later hands-off, then quick-cook, then hands-on night.
+- Only confirmed-compatible meals that fit the night are used. A name-only meal fits hands-on nights. It also fits a quick-cook night once its known hands-on time, usually from recorded dinners, is 30 minutes or less. Unknown time never fits a quick-cook night, and a name-only meal never fits a hands-off night.
+- The least-used fitting meals come first, and back-to-back repeats are avoided when another least-used meal fits. A meal that is the only fit for a later night is kept for that night when another will do. If the first choices leave no varied week, other least-used choices are tried. A meal marked as making an extra dinner reserves the first later hands-off, then quick-cook, then hands-on night.
 - Takeout is never added for the household.
 - With no diners, fewer than two ready meals, a night nothing fits, or only one meal that fits all the cooking nights, the preview explains what to do and offers nothing to save. Repeats are fine when two or more meals fit.
 - Quick-cook fit and the reasons shown use the average hands-on time the household has recorded for that recipe version. Without a record they use the recipe's own time.
@@ -43,7 +43,7 @@ The readiness column and phone action dock lead from reviewing the week to confi
 
 Confirmed-plan repair is a protected review. It lists the selected dinner and every required unfinished dependency change, then requires one confirmation. A source change must not leave a hands-off leftover target with an incompatible or unknown replacement. Completed dependent dinners block contradictory source changes until corrected first. A stale household revision cannot apply the preview.
 
-The household picks every dependent replacement. The default is a fitting dinner not already in the week. When every fitting dinner would be a repeat, nothing is chosen until the person picks. A repeat says which day it is planned, takeout is a separate choice, and shopping effects follow the picks. When nothing fits, the review stays unanswered until takeout is chosen or it is cancelled.
+The household picks every dependent replacement. The default is a fitting dinner not already in the week. When every fitting dinner would be a repeat, nothing is chosen until the person picks. The `Change` menu also starts unanswered when the current dinner is no longer one of the options. A repeat says which day it is planned, takeout is a separate choice, and shopping effects follow the picks. When nothing fits, the review stays unanswered until takeout is chosen or it is cancelled.
 
 `Plans changed` opens recovery choices on Today: a stored simpler version, a swap that fits both dates, confirmed leftovers from the same week, another household meal, or takeout. Each appears only when it can be carried out, and each goes through the same review.
 
@@ -55,7 +55,7 @@ Food that only moves to another date keeps its check or unavailable mark, and a 
 
 Confirming a partial shop records it and leaves the list open. Further checks can be confirmed again, and earlier confirmations never change. Shop and Plan name the dinners using an unavailable ingredient, each with a direct change action.
 
-A combined row that is only partly checked says so in the list, the confirmation, and history. Marking it unavailable affects only the part not yet bought, and undo restores earlier checks. An unavailable ingredient stays excluded from replacements after its dinner changes, until it is bought or made available again in Shop. Different amounts of the same ingredient, including fractions, count as the same ingredient.
+A combined row that is only partly checked says so in the list, the confirmation, and history. Marking it unavailable affects only the part not yet bought, and undo restores earlier checks. An unavailable ingredient stays excluded from replacements after its dinner changes, until it is bought or made available again in Shop, where it keeps its original wording. Different amounts of the same ingredient, including fractions, count as the same ingredient.
 
 ### Exploring meal choices
 
@@ -67,7 +67,7 @@ The sample library includes several confirmed slow-cooker meals, quick meals, a 
 | Quick dinner and dependent leftovers | On Monday, choose a quick fried rice or couscous dinner. Its review also asks for the required Tuesday replacement because Monday's original leftover source is removed. |
 | A longer cooking night | Roast vegetable lasagne is available on hands-on nights such as Wednesday, but excluded from Monday's initial quick-cook and Thursday's hands-off choices. Changing Monday to Hands-on makes it eligible there. |
 | Compatibility awaiting confirmation | Creamy slow-cooker chicken appears in Recipes as needing review and is excluded from dinner choices until the household explicitly confirms compatibility. Its title or ingredients do not certify it. |
-| Incomplete meal information | Sandwich night remains a name-only meal needing review. Confirming compatibility makes it available on a normal night; constrained-night capacity and groceries stay unknown. |
+| Incomplete meal information | Sandwich night remains a name-only meal needing review. Confirming compatibility makes it available on a hands-on night. Recording 30 minutes or less of hands-on time also makes it available on quick-cook nights. Its groceries stay unknown. |
 
 Confirm the week before trying a repair after shopping: in Shop, check an ingredient belonging to an unaffected dinner and confirm shopping, then swap Thursday's meal. The preview distinguishes removed ingredients, new unchecked ingredients, and retained checked commitments. The updated list needs confirmation, while the previous shopping record remains inspectable. In `Try a situation`, `Reset sample data` restores the sample week and compatibility assertions; none of these actions saves real household data.
 

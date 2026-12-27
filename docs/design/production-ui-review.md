@@ -77,7 +77,7 @@ One bounded Ponytail proposal pass found the native selects and small guarded mu
 
 ## Five approved flow changes · 27 December 2026
 
-The user approved five prototype changes before deciding on the design: creating a week, choosing replacement dinners, shopping over several trips, comparing a conflict, and household and recipe upkeep. Independent code and requirements reviews then ran on commit e39ff6d and found the defects listed below. The fixes have not been independently re-reviewed, and concrete design approval is still pending.
+The user approved five prototype changes before deciding on the design: creating a week, choosing replacement dinners, shopping over several trips, comparing a conflict, and household and recipe upkeep. Independent code and requirements reviews then ran on commit e39ff6d and found the defects listed below. A re-review of the fixes in b5fab4f confirmed all sixteen and found four more defects, now fixed and listed at the end. Those four fixes have not been independently reviewed, and concrete design approval is still pending.
 
 The focused checks were written first. All five sections failed because the behavior was missing, then passed. A later check that larger batches appear in the shopping preview also failed before its fix. One existing assertion changed on purpose: replacing Monday's fajitas now defaults Tuesday to chickpea curry instead of repeating Thursday's chili.
 
@@ -101,3 +101,14 @@ All 16 situations had no horizontal overflow at 320, 390, 768, 1280, and 1440 pi
 - **Conflict and navigation:** the conflict could show an outdated household value; typing a start date gave a wrong date; and Today did nothing from a dinner record.
 
 All are fixed. The 13 new focused checks failed against the reviewed code and then passed. The 13 new browser checks also failed against the e39ff6d script and passed after the fixes, at both sizes. The full browser run above was then repeated at 390 × 844 and 1440 × 900 and passed with no page errors, including the 16 situations at five widths. It now also confirms a swap; the 1.5× choice is opened and its amounts read, but only 2× and stop are confirmed. New phone and desktop screenshots were inspected. No screen reader was used.
+
+### Re-review of b5fab4f
+
+The re-review confirmed the sixteen fixes and found four more defects:
+
+- A varied week could be refused when the only slow-cooker meal was used on a flexible night.
+- Plan's `Change` menu silently chose another dinner when the current one was no longer an option.
+- "Still marked unavailable" showed a shortened internal name instead of the ingredient's wording.
+- A name-only meal with 30 minutes or less of recorded hands-on time was refused on quick-cook nights.
+
+All four are fixed. New checks failed against b5fab4f and then passed: focused checks for the first, third, and fourth, and browser checks for the first three. The full browser run passed again at 390 × 844 and 1440 × 900.

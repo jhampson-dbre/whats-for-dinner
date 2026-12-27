@@ -106,7 +106,7 @@ const handsOnEffort = (s, meal) => recordedEffort(s, meal) ?? meal.effort;
 const effortText = (s, meal) => { const recorded = recordedEffort(s, meal); return recorded === null ? `${meal.effort} min hands-on` : `${Number(recorded.toFixed(1))} min hands-on (average you've recorded)`; };
 function fitsCapacity(s, meal, capacity) {
   if (capacity === 'hands-off') return !!meal.handsOff && meal.ingredients.length > 0;
-  if (capacity === 'quick') return meal.ingredients.length > 0 && handsOnEffort(s, meal) <= 30;
+  if (capacity === 'quick') return handsOnEffort(s, meal) <= 30;
   return true;
 }
 // `safe` is the household's explicit assertion. Removing a restriction never sets it.
@@ -143,42 +143,56 @@ export function buildWeek(s, start, nights) {
   if (meals.length === 1) return guidance('One more meal is needed', `${meals[0].name} is the only meal ready to plan. Add or confirm another so the week isn't seven of the same dinner.`);
   const dates = Array.from({ length: 7 }, (_, i) => addDays(start, i));
   const night = (i) => nights[dates[i]] ?? { capacity: 'normal', takeout: false };
-  const used = new Map(meals.map((meal) => [meal.id, 0]));
-  const reserved = new Map();
-  const slots = [];
-  for (let i = 0; i < 7; i++) {
+  const fitting = dates.map((_, i) => meals.filter((meal) => eligible(s, meal, { capacity: night(i).capacity })));
+  let problem = null;
+  let steps = 0;
+  const fail = (title, nextStep) => { problem ??= guidance(title, nextStep); return null; };
+  // Fills one night, then the rest. A choice that leaves no varied week gives way to the next least-used meal.
+  // The step limit keeps a large library quick when no week exists.
+  function fill(slots, used, reserved) {
+    steps += 1;
+    const i = slots.length;
+    if (i === 7) {
+      const cooked = slots.filter((slot) => slot.mealId !== 'takeout' && slot.source === null);
+      if (cooked.length > 1 && new Set(cooked.map((slot) => slot.mealId)).size === 1) return fail('Only one dinner works for these nights', `${mealFor(s, cooked[0].mealId).name} would be cooked ${cooked.length} times. Add or confirm another meal that fits, change some nights, or choose takeout.`);
+      return slots;
+    }
     const date = dates[i];
     const { capacity, takeout } = night(i);
     const base = { date, day: shortDay(date), capacity, source: null };
-    if (takeout) { slots.push({ ...base, mealId: 'takeout', reason: 'You chose takeout for this date.' }); continue; }
+    if (takeout) return fill([...slots, { ...base, mealId: 'takeout', reason: 'You chose takeout for this date.' }], used, reserved);
     if (reserved.has(i)) {
       const source = reserved.get(i);
-      slots.push({ ...base, mealId: slots[source].mealId, source, reason: `Leftovers from ${fullDay(dates[source])}'s ${mealFor(s, slots[source].mealId).name}. Serve or reheat.` });
-      continue;
+      return fill([...slots, { ...base, mealId: slots[source].mealId, source, reason: `Leftovers from ${fullDay(dates[source])}'s ${mealFor(s, slots[source].mealId).name}. Serve or reheat.` }], used, reserved);
     }
     const later = dates.map((_, day) => day).filter((day) => day > i && !night(day).takeout && !reserved.has(day));
     const target = ['hands-off', 'quick', 'normal'].map((kind) => later.find((day) => night(day).capacity === kind)).find((day) => day !== undefined);
-    const fitting = meals.filter((meal) => eligible(s, meal, { capacity }));
-    const usable = fitting.filter((meal) => !makesLeftovers(meal) || target !== undefined);
+    const usable = fitting[i].filter((meal) => !makesLeftovers(meal) || target !== undefined);
     if (!usable.length) {
       const kind = capacity === 'hands-off' ? 'a slow-cooker meal' : capacity === 'quick' ? 'a meal with 30 minutes or less hands-on' : 'a meal';
-      return guidance(`${longDate(date)} has no dinner that fits`, fitting.length ? 'Every meal that fits makes an extra dinner, and no later night is free to use it. Add another meal, or choose takeout for this date.' : `Add or confirm ${kind}, change this night's availability, or choose takeout for it.`);
+      return fail(`${longDate(date)} has no dinner that fits`, fitting[i].length ? 'Every meal that fits makes an extra dinner, and no later night is free to use it. Add another meal, or choose takeout for this date.' : `Add or confirm ${kind}, change this night's availability, or choose takeout for it.`);
     }
     const least = Math.min(...usable.map((meal) => used.get(meal.id)));
     let pool = usable.filter((meal) => used.get(meal.id) === least);
     const last = slots.findLast((slot) => slot.source === null)?.mealId;
     if (pool.some((meal) => meal.id !== last)) pool = pool.filter((meal) => meal.id !== last);
+    // A meal that is a later night's only fit waits for that night when another will do.
+    const needed = new Set(later.filter((day) => fitting[day].length === 1).map((day) => fitting[day][0].id));
     const score = (meal) => acceptanceScore(s, meal.id) + (handsOnEffort(s, meal) === undefined ? 0 : 18) + (makesLeftovers(meal) ? 8 : 0);
-    const meal = [...pool].sort((a, b) => score(b) - score(a) || a.id.localeCompare(b.id))[0];
-    const reasons = [capacity === 'hands-off' ? 'A slow-cooker meal that fits a hands-off night.' : handsOnEffort(s, meal) === undefined ? 'A meal you know. Its hands-on time is unknown.' : `${effortText(s, meal)}, ${capacity === 'quick' ? 'which fits a quick-cook night' : 'on a night you can cook'}.`];
-    if (least) reasons.push('Repeated because the other dinners that fit are used as often.');
-    if (makesLeftovers(meal)) { reserved.set(target, i); reasons.push(`Makes an extra dinner for ${fullDay(dates[target])}.`); }
-    used.set(meal.id, least + 1);
-    slots.push({ ...base, mealId: meal.id, reason: reasons.join(' ') });
+    pool.sort((a, b) => needed.has(a.id) - needed.has(b.id) || score(b) - score(a) || a.id.localeCompare(b.id));
+    for (const meal of pool) {
+      if (steps > 2000) return null;
+      const reasons = [capacity === 'hands-off' ? 'A slow-cooker meal that fits a hands-off night.' : handsOnEffort(s, meal) === undefined ? 'A meal you know. Its hands-on time is unknown.' : `${effortText(s, meal)}, ${capacity === 'quick' ? 'which fits a quick-cook night' : 'on a night you can cook'}.`];
+      if (least) reasons.push('Repeated because the other dinners that fit are used as often.');
+      const extra = makesLeftovers(meal);
+      if (extra) reasons.push(`Makes an extra dinner for ${fullDay(dates[target])}.`);
+      const week = fill([...slots, { ...base, mealId: meal.id, reason: reasons.join(' ') }], new Map(used).set(meal.id, least + 1), extra ? new Map(reserved).set(target, i) : reserved);
+      if (week) return week;
+    }
+    return null;
   }
-  const cooked = slots.filter((slot) => slot.mealId !== 'takeout' && slot.source === null);
-  if (cooked.length > 1 && new Set(cooked.map((slot) => slot.mealId)).size === 1) return guidance('Only one dinner fits these nights', `${mealFor(s, cooked[0].mealId).name} would be cooked ${cooked.length} times. Add or confirm another meal that fits, change some nights, or choose takeout.`);
-  return { kind: 'plan', start, revision: s.revision, slots, excluded };
+  const slots = fill([], new Map(meals.map((meal) => [meal.id, 0])), new Map());
+  return slots ? { kind: 'plan', start, revision: s.revision, slots, excluded } : problem;
 }
 export function saveDraftWeek(s, week) {
   const stop = blocked(s);
@@ -409,12 +423,13 @@ function parseLine(line) {
 }
 const amount = (quantity, unit, ingredient) => `${Number(quantity.toFixed(3))} ${unit === 'cup' && quantity !== 1 ? 'cups' : unit} ${ingredient}`;
 // The ingredient alone, whatever its amount: "1 1/2 cups olive oil" and "2 tbsp olive oil" are both olive oil.
-export function ingredientKey(line) {
-  const text = line.trim().toLowerCase();
+function ingredientText(line) {
+  const text = line.trim().replace(/\s+/g, ' ');
   const rest = text.replace(/^[\d.,\s/⁄¼½¾⅐-⅞–-]+/, '');
-  const [, unit, ingredient] = rest === text ? [] : rest.match(/^([a-z]+)\.?\s+(?:of\s+)?(.+)$/) ?? [];
-  return (unit && Object.hasOwn(units, unit) ? ingredient : rest).replace(/\s+/g, ' ').replace(/(\w{3,})s\b/g, '$1');
+  const [, unit, ingredient] = rest === text ? [] : rest.match(/^([a-z]+)\.?\s+(?:of\s+)?(.+)$/i) ?? [];
+  return unit && Object.hasOwn(units, unit.toLowerCase()) ? ingredient : rest;
 }
+export const ingredientKey = (line) => ingredientText(line).toLowerCase().replace(/(\w{3,})s\b/g, '$1');
 const measureKey = (line) => { const value = line.manual ? null : parseLine(line.name); return value ? `${value.unit}:${value.ingredient.toLowerCase()}` : `raw:${line.name.toLowerCase()}`; };
 // Ingredient lines for one cooking occurrence, scaled only where the amount can be read.
 function scaledIngredients(meal) {
@@ -486,6 +501,7 @@ export function setShoppingItem(s, planId, groupId, status) {
     shopping.checkedItems = without(shopping.checkedItems, marked);
     shopping.unavailable = [...without(shopping.unavailable, marked), ...marked];
     shopping.missing = [...new Set([...shopping.missing, ...keys])];
+    shopping.missingNames = { ...shopping.missingNames, ...Object.fromEntries(group.lines.map((line) => [ingredientKey(line.raw), ingredientText(line.raw)])) };
   } else {
     const undo = status === 'open' && group.lines.some((line) => line.unavailable);
     const checked = status === 'checked' ? ids : undo ? ids.filter((id) => shopping.checkedItems.includes(id) || shopping.setAside.includes(id)) : [];
@@ -500,7 +516,8 @@ export function setShoppingItem(s, planId, groupId, status) {
 // Ingredients marked unavailable whose dinner has since been replaced.
 export function rememberedUnavailable(s, planId) {
   const lines = markedLines(s, planId).filter((line) => line.unavailable).map((line) => ingredientKey(line.raw));
-  return (shoppingFor(s, planId).missing ?? []).filter((key) => !lines.includes(key)).map((key) => ({ key, name: s.meals.flatMap((meal) => [...meal.ingredients, ...meal.simpler?.ingredients ?? []]).filter((line) => ingredientKey(line) === key).map((line) => parseLine(line)?.ingredient)[0] ?? key }));
+  const { missing = [], missingNames } = shoppingFor(s, planId);
+  return missing.filter((key) => !lines.includes(key)).map((key) => ({ key, name: missingNames[key] }));
 }
 export function clearUnavailable(s, planId, key) {
   const stop = blocked(s);
@@ -857,6 +874,9 @@ function newWeekView(nightsOnly = false) {
 function choiceSelect(id, plan, slot, { selected, placeholder, attrs = '', changes = [] } = {}) {
   const options = recoveryOptions(state, plan.id, slot.id);
   const meals = replacementOptions(state, plan.id, slot.id, changes);
+  const offered = selected === 'takeout' || selected === 'simpler' && options.simpler || meals.some((meal) => meal.mealId === selected) || options.leftovers.some((sourceId) => selected === `leftovers:${sourceId}`);
+  // Without this, the browser would quietly pick the first dinner in the menu.
+  if (!offered) { selected = ''; placeholder ||= 'Choose a dinner that fits'; }
   const current = (value) => value === selected;
   return `<select id="${esc(id)}" ${attrs}>${placeholder ? `<option value="" disabled ${selected ? '' : 'selected'}>${esc(placeholder)}</option>` : ''}${meals.map((meal) => option(meal.mealId, `${meal.name}${repeatNote(meal.repeats)}`, current(meal.mealId))).join('')}${options.simpler ? option('simpler', `${mealFor(state, slot.mealId).name}, simpler · ${options.simpler.name}, ${options.simpler.effort} min`, current('simpler')) : ''}${options.leftovers.map((sourceId) => { const source = plan.slots.find((item) => item.id === sourceId); return option(`leftovers:${sourceId}`, `Confirmed leftovers · ${source.record?.mealName ?? mealFor(state, source.mealId).name} from ${fullDay(source.date)}`, current(`leftovers:${sourceId}`)); }).join('')}${option('takeout', 'Takeout · your choice', current('takeout'))}</select>`;
 }
@@ -1031,7 +1051,7 @@ function recipeView() {
   const versions = meal.simpler ? `<label for="recipe-version">Recipe version</label><select id="recipe-version">${option('', `Full recipe · ${minutes(meal.effort)} hands-on`, !version.version)}${option('simpler', `${meal.simpler.name} · ${meal.simpler.effort} min hands-on`, !!version.version)}</select><p class="small muted">Both versions are the same dinner. “Plans changed” can offer the simpler one.</p>` : '<p class="small muted">No simpler version is stored for this meal.</p>';
   return `<button type="button" class="text-button" data-action="go-recipes">${icon('back')} Back to meals & recipes</button>` + heading(meal.name, meal.ingredients.length ? 'A recipe linked to this household meal' : 'A meal with no linked recipe yet') + messageView() +
     `<div class="actions">${badge(meal.safe ? 'Household confirmed compatible' : 'Compatibility needs review', meal.safe ? 'success' : 'warning')}${action(meal.ingredients.length ? 'Edit recipe' : 'Add recipe details', 'edit-recipe', 'secondary', `id="edit-recipe" data-meal="${esc(meal.id)}"`)}</div>${compatibility}${paused}` +
-    (meal.ingredients.length ? `<div class="recipe-facts"><div><strong>${minutes(version.effort)}</strong><span class="small muted">Hands-on prep</span></div><div><strong>${minutes(version.cook)}</strong><span class="small muted">Cooking time</span></div><div><strong>${version.serves ?? 'Unknown'}</strong><span class="small muted">Servings</span></div></div><div class="recipe-body"><section><h2>Ingredients</h2>${meal.leftovers && meal.multiplier ? `<p class="small">Amounts are for ${meal.multiplier}× the recipe, so there is enough for an extra dinner.</p>` : ''}<ul class="ingredients">${lines.map((line) => `<li>${esc(line.name)}${line.manual ? ' <small class="muted">· adjust by hand</small>' : ''}</li>`).join('')}</ul><h2>Method</h2>${version.steps.length ? `<ol class="steps">${version.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>` : '<p class="muted">No method has been added.</p>'}</section><aside><section class="surface"><h2>How this meal is planned</h2>${versions}<p class="small">${meal.handsOff ? 'Fits hands-off nights: the household can start this slow cooker ahead.' : 'Needs someone to cook during the dinner window.'}</p><p class="small">${meal.leftovers ? 'Makes one extra household dinner.' : 'No extra dinner is planned from it.'}</p></section>${useList}</aside></div>` : `<section class="empty-state content-section"><h2>The meal can still join a plan</h2><p>Once compatibility is confirmed, a name-only meal can fit a hands-on night. Quick-cook and hands-off nights need its ingredients and times.</p>${action('Go to the week', 'go-plan')}</section>${useList}`);
+    (meal.ingredients.length ? `<div class="recipe-facts"><div><strong>${minutes(version.effort)}</strong><span class="small muted">Hands-on prep</span></div><div><strong>${minutes(version.cook)}</strong><span class="small muted">Cooking time</span></div><div><strong>${version.serves ?? 'Unknown'}</strong><span class="small muted">Servings</span></div></div><div class="recipe-body"><section><h2>Ingredients</h2>${meal.leftovers && meal.multiplier ? `<p class="small">Amounts are for ${meal.multiplier}× the recipe, so there is enough for an extra dinner.</p>` : ''}<ul class="ingredients">${lines.map((line) => `<li>${esc(line.name)}${line.manual ? ' <small class="muted">· adjust by hand</small>' : ''}</li>`).join('')}</ul><h2>Method</h2>${version.steps.length ? `<ol class="steps">${version.steps.map((step) => `<li>${esc(step)}</li>`).join('')}</ol>` : '<p class="muted">No method has been added.</p>'}</section><aside><section class="surface"><h2>How this meal is planned</h2>${versions}<p class="small">${meal.handsOff ? 'Fits hands-off nights: the household can start this slow cooker ahead.' : 'Needs someone to cook during the dinner window.'}</p><p class="small">${meal.leftovers ? 'Makes one extra household dinner.' : 'No extra dinner is planned from it.'}</p></section>${useList}</aside></div>` : `<section class="empty-state content-section"><h2>The meal can still join a plan</h2><p>Once compatibility is confirmed, a name-only meal can fit a hands-on night. A quick-cook night needs a known hands-on time of 30 minutes or less. A hands-off night needs a slow-cooker recipe.</p>${action('Go to the week', 'go-plan')}</section>${useList}`);
 }
 
 /* Household */

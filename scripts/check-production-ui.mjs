@@ -615,6 +615,47 @@ change('R16 larger amounts are shown first', () => {
   assert.deepEqual(amounts[1], { before: '3 peppers', after: '3 peppers', manual: true });
 });
 
+// Defects found by the re-review of b5fab4f.
+change('S1 a varied week is found when one exists', () => {
+  const start = '2026-10-12';
+  const week = (ids, capacities, setup = () => {}) => {
+    const s = createDemoState();
+    s.meals = s.meals.filter((meal) => ids.includes(meal.id));
+    setup(s);
+    return ui.buildWeek(s, start, nights(start, Object.fromEntries(Array.from({ length: 7 }, (_, i) => [i, capacities[i] ? { capacity: capacities[i] } : { takeout: true }]))));
+  };
+  const cooked = (result) => result.slots?.filter((slot) => slot.mealId !== 'takeout').map((slot) => slot.mealId);
+  assert.deepEqual(cooked(week(['chili', 'soup'], ['normal', 'hands-off'])), ['soup', 'chili']);
+  assert.deepEqual(cooked(week(['chili', 'soup'], ['hands-off', 'normal'])), ['chili', 'soup']);
+  assert.deepEqual(cooked(week(['chili', 'soup', 'salmon'], ['normal', 'normal', 'hands-off'])).at(-1), 'chili');
+  assert(!cooked(week(['chili', 'soup', 'salmon'], ['normal', 'normal', 'hands-off'])).slice(0, 2).includes('chili'), 'the only hands-off fit is kept for that night');
+  const liked = (s) => Object.assign(slotOn(s, 3), { completed: true, feedback: ['accepted'] });
+  assert.deepEqual(cooked(week(['chili', 'fajitas'], ['normal', 'normal'], liked)), ['fajitas', 'fajitas'], 'an extra dinner can cover the second night');
+  assert.equal(week(['chili', 'soup'], ['hands-off', 'hands-off']).kind, 'guidance', 'one fitting meal is still refused');
+  assert.equal(week(createDemoState().meals.map((meal) => meal.id).filter((id) => !['chili', 'chickpea-spinach-curry', 'chicken-white-bean-stew', 'fajitas'].includes(id)), ['normal', 'normal', 'normal', 'normal', 'normal', 'normal', 'hands-off']).kind, 'guidance', 'a night nothing fits still ends promptly');
+});
+
+change('S3 unavailable ingredients keep their wording', () => {
+  const s = createDemoState();
+  mealIn(s, 'chili').ingredients.push('1/2 cup Smoked olives');
+  mark(s, '2 cans chopped tomatoes', 'unavailable');
+  mark(s, '1/2 cup Smoked olives', 'unavailable');
+  assert.equal(confirmPreview(s, previewMealChange(s, 'plan-week', 'slot-3', 'takeout')).ok, true);
+  mealIn(s, 'chili').ingredients = ['1 onion'];
+  assert.deepEqual(ui.rememberedUnavailable(s, 'plan-week').map((item) => item.name), ['cans chopped tomatoes', 'Smoked olives']);
+});
+
+change('S4 recorded effort lets a name-only meal fit', () => {
+  const s = createDemoState();
+  const meal = Object.assign(mealIn(s, 'sandwiches'), { safe: true });
+  assert.equal(eligible(s, meal, { capacity: 'quick' }), false, 'unknown effort');
+  Object.assign(slotOn(s, 2), { mealId: 'sandwiches', completed: true, activeEffortMinutes: 20 });
+  assert.equal(eligible(s, meal, { capacity: 'quick' }), true);
+  assert.equal(eligible(s, meal, { capacity: 'hands-off' }), false);
+  slotOn(s, 2).activeEffortMinutes = 31;
+  assert.equal(eligible(s, meal, { capacity: 'quick' }), false);
+});
+
 if (failures.length) {
   console.error(failures.join('\n'));
   process.exit(1);
