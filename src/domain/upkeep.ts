@@ -145,8 +145,8 @@ export function recipeFields(meal?: Meal, recipe?: Recipe): RecipeFields {
 
 type Edited = { kind: 'saved'; state: AppStateV4; start: FormStart } | { kind: 'problems'; problems: FieldProblems } | { kind: 'changed-meanwhile'; fields: (keyof RecipeFields)[] }
 
-/** What a form started with, and what its last save would have left if nobody could tell whether it landed. */
-export type FormStart = { base: RecipeFields; sent?: RecipeFields }
+/** What a form started with, and the fields its last save changed, in case that save lands after all. */
+export type FormStart = { base: RecipeFields; sent?: Partial<RecipeFields> }
 
 /** What a form edits. It adds at most one recipe, `newRecipeId`, however often it is saved. */
 export type EditTarget = { mealId?: string; recipeId?: string; newRecipeId: string }
@@ -160,7 +160,7 @@ export function editRecipe(state: AppStateV4, target: EditTarget, { base: first,
   const recipe = state.recipes.find((item) => item.id === (target.recipeId ?? target.newRecipeId))
   const now = recipeFields(meal, recipe)
   // A field that holds what this form sent was changed by this form, not by someone else.
-  const landed = (key: keyof RecipeFields) => sent && now[key] === sent[key] && !(key === 'title' && !target.recipeId)
+  const landed = (key: keyof RecipeFields) => now[key] === sent?.[key]
   const base = { ...first, ...Object.fromEntries((Object.keys(first) as (keyof RecipeFields)[]).filter(landed).map((key) => [key, now[key]])) }
   const keys = (Object.keys(fields) as (keyof RecipeFields)[]).filter((key) => fields[key] !== base[key])
   const clashes = keys.filter((key) => now[key] !== base[key] && now[key] !== fields[key])
@@ -206,7 +206,11 @@ export function editRecipe(state: AppStateV4, target: EditTarget, { base: first,
   const checked = changed.has('ingredients') && owner ? withMeal(edited, owner.id, recheck) : edited
   // Leftovers belong to the whole meal, so every version goes back to one batch.
   const next = meal && changed.has('leftovers') && !fields.leftovers ? singleBatch(checked, mealRecipes(checked, meal), fresh) : checked
-  const done = (result: AppStateV4): Edited => ({ kind: 'saved', state: result, start: { base, sent: recipeFields(result.meals.find((item) => item.id === meal?.id), result.recipes.find((item) => item.id === (recipe ?? created)?.id)) } })
+  const done = (result: AppStateV4): Edited => {
+    const after = recipeFields(result.meals.find((item) => item.id === meal?.id), result.recipes.find((item) => item.id === (recipe ?? created)?.id))
+    // Only this form's own fields. The others may hold someone else's change, which it must not take for its own.
+    return { kind: 'saved', state: result, start: { base, sent: Object.fromEntries(keys.map((key) => [key, after[key]])) } }
+  }
   if (!meal) return done(next)
   return done(withMeal(next, meal.id, (before) => {
     const after = created ? recheck(before) : { ...before }

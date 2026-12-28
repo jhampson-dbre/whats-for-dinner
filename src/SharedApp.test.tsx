@@ -471,6 +471,24 @@ describe('shared household app', () => {
     expect(server.state().recipes.find((recipe) => recipe.id === 'soup-recipe')?.instructions).toEqual(['Simmer', 'Serve'])
   })
 
+  it.each([['fails', 500, 'Try saving again'], ['meets another change', 409, 'Use the household’s version']] as const)('keeps someone else’s ingredients when a save %s and the form is saved again', async (_case, status, settle) => {
+    const server = serve(library())
+    render(<App household={household} />)
+    await ready()
+    const soup = () => server.state().recipes.find((recipe) => recipe.id === 'soup-recipe')
+    const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fillRecipe('Soup', { 'Method, one step per line': 'Simmer' })
+    server.write((state) => ({ ...state, recipes: state.recipes.map((recipe) => recipe.id === 'soup-recipe' ? { ...recipe, ingredients: ['1 cup peanuts'] } : recipe) }))
+    server.fail = (verb) => { if (verb !== 'POST') return undefined; server.fail = undefined; if (status === 409) server.write(rename('pasta', 'Penne')); return status }
+    save()
+    fireEvent.click(await screen.findByRole('button', { name: settle }))
+    await ready()
+    fireEvent.change(screen.getByLabelText('Method, one step per line'), { target: { value: 'Simmer\nServe' } })
+    save()
+    await screen.findByRole('button', { name: 'Edit meal and recipe' })
+    expect(soup()).toMatchObject({ ingredients: ['1 cup peanuts'], instructions: ['Simmer', 'Serve'] })
+  })
+
   it('says so when an edit is refused after its form was left', async () => {
     const server = serve(library())
     render(<App household={household} />)
