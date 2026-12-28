@@ -212,7 +212,7 @@ it('keeps the change when the connection drops while a token is renewed', async 
   rename('Stew')
   await waitFor(() => expect(auth.refreshSession).toHaveBeenCalledOnce())
   server.write = undefined
-  await screen.findByText('Your last change is not saved yet. Finish with it before you change anything else.')
+  await screen.findByText(/Your last change is not saved yet/)
   fireEvent.click(screen.getByRole('button', { name: 'Try saving again' }))
   await screen.findByText('Saved for your household.')
   expect(server.writers).toEqual(['token-sam'])

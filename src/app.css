@@ -123,13 +123,10 @@ button.dinner-title:hover { color: var(--cobalt); background: none; text-decorat
 .recorded { display: flex; gap: 8px; color: var(--success); font-weight: 600; }
 .feedback { margin-top: 24px; }
 .feedback label { display: grid; gap: 4px; max-width: 320px; margin-bottom: 14px; }
-.repair-options label { display: grid; gap: 4px; justify-items: start; }
 .failed-leftovers fieldset { display: grid; gap: 8px; justify-items: start; }
 .failed-leftovers p > label { display: grid; gap: 4px; }
 .failed-leftovers label:has([type='radio'], [type='checkbox']) { display: flex; gap: 10px; align-items: start; padding-block: 10px; font-weight: 400; }
-.failed-leftovers select, .repair-options select, .feedback select, .feedback input { width: 100%; max-width: 320px; }
-.repair-options button { max-width: 100%; }
-.repair-options label:has(input[type='checkbox']) { display: flex; gap: 10px; align-items: start; margin-bottom: 12px; font-weight: 400; }
+.failed-leftovers select, .feedback select, .feedback input { width: 100%; max-width: 320px; }
 
 /* Recipes */
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
@@ -190,6 +187,35 @@ input[type='file'] { display: block; width: 100%; min-width: 0; max-width: 100%;
 section.surface > [role='status']:not(:empty) { margin-top: 20px; }
 .tablet-code { font: 600 1.75rem ui-monospace, monospace; letter-spacing: .1em; text-transform: uppercase; }
 
+/* First week */
+.getting-started { max-width: 720px; margin-bottom: 24px; }
+.getting-started ol { margin: 0; padding: 0; list-style: none; counter-reset: step; }
+.getting-started li { display: grid; grid-template-columns: 32px minmax(0, 1fr) auto; gap: 4px 14px; align-items: center; padding: 14px 0; border-top: 1px solid var(--line); counter-increment: step; }
+.getting-started h3, .getting-started li p { margin: 0; }
+.getting-started h3 small { color: var(--secondary); font-weight: 400; }
+.step-mark { display: grid; place-items: center; width: 32px; height: 32px; color: var(--cobalt); background: var(--periwinkle); border-radius: 50%; font-weight: 700; }
+.getting-started li:not(.done) .step-mark::before { content: counter(step); }
+.done .step-mark { color: var(--success); background: var(--success-ground); }
+.step-mark svg { width: 18px; height: 18px; }
+.next-step { display: flex; flex-wrap: wrap; gap: 0 16px; align-items: center; justify-content: space-between; margin-bottom: 20px; padding: 4px 16px; background: var(--periwinkle); border-radius: 12px; }
+
+/* Two versions of one change */
+.save-alert.conflict { padding: 24px; color: var(--ink); background: var(--paper); border: 2px solid var(--error); }
+.compare { margin: 16px 0; padding: 0; list-style: none; }
+.compare > li { padding: 16px 0; border-top: 1px solid var(--line); }
+.compare h3 { margin-bottom: 4px; font-size: 1rem; }
+.compare h4 { margin: 0 0 4px; color: var(--secondary); font-size: .875rem; font-weight: 600; }
+.compare-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.compare-pair > div { padding: 12px 14px; background: var(--ground); border-radius: 6px; }
+.compare-pair > .mine { background: var(--periwinkle); }
+.compare-pair p { margin: 0; font-weight: 600; }
+.compared-value { white-space: pre-line; overflow-wrap: anywhere; }
+
+/* Change a dinner */
+.dinner-repair p > label { display: grid; gap: 4px; }
+.dinner-repair select { width: 100%; max-width: 420px; }
+.dinner-repair li { overflow-wrap: anywhere; }
+
 /* Signed-in household */
 .household-bar { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: start; justify-content: flex-end; padding: 0 16px; background: var(--paper); border-bottom: 1px solid var(--line); font-size: .875rem; }
 .household-bar > button { min-height: 44px; padding: 8px 0; color: var(--cobalt); background: none; border: 0; }
@@ -214,6 +240,11 @@ section.surface > [role='status']:not(:empty) { margin-top: 20px; }
   .surface, .empty-state, .today-meal { padding: 18px 16px; }
   .plan-tools { margin-bottom: 0; }
   .library-tools, .section-grid { grid-template-columns: minmax(0, 1fr); }
+  .getting-started li { grid-template-columns: 32px minmax(0, 1fr); }
+  .getting-started li > button { grid-column: 2; justify-self: start; }
+  .compare-pair { grid-template-columns: minmax(0, 1fr); }
+  .conflict .actions { flex-direction: column; align-items: stretch; }
+  .save-alert.conflict { padding: 18px 16px; }
   .section-grid { gap: 20px; margin-bottom: 20px; }
   .number-fields { column-gap: 10px; }
   .recipe-list { padding: 0 16px; }

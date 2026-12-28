@@ -59,12 +59,14 @@ function locate(state: AppStateV4, failure: FailedLeftover) {
   return { plan, since: plan.slots.find((item) => item.id === failure.sourceSlotId)!.date, dependent: plan.slots.find((item) => item.id === failure.dependentSlotId)!, meal: state.meals.find((item) => item.id === failure.mealId)!, recipe: state.recipes.find((item) => item.id === failure.recipeId) }
 }
 
-function availableLeftovers(state: AppStateV4, date: string): FailedLeftoverOptions['leftovers'] {
+/** `spare` also offers the second dinner of a batch that made more than one, while the first is still planned. */
+function availableLeftovers(state: AppStateV4, date: string, spare: boolean): FailedLeftoverOptions['leftovers'] {
   const slots = state.plans.flatMap((plan) => plan.slots)
   return state.leftoverLots.flatMap((lot) => {
     const source = slots.find((slot) => slot.id === lot.sourceSlotId)
     const meal = state.meals.find((item) => item.id === lot.sourceMealId)
-    const promised = slots.some((slot) => slot.leftoverFromSlotId === lot.sourceSlotId && (lot.dinnerCoverage === 'one' || !slot.dinnerReadyAt))
+    const dependents = slots.filter((slot) => slot.leftoverFromSlotId === lot.sourceSlotId)
+    const promised = lot.dinnerCoverage === 'one' ? dependents.length > 0 : dependents.some((slot) => !slot.dinnerReadyAt) && !(spare && dependents.length === 1)
     const available = lot.active !== false && (lot.dinnerCoverage === 'one' || lot.dinnerCoverage === 'more-than-one') && !promised && !slots.some((slot) => slot.leftoverLotIds?.includes(lot.id))
     return available && source?.dinnerReadyAt && source.date < date && meal ? [{ leftoverLotId: lot.id, name: meal.name, cookedDate: source.date }] : []
   })
@@ -72,7 +74,7 @@ function availableLeftovers(state: AppStateV4, date: string): FailedLeftoverOpti
 
 type Target = { planId: string; slotId: string; mealId: string }
 
-function replacementOptions(state: AppStateV4, target: Target): ReplacementOptions {
+export function replacementOptions(state: AppStateV4, target: Omit<Target, 'mealId'> & { mealId?: string }, spare = false): ReplacementOptions {
   const plan = state.plans.find((item) => item.id === target.planId)!
   const { date } = plan.slots.find((item) => item.id === target.slotId)!
   const recoveryMealIds = state.meals.find((item) => item.id === target.mealId)?.recoveryMealIds
@@ -86,7 +88,7 @@ function replacementOptions(state: AppStateV4, target: Target): ReplacementOptio
   }))
   const rank = (item: typeof meals[number]) => (item.plannedDates.length ? 4 : 0) + (item.unfamiliar ? 2 : 0) + (item.recovery ? 0 : 1)
   meals.sort((a, b) => rank(a) - rank(b))
-  const leftovers = availableLeftovers(state, date).filter((lot) => {
+  const leftovers = availableLeftovers(state, date, spare).filter((lot) => {
     try { return Boolean(repairFor(state, target, { kind: 'leftovers', leftoverLotId: lot.leftoverLotId })) } catch { return false }
   })
   return { meals, leftovers, defaultMealId: meals.find((item) => !item.plannedDates.length && !item.unfamiliar)?.mealId }
@@ -105,7 +107,7 @@ export function failedLeftoverOptions(state: AppStateV4, failure: FailedLeftover
   return { ...replacementOptions(state, targetOf(failure)), future: ['stop', ...larger] }
 }
 
-function repairFor(state: AppStateV4, { planId, slotId }: Target, replacement: Replacement) {
+function repairFor(state: AppStateV4, { planId, slotId }: Omit<Target, 'mealId'>, replacement: Replacement) {
   const plan = state.plans.find((item) => item.id === planId)!
   return previewRepair(state, plan, replacement.kind === 'meal' ? { slotId, kind: 'recovery', mealId: replacement.mealId } : { slotId, ...replacement })
 }
@@ -199,7 +201,7 @@ function remainingGroceries(state: AppStateV4, since: string): GroceryItem[] {
   return state.plans.filter((plan) => plan.confirmed).flatMap((plan) => buildGroceryList({ ...state, plans: [{ ...plan, slots: plan.slots.filter((slot) => slot.date >= since && isUncooked(slot)) }] }, plan.id).items.map((item) => ({ ...item, id: `${plan.id}/${item.id}` })))
 }
 
-function groceryChanges(before: AppStateV4, after: AppStateV4, since: string): FailedLeftoverPreview['groceries'] {
+export function groceryChanges(before: AppStateV4, after: AppStateV4, since: string): FailedLeftoverPreview['groceries'] {
   const group = (items: GroceryItem[]) => {
     const groups = new Map<string, string[]>()
     for (const item of items) {

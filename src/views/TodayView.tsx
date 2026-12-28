@@ -4,8 +4,8 @@ import { correctedOutcomes } from '../domain/outcomes'
 import { effectiveCapacity } from '../domain/weeklyPlan'
 import type { AppStateV4 } from '../state/schema'
 import { Icon } from '../ui/Icon'
-import { weekday } from '../ui/dates'
-import { dinnerName, dinnerTitle, issueText, planDates, type Dinner, type Issue } from './dinners'
+import { fullDate, weekday } from '../ui/dates'
+import { dinnerName, dinnerTitle, feedbackText, issueText, planDates, type Dinner, type Issue } from './dinners'
 import { LeftoverAlerts } from './LeftoverAlerts'
 
 type Outcome = AppStateV4['outcomes'][number]
@@ -23,17 +23,17 @@ export type TodayActions = {
   onPlan: () => void
 }
 
-const answers = { accepted: 'Ate it', rejected: 'Refused it', neutral: 'Not reported', absent: 'Absent', 'ate-separately': 'Ate separately', 'not-hungry': 'Not hungry' }
-const coverage = { none: 'none', some: 'some, not a dinner', one: 'one dinner', 'more-than-one': 'more than one dinner' }
-
 function Feedback({ state, outcome }: { state: AppStateV4; outcome: Outcome }) {
-  const people = outcome.personFeedback?.map((item) => `${state.household.diners.find((diner) => diner.id === item.dinerId)?.name ?? 'Someone'}: ${answers[item.neutralReason ?? item.acceptance]}`) ?? []
-  return <p className="small">{[...people, ...(outcome.activeEffortMinutes === undefined ? [] : [`${outcome.activeEffortMinutes} min hands-on`]), ...(outcome.leftoverCoverage ? [`Leftovers: ${coverage[outcome.leftoverCoverage]}`] : [])].join(' · ') || 'Nothing reported'}</p>
+  return <p className="small">{feedbackText(state, outcome)}</p>
 }
 
-export function TodayView({ state, today, dinners, dinner, issues, failed, repair, feedback, actions }: {
+export function TodayView({ state, today, first, upcoming, dinners, dinner, issues, failed, repair, feedback, actions }: {
   state: AppStateV4
   today: string
+  /** No week has been confirmed yet. */
+  first: boolean
+  /** The next confirmed dinner after today. */
+  upcoming?: Dinner
   /** Every confirmed dinner for today. */
   dinners: Dinner[]
   /** The one to show: today's when it is the only one, or the one that was opened. */
@@ -50,9 +50,9 @@ export function TodayView({ state, today, dinners, dinner, issues, failed, repai
     <p>More than one confirmed week includes today.</p>
     <ul className="action-list">{dinners.map((item) => <li key={item.slot.id}><span><strong>{dinnerTitle(state, item.slot)}</strong><small>Week of {planDates(item.plan)}</small></span><button aria-label={`Use ${dinnerTitle(state, item.slot)}, week of ${planDates(item.plan)}`} onClick={() => actions.onChoose(item)}>Use this dinner</button></li>)}</ul>
   </section> : <section className="empty-state">
-    <h2>No confirmed dinner for today</h2>
-    <p>Plan a week, or open a dinner from a confirmed one.</p>
-    <button className="primary" onClick={actions.onPlan}>Go to Plan</button>
+    <h2>{first ? 'Today’s dinner will show here' : 'No confirmed dinner for today'}</h2>
+    <p>{first ? 'Plan your first week, and each day opens on what to cook.' : upcoming ? `Next is ${dinnerTitle(state, upcoming.slot)} on ${fullDate(upcoming.slot.date)}.` : 'Plan a week, or open a dinner from a confirmed one.'}</p>
+    <button className="primary" onClick={actions.onPlan}>{first ? 'Plan your first week' : 'Go to Plan'}</button>
   </section>}</>
 
   const { plan, slot } = dinner
