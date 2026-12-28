@@ -81,7 +81,7 @@ Leftover serving and takeout do not collect active cooking effort. A takeout cor
 
 ## Household and recipe upkeep
 
-Diners eat; members can sign in and edit. Removing one never removes the other. Removing a diner keeps recorded responses and turns that person's restriction into one for everyone. Adding or editing a restriction clears every compatibility confirmation. Removing one confirms nothing: unconfirmed meals stay unconfirmed.
+Diners eat; members can sign in and edit (someone who joined with a tablet code can only look and check off shopping). Removing one never removes the other. Removing a diner keeps recorded responses and turns that person's restriction into one for everyone. Adding or editing a restriction clears every compatibility confirmation. Removing one confirms nothing: unconfirmed meals stay unconfirmed.
 
 Recipe editing covers name, times, servings, ingredients, method, and the slow-cooker and extra-dinner markers. Blank times stay unknown. Changed ingredients need a new compatibility check when the household has restrictions. Recorded dinners keep the ingredients, effort, and diners they had. Plan marks each affected unfinished dinner with links to review the meal or change the dinner; Household lists the same dinners.
 

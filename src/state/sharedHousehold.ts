@@ -1,9 +1,12 @@
+import { onlyChecksShopping } from '../domain/shoppingOnly'
 import type { AppStateV4 } from './schema'
 import { canSave, changedRecords, fromRecords, nextBatch, recordKey, recordKinds, toRecords, validSharedState, type RecordChange, type RecordKind } from './records'
 
 /** What sign-in supplies. */
 export type HouseholdSession = {
   householdId: string
+  /** This person may look at everything, but only check off shopping. The server enforces it too. */
+  shoppingOnly?: boolean
   /**
    * A token for the person this session was made for, and nobody else. Null when they must sign in again;
    * throws when that is unknown, such as offline. `refresh` asks for a new one after the server refused the last.
@@ -38,7 +41,7 @@ export type SharedSnapshot = {
   refreshFailed: boolean
 }
 
-export type CommitResult = { accepted: true } | { accepted: false; reason: 'stale' | 'blocked' | 'invalid' | 'removal' | 'too-large' }
+export type CommitResult = { accepted: true } | { accepted: false; reason: 'stale' | 'blocked' | 'invalid' | 'removal' | 'too-large' | 'shopping-only' }
 export type SharedHousehold = ReturnType<typeof createSharedHousehold>
 
 export type ChangedBy = { name: string; self: boolean }
@@ -196,12 +199,16 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
   /** Loads, or checks for other people's changes. True when `state` is known to be current. */
   const refresh = (): Promise<boolean> => refreshing ??= runRefresh().finally(() => { refreshing = undefined })
 
+  const permits = (changes: RecordChange[]) => !session.shoppingOnly || onlyChecksShopping(changes, (key) => records.get(key)?.value)
+
   const accept = (next: AppStateV4, from: AppStateV4): CommitResult => {
     if (from !== snapshot.state) return { accepted: false, reason: 'stale' }
     if (!validSharedState(next)) return { accepted: false, reason: 'invalid' }
     const target = toRecords(next)
     if ([...toRecords(from).keys()].some((key) => !target.has(key))) return { accepted: false, reason: 'removal' }
-    if (!canSave(records, changedRecords(records, target))) return { accepted: false, reason: 'too-large' }
+    const changes = changedRecords(records, target)
+    if (!permits(changes)) return { accepted: false, reason: 'shopping-only' }
+    if (!canSave(records, changes)) return { accepted: false, reason: 'too-large' }
     const alreadySending = snapshot.save === 'pending'
     epoch += 1
     publish({ state: next, draft: next, base: undefined, changedBy: undefined, save: 'pending' })
@@ -231,6 +238,9 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
       listeners.add(check)
       check()
     }),
+
+    /** Whether this person may save `next` over the household's version. */
+    maySave: (next: AppStateV4) => permits(changedRecords(records, toRecords(next))),
 
     /** During a conflict, saves a change that was reviewed against the household's version, in place of the draft. */
     reapply(next: AppStateV4, from: AppStateV4): CommitResult {

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { handsOnMinutes } from '../domain/dinnerIssues'
 import { mealCompatible, mealRecipes, recipeMeal, type Meal, type Recipe } from '../domain/upkeep'
 import type { AppStateV4 } from '../state/schema'
+import { useCanEdit } from '../ui/canEdit'
 import { Icon } from '../ui/Icon'
 import type { OpenEntry } from '../ui/useDestination'
 import type { Answers } from '../domain/restrictionSort'
@@ -61,6 +62,7 @@ export function RecipeList({ state, place, onPlace, onOpen, onAdd, answers, onAn
   onReviewMany: (mealIds: string[], review: BulkReview, more: boolean) => void
   onFocus: (id: string) => void
 }) {
+  const canEdit = useCanEdit()
   const [adding, setAdding] = useState(false)
   const [name, setName] = useState('')
   const nextEntry = useRef<string>(undefined)
@@ -81,8 +83,9 @@ export function RecipeList({ state, place, onPlace, onOpen, onAdd, answers, onAn
   const add = (event: FormEvent) => { event.preventDefault(); if (onAdd(name)) setName('') }
 
   return <>
-    {active < 8 && <p>{active ? `You have ${count(active, 'meal')}. ` : ''}For a useful first week, add 8 to 12 dinners your household already likes.</p>}
-    <p><button className={active ? undefined : 'primary'} aria-expanded={adding} onClick={() => setAdding(!adding)}>{adding ? 'Close' : 'Add a meal'}</button></p>
+    {!canEdit && !entries.length && <p className="empty-state">No meals or recipes have been added yet.</p>}
+    {canEdit && active < 8 && <p>{active ? `You have ${count(active, 'meal')}. ` : ''}For a useful first week, add 8 to 12 dinners your household already likes.</p>}
+    {canEdit && <p><button className={active ? undefined : 'primary'} aria-expanded={adding} onClick={() => setAdding(!adding)}>{adding ? 'Close' : 'Add a meal'}</button></p>}
     {adding && <form className="surface upkeep-form" onSubmit={add}>
       <label>Meal name<input autoFocus maxLength={160} value={name} onChange={(event) => setName(event.target.value)} /></label>
       <p className="small muted">A name is enough for a night with time to cook. Add its recipe later for shopping, quick nights and hands-off nights.</p>
@@ -102,7 +105,7 @@ export function RecipeList({ state, place, onPlace, onOpen, onAdd, answers, onAn
         </select></label>
       </div>
       <p className="small muted" role="status">{!matches.length ? wanted.length ? 'Nothing here matches.' : 'Nothing in this list.' : page.length < matches.length ? `Showing ${page.length} of ${matches.length}.` : count(matches.length, 'result')}</p>
-      {toCheck.length > 0 && <CheckTogether state={state} meals={toCheck} answers={answers} onAnswers={onAnswers} onReview={onReviewMany} />}
+      {canEdit && toCheck.length > 0 && <CheckTogether state={state} meals={toCheck} answers={answers} onAnswers={onAnswers} onReview={onReviewMany} />}
       {page.length > 0 && <ul className="recipe-list">{page.map((entry) => <li key={entryId(entry.open)}>
         <span className="recipe-mark"><Icon name={entry.slowCooker ? 'clock' : 'Recipes'} /></span>
         <div>

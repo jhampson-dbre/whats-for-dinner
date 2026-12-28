@@ -11,6 +11,7 @@
 ```
 
 - `getAccessToken` gives tokens for one person only (`accessTokenFor` in `src/session/session.ts`): `null` once that person is signed out or someone else has signed in, and an error when that is unknown, such as offline. The store asks for a renewed token once after a 401. `SessionGate` also remounts `App` when the person changes. Together these mean one person's change can never be sent as another's.
+- `shoppingOnly` is true for someone who joined with a tablet code. `App` then leaves out every control except checking off shopping (`useCanEdit` in `src/ui/canEdit.ts`), and the store refuses any other commit as `shopping-only`. The server decides for itself, so this is only for the screens.
 - `onUnsaved` reports an unsaved change and whether it was settled or lost. The callback given at mount is used throughout.
 
 **When a session ends with an unsaved change**, the change is dropped with the rest of the household's data, and a notice says that the last change may not have been saved. It stays, across a new sign-in, until someone presses OK or the page is reloaded. Nothing more is sent for it, although a write already on its way may still land. The change is not kept for a later sign-in, because the next person to use a shared tablet may be someone else. Choosing Sign out with an unsaved change asks first.

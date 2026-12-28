@@ -25,7 +25,16 @@ export function feedbackText(state: AppStateV4, outcome: AppStateV4['outcomes'][
 
 export type Issue = DinnerIssue | 'failed-leftovers' | 'changed'
 
-export function issueText(state: AppStateV4, slot: Slot, issue: Issue): string {
+/** For someone who can only look. */
+const lookText: Partial<Record<Issue, string>> = {
+  'failed-leftovers': 'The dinner before this didn’t leave enough, so this one needs another plan.',
+  leftovers: 'These leftovers are no longer available, so this one needs another plan.',
+  compatibility: 'This meal still needs a check for your household.',
+  changed: 'Something this dinner depends on has changed.',
+}
+
+export function issueText(state: AppStateV4, slot: Slot, issue: Issue, canEdit = true): string {
+  if (!canEdit && issue in lookText) return lookText[issue]!
   const name = dinnerName(state, slot)
   const { minutes } = handsOnMinutes(state, slot)
   switch (issue) {

@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { handsOnMinutes, leftoverConsumer } from '../domain/dinnerIssues'
 import type { buildWeeklyPlan } from '../domain/weeklyPlan'
 import type { AppStateV4 } from '../state/schema'
+import { useCanEdit } from '../ui/canEdit'
 import { Icon } from '../ui/Icon'
 import { dateRange, fullDate, shortWeekday, weekday } from '../ui/dates'
 import { LeftoverAlerts } from './LeftoverAlerts'
@@ -23,6 +24,7 @@ type RowActions = {
 }
 
 function DinnerRow({ state, plan, slot, issues, editing, actions }: { state: AppStateV4; plan: Plan; slot: Slot; issues: Issue[]; editing?: Editing; actions: RowActions }) {
+  const canEdit = useCanEdit()
   const source = plan.slots.find((item) => item.id === slot.leftoverFromSlotId)
   const recipe = state.recipes.find((item) => item.id === slot.recipeId)
   const { minutes } = handsOnMinutes(state, slot)
@@ -43,12 +45,12 @@ function DinnerRow({ state, plan, slot, issues, editing, actions }: { state: App
       <CapacitySelect state={state} date={slot.date} disabled={Boolean(slot.dinnerReadyAt)} onChange={actions.onCapacity} />
       {slot.dinnerReadyAt
         ? <button className="text-button" id={`change-${slot.id}`} aria-label={`History for ${date}`} onClick={() => actions.onOpen(slot.id)}>History</button>
-        : <button className="text-button" id={`change-${slot.id}`} aria-expanded={open} aria-label={`${open ? 'Close' : 'Change'} dinner for ${date}`} onClick={() => open ? actions.onStopChanging() : actions.onChange(slot.id)}>{open ? 'Close' : 'Change'}</button>}
+        : canEdit && <button className="text-button" id={`change-${slot.id}`} aria-expanded={open} aria-label={`${open ? 'Close' : 'Change'} dinner for ${date}`} onClick={() => open ? actions.onStopChanging() : actions.onChange(slot.id)}>{open ? 'Close' : 'Change'}</button>}
     </div>
     {issues.length > 0 && <div className="row-issue">
-      {issues.map((issue) => <p key={issue}>{issueText(state, slot, issue)}</p>)}
-      {issues.includes('compatibility') && <button className="text-button" onClick={() => actions.onReviewMeal(slot.mealId!)}>Review this meal</button>}
-      {issues.length === 1 && issues[0] === 'changed' && <button className="text-button" aria-label={`Keep dinner for ${date}`} onClick={() => actions.onKeep(slot.id)}>Keep it</button>}
+      {issues.map((issue) => <p key={issue}>{issueText(state, slot, issue, canEdit)}</p>)}
+      {canEdit && issues.includes('compatibility') && <button className="text-button" onClick={() => actions.onReviewMeal(slot.mealId!)}>Review this meal</button>}
+      {canEdit && issues.length === 1 && issues[0] === 'changed' && <button className="text-button" aria-label={`Keep dinner for ${date}`} onClick={() => actions.onKeep(slot.id)}>Keep it</button>}
     </div>}
     {open && <div className="inline-editor">{editing.panel}</div>}
   </li>
@@ -133,8 +135,9 @@ export function PlanView({ state, plans, plan, failed, issuesFor, editing, start
   onReplace: (dinner: Dinner) => void
   actions: RowActions
 }) {
+  const canEdit = useCanEdit()
   if (!plans.length) return <>{start}{setup}</>
-  const tools = <div className="plan-tools"><WeekChoice plans={plans} plan={plan} onChoose={onChoose} />{!setup && <button className="text-button" id="plan-another" onClick={onPlanAnother}>Plan another week</button>}</div>
+  const tools = <div className="plan-tools"><WeekChoice plans={plans} plan={plan} onChoose={onChoose} />{canEdit && !setup && <button className="text-button" id="plan-another" onClick={onPlanAnother}>Plan another week</button>}</div>
   const alerts = <LeftoverAlerts failed={failed} onChange={onReplace} />
   if (!plan) return <>{setup}{tools}{alerts}<p className="empty-state">Several weeks are confirmed. Choose the one to look at.</p></>
   const issues = plan.slots.map((slot) => ({ slot, issues: issuesFor(plan, slot) }))

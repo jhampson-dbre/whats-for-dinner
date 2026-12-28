@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { strToU8, zipSync } from 'fflate'
 import recipeFixture from './import/recipeKeeper.fixture.html?raw'
+import { CanEdit } from './ui/canEdit'
 import App from './App'
 import { mealLearning } from './domain/learning'
 import { classifyRecovery } from './domain/outcomes'
@@ -1673,6 +1674,29 @@ describe('Recipe Keeper import', () => {
     fireEvent.click(group('Not sure (1)').getByRole('checkbox', { name: 'Odd' }))
     fireEvent.click(group('Not sure (1)').getByRole('button', { name: 'Mark 1 meal as not compatible' }))
     expect(reviews()).toMatchObject({ Odd: 'rejected', Gratin: undefined })
+  })
+
+  it('keeps an untick that a search hides, and hides checking from someone who may only look', () => {
+    const state = createEmptyAppState()
+    state.household.hardRestrictions.push({ id: 'dairy', label: 'Dairy' })
+    for (const name of ['Rice', 'Soup']) { state.meals.push({ id: name, name, active: true }); state.recipes.push({ id: `${name}-r`, mealId: name, title: name, ingredients: ['1 onion'] }) }
+    localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
+    const { unmount } = render(<App />)
+    const open = () => { go('Recipes'); fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'check' } }) }
+    const search = (value: string) => fireEvent.change(screen.getByLabelText('Search recipes'), { target: { value } })
+    open()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Rice' }))
+    search('soup')
+    fireEvent.click(screen.getByRole('button', { name: 'Untick all' }))
+    search('')
+    expect(screen.getByRole('checkbox', { name: 'Rice' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Soup' })).not.toBeChecked()
+    unmount()
+    render(<CanEdit value={false}><App /></CanEdit>)
+    open()
+    expect(screen.getByRole('button', { name: 'Rice' })).toBeInTheDocument()
+    expect(screen.queryByText('Check meals together')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Recipe Keeper ZIP')).not.toBeInTheDocument()
   })
 
   it('does not turn an overlong imported title into an invalid new meal', async () => {
