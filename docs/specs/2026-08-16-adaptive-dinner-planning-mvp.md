@@ -159,10 +159,11 @@ rested dinners. The nights between are turn nights, which go to the rested dinne
 has waited longest, whatever its score. A dinner never planned has waited longest of
 all, and equal waits go to the newest, so a new recipe is offered ahead of liked ones.
 About half of the weeks are turn weeks: the first of those nights of each kind is a turn
-night instead, and no weekly dinner claims a night of that kind before it. A dinner
-placed for its leftovers uses up neither a score night nor a turn. So a weekly dinner
-that has few nights left, after leftovers and the other dinners' turn, may miss some
-weeks. When no dinner is rested, the one that has waited longest goes first.
+night instead, and no weekly dinner claims a night of that kind before it. An
+unfamiliar meal that the household chose, or a dinner placed for its leftovers, uses up
+neither a score night nor a turn. So a weekly dinner that has few nights left, after
+leftovers and the other dinners' turn, may miss some weeks. When no dinner is rested, the
+one that has waited longest goes first.
 
 A treat that has not rested, or is already in the week, is left out while two other
 dinners fit, unless only its leftovers can cover a night that needs them. A treat left

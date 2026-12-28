@@ -120,6 +120,7 @@ function initialPlan(state: PlannerState, startDate: string, optionalAction: Opt
   const furthest = Math.max(...unfamiliar.map((meal) => daysAway(meal.id, startDate)))
   const offers = unfamiliar.filter((meal) => daysAway(meal.id, startDate) === furthest).sort((a, b) => a.id.localeCompare(b.id))
   const optionalMeal: Meal | undefined = offers[Math.floor(mixed * offers.length)]
+  const offeredId = optionalMeal?.id
   const optionalAdaptation = optionalMeal && sharedAdaptation(optionalMeal, state.recipes)
   const optionalSelection = optionalMeal && (optionalAction === 'use' || optionalAction === 'adapt' && optionalAdaptation)
   const candidates = [...familiar, ...(optionalSelection ? [optionalMeal] : [])]
@@ -235,8 +236,9 @@ function initialPlan(state: PlannerState, startDate: string, optionalAction: Opt
     const selected = (optionalSelection && day === 0 ? pool.find((item) => item.meal === optionalMeal) : undefined) ?? best(pool)
     slots.push({ date, mealId: selected.meal.id, kind: 'cook', ...(selected.recipe && { recipeId: selected.recipe.id }), score: selected.score, confidence: selected.band, reasons: selected.reasons })
     counts.set(selected.meal.id, selected.used + 1)
-    // A dinner placed for its leftovers was not chosen by turn or score, so it uses up neither.
-    if (selected.weekly || !covers(selected)) cookedNights[capacity][selected.weekly ? 'weekly' : 'other']++
+    // A dinner that the household chose, or that is placed for its leftovers, was not chosen by turn or score, so it uses up neither.
+    const chosen = selected.meal.id === offeredId
+    if (!chosen && (selected.weekly || !covers(selected))) cookedNights[capacity][selected.weekly ? 'weekly' : 'other']++
     if (selected.leftoverDay !== undefined) reservations.set(selected.leftoverDay, slots.length - 1)
     day++
   }

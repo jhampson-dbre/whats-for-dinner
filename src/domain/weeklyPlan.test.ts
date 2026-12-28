@@ -343,13 +343,13 @@ describe('weekly plan', () => {
 
     describe('with the same quick, hands-off and takeout nights every week', () => {
       /** One letter a night: N normal, Q quick, H hands-off, T takeout. */
-      const pattern = (nights: string, count: number, meals: ReturnType<typeof meal>[], recipes: Array<{ id: string; mealId: string; prepMinutes?: number; handsOffSlowCooker?: boolean }>, likes: (id: string) => boolean = () => true) => {
+      const pattern = (nights: string, count: number, meals: ReturnType<typeof meal>[], recipes: Array<{ id: string; mealId: string; prepMinutes?: number; handsOffSlowCooker?: boolean }>, likes: (id: string) => boolean = () => true, action: 'fallback' | 'use' = 'fallback') => {
         const state = { ...base, meals, recipes, plans: [] as ReturnType<typeof confirmed>[], outcomes: [] as Outcome[] }
         return Array.from({ length: count }, (_, week) => {
           const start = addDays('2026-08-17', week * 7)
           const on = (kind: string) => [...nights].flatMap((night, day) => night === kind ? [addDays(start, day)] : [])
           const scheduleExceptions = [...on('Q').map((date) => ({ date, constrained: true })), ...on('H').map((date) => ({ date, handsOff: true }))]
-          const { slots } = plan(buildWeeklyPlan({ ...state, household: { ...base.household, scheduleExceptions } }, start, 'fallback', on('T')))
+          const { slots } = plan(buildWeeklyPlan({ ...state, household: { ...base.household, scheduleExceptions } }, start, action, on('T')))
           state.plans.push(confirmed(`week-${week}`, start, slots.map((slot) => slot.mealId || undefined)))
           state.outcomes.push(...liked(slots.filter((slot) => slot.kind === 'cook').map((slot) => slot.mealId), week).filter(({ mealId }) => likes(mealId)))
           return slots
@@ -402,6 +402,12 @@ describe('weekly plan', () => {
         // The second half shows that nothing drops out later either.
         expect(planned(cooked.slice(39)).size).toBe(17 + weekly.length)
         for (const { id } of weekly) expect(cooked.filter((slots) => slots.some((slot) => slot.mealId === id)).length).toBeGreaterThanOrEqual(39)
+      })
+
+      it('leaves nothing out when an unfamiliar meal is used every week', () => {
+        const [quick, slow, fresh, weekly] = [named('q', 8), named('s', 4), named('n', 4, { provisional: true }), named('w', 2, { howOften: 'weekly' })]
+        const cooked = planned(pattern('NNNQQQQ', 60, [...quick, ...slow, ...fresh, ...weekly], [...minutes(quick, 10), ...minutes([...slow, ...fresh, ...weekly], 50)], (id) => !id.startsWith('n'), 'use'))
+        expect(cooked.size).toBe(18)
       })
 
       it('leaves room for other dinners with leftovers beside a weekly one', () => {
