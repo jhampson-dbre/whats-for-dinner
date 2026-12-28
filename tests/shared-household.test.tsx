@@ -339,10 +339,15 @@ describe('shared household across the app, API, and database', () => {
       await screen.findByText(/^All 140 recipes are saved\. 140 meals wait/, undefined, { timeout: 30_000 })
     }
     fireEvent.click(screen.getByRole('button', { name: 'Check them together' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Tick all 241' }))
+    fireEvent.click(screen.getByLabelText(/^I have looked over every ticked meal/))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm 240 meals' }))
+    await screen.findByText('Compatibility confirmed for 240 meals.', undefined, { timeout: 30_000 })
+    // Theirs has no recipe, so the app cannot sort it.
+    fireEvent.click(await screen.findByRole('button', { name: 'Tick all 1' }))
     fireEvent.click(screen.getByLabelText(/^I have checked every ticked meal/))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm 241 meals' }))
-    await screen.findByText('Compatibility confirmed for 241 meals.', undefined, { timeout: 30_000 })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm 1 meal' }))
+    await screen.findByText('Compatibility confirmed for 1 meal.', undefined, { timeout: 30_000 })
+    await saved()
 
     await member.refresh()
     const shared = member.getSnapshot().state!

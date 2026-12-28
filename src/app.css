@@ -180,6 +180,12 @@ textarea { width: 100%; padding: 10px 12px; color: var(--ink); background: var(-
 .tick-list > li:has(> details) { flex-wrap: wrap; }
 .tick-list details { font-size: .875rem; overflow-wrap: anywhere; }
 .tick-list details[open] { flex-basis: 100%; }
+.tick-list > li > div { flex: 1; min-width: 0; }
+.tick-list > li > div > p { margin: 0 0 8px 34px; overflow-wrap: anywhere; }
+.check-group { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+.check-group > * { margin: 0; }
+.check-group > button { justify-self: start; }
+.check-group .action-list li { flex-wrap: wrap; }
 .tick-list .tick-note { color: var(--warning); }
 .recipe-list + .recipe-import, .recipe-import + .recipe-list { margin-top: 16px; }
 .recipe-import .library-tools { margin: 0; }

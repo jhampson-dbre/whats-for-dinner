@@ -35,10 +35,12 @@ import { PlanView, WeekSetup } from './views/PlanView'
 import type { RecipeKeeperCandidate } from './import/recipeKeeper'
 import { RecipeImport, type ImportChoice, type ImportFile } from './views/RecipeImport'
 import { entryId, listStart } from './views/recipeEntries'
+import type { BulkReview } from './views/CheckTogether'
+import type { Answers } from './domain/restrictionSort'
 import { RecipeList } from './views/RecipesView'
 import { ShopView } from './views/ShopView'
 import { TodayView } from './views/TodayView'
-import { count, planDates, type Dinner, type Capacity, type Issue, type Plan, type Slot } from './views/dinners'
+import { count, planDates, restrictionsText, type Dinner, type Capacity, type Issue, type Plan, type Slot } from './views/dinners'
 import './app.css'
 
 type Action = { type: 'replace'; state: AppStateV4 }
@@ -50,6 +52,8 @@ const refusals: Record<Exclude<Extract<CommitResult, { accepted: false }>['reaso
   removal: 'Shared household records cannot be deleted, so nothing was changed.',
   'too-large': 'That is too much to save at once, so nothing was changed.',
 }
+
+const noAnswers: Answers = new Map()
 
 function reducer(_state: AppStateV4, action: Action): AppStateV4 {
   return action.state
@@ -145,6 +149,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   const [saveStatus, setSaveStatus] = useState<'saved' | 'unsaved'>(initialUnsaved ? 'unsaved' : 'saved')
   const [message, setMessage] = useState('')
   const [recipeList, setRecipeList] = useState(listStart)
+  const [ingredientAnswers, setIngredientAnswers] = useState<{ restrictions: string; answers: Answers }>()
   const [importFile, setImportFile] = useState<ImportFile>()
   const [lastImport, setLastImport] = useState<{ recipeIds: string[]; mealIds: string[] }>()
   const [planStartDate, setPlanStartDate] = useState(localToday)
@@ -522,11 +527,13 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     // The answer that a meal is not compatible stands. It is not waiting for one.
     toCheck: lastImport.mealIds.filter((id) => needsCheck(state, id) && state.meals.find((meal) => meal.id === id)?.safetyReview !== 'rejected').length,
   }
-  const confirmMany = (mealIds: string[]) => {
+  // What was said about an ingredient was about these restrictions.
+  const restrictions = restrictionsText(state)
+  const reviewMany = (mealIds: string[], review: BulkReview, more: boolean) => {
     const answered = new Set(mealIds)
-    if (!commit({ ...state, meals: state.meals.map((meal) => answered.has(meal.id) ? { ...meal, safetyReview: 'approved' } : meal) }).applied) return
-    setMessage(`Compatibility confirmed for ${count(mealIds.length, 'meal')}.`)
-    requestFocus('recipe-search')
+    if (!commit({ ...state, meals: state.meals.map((meal) => answered.has(meal.id) ? { ...meal, safetyReview: review } : meal) }).applied) return
+    setMessage(review === 'approved' ? `Compatibility confirmed for ${count(mealIds.length, 'meal')}.` : `Marked ${count(mealIds.length, 'meal')} as not compatible. They won’t be planned.`)
+    requestFocus(more ? 'check-together-heading' : 'recipe-search')
   }
 
   /* Household */
@@ -718,7 +725,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
         : <>
           {nextStep}
           {entry && <p className="alert">That recipe isn’t in your library now.</p>}
-          <RecipeList state={state} place={recipeList} onPlace={setRecipeList} onOpen={openEntry} onAdd={addNamedMeal} onConfirmMany={confirmMany} onFocus={requestFocus} />
+          <RecipeList state={state} place={recipeList} onPlace={setRecipeList} onOpen={openEntry} onAdd={addNamedMeal} answers={ingredientAnswers && ingredientAnswers.restrictions === restrictions ? ingredientAnswers.answers : noAnswers} onAnswers={(answers) => { setIngredientAnswers({ restrictions, answers }); requestFocus('check-questions-heading') }} onReviewMany={reviewMany} onFocus={requestFocus} />
           <RecipeImport state={state} file={importFile} progress={importProgress} onFile={(file) => { if (file?.candidates !== importFile?.candidates) setLastImport(undefined); setImportFile(file) }} onAdd={importMany}
             onCheck={() => { setRecipeList({ ...listStart, filter: 'check' }); requestFocus('check-together-heading') }} onMessage={setMessage} onSave={importRecipe} onFocus={requestFocus} />
         </>)}

@@ -82,7 +82,12 @@ A meal is the planning concept. A recipe is one way to prepare it.
 Hard dietary restrictions are explicit, non-negotiable planning constraints. They are
 never inferred or relaxed. When a household has a relevant hard restriction, unknown
 or ambiguous recipe safety blocks planning until the user explicitly confirms
-compatibility. Compatibility is never inferred from parsed ingredients or a meal name.
+compatibility. Compatibility is never saved from parsed ingredients or a meal name. The
+app may sort waiting meals by their words into likely fine, not sure, and likely not
+compatible, to show a person where to look. A meal is likely fine only when every
+ingredient is recognized, every restriction is understood, and nothing in it is, or often
+contains, what is avoided. Its packaged foods are named, since only a label is certain. Sorting changes nothing
+that is saved: only a person's answer does.
 The product is a review aid and must not claim to certify allergy safety.
 
 ### Planner
@@ -400,7 +405,12 @@ meal was removed or is full. A recipe too long for one record cannot be ticked. 
 without one, are listed separately and start unticked. Imported meals have unknown
 safety unless the household says that it checked every ticked recipe, and that answer
 is withdrawn when a tick or the household changes. Meals that still wait can be
-confirmed together under **Meals to check**, where none starts ticked.
+answered together under **Meals to check**. They are sorted as described under Safety,
+with the reason for each. Likely fine meals start ticked to confirm, and likely not
+compatible ones to refuse; the rest start unticked. Confirming needs the household to
+say that it looked over the ticked meals, and that is withdrawn when a tick, the list,
+or the household changes. Saying that one packaged food is fine, or avoided, sorts every
+meal that uses it. Those answers last until the app is closed and are not saved.
 
 A long import is saved in several writes that each hold whole meals. The screen counts
 only what the household has saved. If the rest is dropped, or someone else saves first,

@@ -4,7 +4,8 @@ import { mealCompatible, mealRecipes, recipeMeal, type Meal, type Recipe } from 
 import type { AppStateV4 } from '../state/schema'
 import { Icon } from '../ui/Icon'
 import type { OpenEntry } from '../ui/useDestination'
-import { CheckTogether } from './CheckTogether'
+import type { Answers } from '../domain/restrictionSort'
+import { CheckTogether, type BulkReview } from './CheckTogether'
 import { count } from './dinners'
 import { entryId, listStart, pageSize, type ListPlace } from './recipeEntries'
 
@@ -47,14 +48,17 @@ const shown: Record<string, (state: AppStateV4, entry: Entry) => boolean> = {
 }
 
 /** Every meal and saved recipe, a page at a time. The details open one by one. */
-export function RecipeList({ state, place, onPlace, onOpen, onAdd, onConfirmMany, onFocus }: {
+export function RecipeList({ state, place, onPlace, onOpen, onAdd, answers, onAnswers, onReviewMany, onFocus }: {
   state: AppStateV4
   place: ListPlace
   onPlace: (place: ListPlace) => void
   onOpen: (entry: OpenEntry) => void
   /** Returns whether the meal was added. */
   onAdd: (name: string) => boolean
-  onConfirmMany: (mealIds: string[]) => void
+  answers: Answers
+  onAnswers: (answers: Answers) => void
+  /** `more` says whether other meals still wait. */
+  onReviewMany: (mealIds: string[], review: BulkReview, more: boolean) => void
   onFocus: (id: string) => void
 }) {
   const [adding, setAdding] = useState(false)
@@ -98,7 +102,7 @@ export function RecipeList({ state, place, onPlace, onOpen, onAdd, onConfirmMany
         </select></label>
       </div>
       <p className="small muted" role="status">{!matches.length ? wanted.length ? 'Nothing here matches.' : 'Nothing in this list.' : page.length < matches.length ? `Showing ${page.length} of ${matches.length}.` : count(matches.length, 'result')}</p>
-      {toCheck.length > 0 && <CheckTogether state={state} meals={toCheck} onConfirm={onConfirmMany} />}
+      {toCheck.length > 0 && <CheckTogether state={state} meals={toCheck} answers={answers} onAnswers={onAnswers} onReview={onReviewMany} />}
       {page.length > 0 && <ul className="recipe-list">{page.map((entry) => <li key={entryId(entry.open)}>
         <span className="recipe-mark"><Icon name={entry.slowCooker ? 'clock' : 'Recipes'} /></span>
         <div>

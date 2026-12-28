@@ -51,7 +51,7 @@ Production data uses bounded records and paginated reads rather than one ever-gr
 
 ### Rules future interfaces must preserve
 
-- Hard dietary restrictions are explicit and never inferred or relaxed. Unknown or ambiguous compatibility blocks planning until the household explicitly confirms it. The app is a review aid, not an allergy-safety certification.
+- Hard dietary restrictions are explicit and never inferred or relaxed. Unknown or ambiguous compatibility blocks planning until the household explicitly confirms it. The app can sort waiting meals by the words in their recipes to show where to look, but that never counts as an answer. The app is a review aid, not an allergy-safety certification.
 - Adaptations preserve one coordinated cooking session and solve the actual acceptance or capacity problem. If none work, change the whole household's dinner rather than creating a separate entree.
 - Takeout is an explicit user choice, never an automatic planner fallback. Unknown ingredients, effort, or timing remain unknown.
 - Repairs show all affected dinners, leftover links, and grocery effects before confirmation. Preserve completed dinners and existing shopping, cooking, outcome, leftover, and repair history; corrections must remain auditable.
