@@ -20,10 +20,16 @@ export function SharedAccess({ household, onChanged }: { household: Household; o
   useEffect(() => { if (named && !busy) list.current?.querySelector<HTMLElement>(`[data-name="${named}"]`)?.focus() }, [named, busy])
 
   // The diner's current name, because the member list is not loaded again after a diner is renamed.
-  const shownName = (member: Member) => diners?.find(({ id }) => id === member.diner_id)?.name ?? member.name
+  const plainName = (member: Member) => diners?.find(({ id }) => id === member.diner_id)?.name ?? member.name
+  /** A repeated name is numbered in joining order, as in the database. */
+  const shownName = (member: Member) => {
+    const alike = household.members.filter((other) => sameName(plainName(other), plainName(member))).indexOf(member)
+    return alike > 0 ? `${plainName(member)} (${alike + 1})` : plainName(member)
+  }
 
   const act = async (action: () => Promise<void>, explain: (error: unknown) => string = () => 'Couldn’t finish that. Check the list and try again.') => {
     setBusy(true)
+    setNamed(undefined)
     setProblem('')
     setCode(undefined)
     try { await action() } catch (error) { setProblem(explain(error)) }
@@ -35,7 +41,7 @@ export function SharedAccess({ household, onChanged }: { household: Household; o
     setCode({ name: memberName, ...await post<Omit<Code, 'name'>>('create-tablet-code', { userId }) })
   const add = (event: FormEvent) => {
     event.preventDefault()
-    if (household.members.some((member) => sameName(shownName(member), name))) { setProblem('Someone who signs in already has that name. Use a different one, so everyone can tell them apart.'); return }
+    if (household.members.some((member) => sameName(plainName(member), name))) { setProblem('Someone who signs in already has that name. Use a different one, so everyone can tell them apart.'); return }
     void act(async () => {
       const { userId } = await post<{ userId: string }>('add-member', { name })
       setName('')

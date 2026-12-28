@@ -31,7 +31,9 @@ const someoneNew = 'new'
 
 function WhoAreYou({ household, member, diners, busy, onSave }: { household: Household; member: Member; diners: Diner[]; busy: boolean; onSave: (find: () => Promise<string>) => void }) {
   const offered = free(household, member, diners)
-  const [chosen, setChosen] = useState(offered.length ? '' : someoneNew)
+  const [picked, setChosen] = useState('')
+  // Someone else may have become the chosen diner since.
+  const chosen = !offered.length || picked === someoneNew ? someoneNew : offered.some((diner) => diner.id === picked) ? picked : ''
   const [name, setName] = useState('')
   const [often, setOften] = useState('')
   const submit = (event: FormEvent) => {
@@ -72,7 +74,7 @@ export function AskName({ household, onNamed }: { household: Household; onNamed:
   const save = async (find: () => Promise<string>) => {
     setBusy(true)
     setProblem('')
-    try { await nameMember(household, household.userId, await find()) } catch (error) { setProblem(nameProblem(error)) }
+    try { await nameMember(household, household.userId, await find()) } catch (error) { setProblem(nameProblem(error)); await loadDiners(household.id).then(setDiners, () => undefined) }
     await onNamed() // Even after a failure: the server may have finished before the connection dropped.
     setBusy(false)
   }

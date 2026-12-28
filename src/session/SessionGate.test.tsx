@@ -382,6 +382,18 @@ describe('household bar', () => {
       expect(posts('name-member')[2][2]).toEqual({ action: 'name-member', householdId: 'home-id', userId: 'sam-id', dinerId: null })
     })
 
+    it('numbers a repeated name, and leaves the focus alone after a name is changed', async () => {
+      members = [{ ...creator, diner_id: 'ava' }, guest, sam]
+      vi.spyOn(window, 'confirm').mockReturnValue(true)
+      render(<SessionGate>{(_household, access) => <Diners value={[{ id: 'ava', name: 'Sam', active: true }]}>{access}</Diners>}</SessionGate>)
+      expect(await screen.findByText('Sam (2)')).toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Change name for Sam' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Change name for Sam' })).toHaveFocus())
+      fireEvent.click(screen.getByRole('button', { name: 'Revoke access for Robin' }))
+      await waitFor(() => expect(screen.getByRole('heading', { name: 'Shared access' })).toHaveFocus())
+    })
+
     it('confirms before removing a member', async () => {
       const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
       api.mockImplementation((method, query, body) => {
@@ -438,12 +450,33 @@ describe('an adult without a name', () => {
     expect(posts('name-member')[0][2]).toEqual({ action: 'name-member', householdId: 'home-id', userId: 'guest-id', dinerId: 'ava' })
   })
 
+  it('can still answer after someone else takes the last diner, and is told when a new name is already listed', async () => {
+    let diners = [{ id: 'ava', name: 'Ava', active: true }]
+    api.mockImplementation((method, query, body) => {
+      if (query.includes('kind=settings')) return [200, { revision: 1, records: [{ value: { diners } }] }]
+      if (body?.action === 'name-member') { members = [{ ...creator, diner_id: 'ava', name: 'Ava' }, nameless, sam]; diners = [...diners, { id: 'lee', name: 'Lee', active: false }]; return [409, {}] }
+      return household(method, query)
+    })
+    open()
+    fireEvent.change(await screen.findByLabelText('Which diner are you?'), { target: { value: 'ava' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText(/already has that name/)).toBeInTheDocument()
+    await waitFor(() => expect(within(screen.getByLabelText('Which diner are you?')).queryByText('Ava')).toBeNull())
+    expect(screen.getByLabelText('Which diner are you?')).toHaveValue('')
+    fireEvent.change(screen.getByLabelText('Which diner are you?'), { target: { value: 'new' } })
+    fireEvent.change(screen.getByLabelText('Your name'), { target: { value: 'lee' } })
+    fireEvent.change(screen.getByLabelText('How often do you eat dinner here?'), { target: { value: 'most' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText(/already a diner with that name/)).toBeInTheDocument()
+    expect(posts('name-member')).toHaveLength(1)
+  })
+
   it('can add themselves as a sometimes diner, past a lost load and someone else’s save', async () => {
     const saved: Record<string, unknown>[] = []
     let loads = 0
     const ava = { id: 'ava', name: 'Ava', active: true }
     api.mockImplementation((method, query, body) => {
-      if (query.includes('kind=settings')) return ++loads === 1 ? [500, {}] : [200, { revision: loads, records: loads < 4 ? [] : [{ value: { diners: [ava], hardRestrictions: [], scheduleExceptions: [] } }] }]
+      if (query.includes('kind=settings')) return ++loads === 1 ? [500, {}] : [200, { revision: loads, records: loads < 5 ? [] : [{ value: { diners: [ava], hardRestrictions: [], scheduleExceptions: [] } }] }]
       if (body?.changes) { saved.push(body); return saved.length === 1 ? [409, {}] : [200, { revision: 9 }] }
       if (body?.action === 'name-member') { members = [creator, { ...nameless, diner_id: body.dinerId, display_name: 'Lee', name: 'Lee' }, sam]; return [200, { named: true }] }
       return household(method, query)
@@ -461,7 +494,7 @@ describe('an adult without a name', () => {
     fireEvent.change(screen.getByLabelText('Your name'), { target: { value: ' Lee ' } })
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     expect(await screen.findByText('The app')).toBeInTheDocument()
-    expect(saved[1]).toMatchObject({ householdId: 'home-id', expectedRevision: 4, changes: [{ kind: 'settings', id: 'settings', value: { diners: [ava, { name: 'Lee', active: false }] } }] })
+    expect(saved[1]).toMatchObject({ householdId: 'home-id', expectedRevision: 5, changes: [{ kind: 'settings', id: 'settings', value: { diners: [ava, { name: 'Lee', active: false }] } }] })
     const [change] = saved[1].changes as { value: { diners: { id: string }[] } }[]
     expect(posts('name-member')[0][2]).toMatchObject({ userId: 'guest-id', dinerId: change.value.diners[1].id })
   })

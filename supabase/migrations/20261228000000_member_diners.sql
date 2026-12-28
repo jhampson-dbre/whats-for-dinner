@@ -6,7 +6,7 @@
 -- display_name keeps the name they were linked with, so that they still have one then.
 alter table public.household_memberships
   add column diner_id text check (diner_id ~ '^[A-Za-z0-9_-]{1,128}$'),
-  add column display_name text 
+  add column display_name text
     check (display_name is null or (member_name is null and display_name = btrim(display_name) and char_length(display_name) between 1 and 160));
 create unique index one_member_per_diner on public.household_memberships (household_id, diner_id);
 
@@ -22,7 +22,8 @@ as $$
   where household_id = p_household_id and kind = 'settings' and record_id = 'settings' and p_diner_id is not null;
 $$;
 
--- What one member may see the others called. Empty when the viewer is not a member.
+-- What one member may see the others called. Names can still come to match, such as when a diner is renamed, so a
+-- repeated one is numbered in joining order: "Sam", "Sam (2)". src/session/SharedAccess.tsx follows the same rule. Empty when the viewer is not a member.
 create function public.household_member_names(p_household_id uuid, p_viewer_id uuid)
 returns table (user_id uuid, name text)
 language sql
@@ -30,7 +31,9 @@ stable
 security definer
 set search_path = ''
 as $$
-  select member.user_id, coalesce(
+  select base.user_id, case when base.place = 1 then base.name else base.name || ' (' || base.place || ')' end
+  from (select plain.user_id, plain.name, row_number() over (partition by lower(btrim(plain.name)) order by plain.joined_at, plain.user_id) as place
+  from (select member.user_id, member.joined_at, coalesce(
     public.household_diner_name(p_household_id, member.diner_id),
     member.member_name,
     member.display_name,
@@ -38,10 +41,10 @@ as $$
     case when viewer.member_name is null then member.email
       when member.role = 'creator' then 'the person who set up this household'
       else 'an adult who hasn’t added their name yet' end
-  )
+  ) as name
   from public.household_memberships member
   join public.household_memberships viewer on viewer.household_id = member.household_id and viewer.user_id = p_viewer_id
-  where member.household_id = p_household_id;
+  where member.household_id = p_household_id) plain) base;
 $$;
 
 create or replace function public.list_household_members(p_household_id uuid, p_user_id uuid)

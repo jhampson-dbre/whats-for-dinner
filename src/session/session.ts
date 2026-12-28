@@ -26,7 +26,7 @@ export const usesTabletCode = ({ members, userId }: Household) => members.some((
 export const needsName = ({ members, userId }: Household) => members.some((member) => member.user_id === userId && !member.member_name && !member.display_name)
 
 export class SessionError extends Error {
-  readonly kind: 'signed-out' | 'forbidden' | 'invalid' | 'taken' | 'unreachable'
+  readonly kind: 'signed-out' | 'forbidden' | 'invalid' | 'taken' | 'listed' | 'unreachable'
   /** True when there had been a session and Auth rejected it. */
   readonly ended: boolean
   constructor(kind: SessionError['kind'], ended = false) {
@@ -109,13 +109,14 @@ export const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.t
 
 /**
  * Adds a diner before the app has opened, and returns their id. Only then: once it is open, its own store saves diners.
- * A diner with that name is used as they are, so trying again after a lost answer does not add a second one.
+ * Trying again after a lost answer finds the diner it added. Anyone else with that name is left as they are, to be chosen from the list.
  */
 export async function addOwnDiner(householdId: string, name: string, active: boolean): Promise<string> {
   for (let attempt = 1; ; attempt++) {
     const { revision, settings } = await loadSettings(householdId)
     const existing = settings.diners.find((diner) => sameName(diner.name, name))
-    if (existing) return existing.id
+    if (existing?.active === active) return existing.id
+    if (existing) throw new SessionError('listed')
     if (settings.diners.length >= 20) throw new SessionError('invalid')
     const id = crypto.randomUUID()
     const value = { ...settings, diners: [...settings.diners, { id, name: name.trim(), active }] }
@@ -136,6 +137,7 @@ export const nameMember = (household: Household, userId: string, dinerId: string
 /** Why a name could not be saved. */
 export const nameProblem = (error: unknown) => error instanceof SessionError && error.kind === 'taken'
   ? 'Someone else who signs in already has that name. Choose a different one, so everyone can tell you apart.'
+  : error instanceof SessionError && error.kind === 'listed' ? 'There is already a diner with that name. Choose it from the list, or use a different name.'
   : error instanceof SessionError && error.kind === 'invalid' ? 'That name can’t be added. A household can have up to 20 diners, so choose one from the list or ask someone to make room.'
   : 'Couldn’t save the name. Check the connection and try again.'
 

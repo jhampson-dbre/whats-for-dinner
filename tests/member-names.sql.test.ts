@@ -85,6 +85,15 @@ describe('the names of people who sign in, in PostgreSQL', () => {
     expect(await names(cook)).toEqual(['Ava', 'guest@example.com', 'Robin', 'Sam'])
   })
 
+  it('numbers names that come to match later, and adults who have not answered', async () => {
+    await name(cook, cook, 'ava')
+    await diners(['ava', 'sam'], ['bo', 'Bo'])
+    expect(await names(robin)).toEqual(['sam', 'an adult who hasn’t added their name yet', 'Robin', 'Sam (2)'])
+    expect(await lastChangeBy(sam, cook)).toEqual({ name: 'Sam (2)', self: false })
+    await db.query('update public.household_memberships set member_name = null where user_id = $1', [sam])
+    expect((await names(robin)).slice(1)).toEqual(['an adult who hasn’t added their name yet', 'Robin', 'an adult who hasn’t added their name yet (2)'])
+  })
+
   it('keeps the new functions from browser roles', async () => {
     for (const role of ['anon', 'authenticated']) {
       await db.exec(`set role ${role}`)
