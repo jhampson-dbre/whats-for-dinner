@@ -21,7 +21,7 @@ The database password is not an app setting. It stays in the owner's password ma
 
 ## 1. Supabase project
 
-Use the East US (North Virginia) region, which is next to Vercel's default function region. For any other region, choose the matching one under the Vercel project's Function Regions.
+The production project is in West US (Oregon). `vercel.json` runs the server functions in Portland (`pdx1`) to be near it, because each request makes several database calls. A project's region cannot be changed later; if a new project is made elsewhere, change `vercel.json` to match.
 
 - **Data API:** on, with `public` exposed. The server functions use it. "Automatically expose new tables" can be off; the migrations grant what is needed and remove browser access.
 - **Authentication > Sign In / Providers:** allow new users to sign up, and keep anonymous sign-ins and manual linking off. Under Email, keep the provider, "Confirm email", and "Secure email change" on.
@@ -39,7 +39,7 @@ Do not run `supabase config push`: `supabase/config.toml` holds local settings, 
 
 ## 3. Vercel project
 
-Import the GitHub repository. Vercel detects Vite and the functions in `api/`; keep the root directory and build settings as detected. No `vercel.json` is needed. `package.json` pins Node 24, the version CI tests. Add the four values above **before** pressing Deploy, because importing deploys at once.
+Import the GitHub repository. Vercel detects Vite and the functions in `api/`; keep the root directory and build settings as detected. `vercel.json` sets only the function region. `package.json` pins Node 24, the version CI tests. Add the four values above **before** pressing Deploy, because importing deploys at once.
 
 Keep Deployment Protection at Standard, which leaves the production address open to the family's devices.
 
