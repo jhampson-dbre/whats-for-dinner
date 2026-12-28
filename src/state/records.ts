@@ -113,9 +113,9 @@ function libraryGroups(before: Map<string, RecordChange>, changes: RecordChange[
   const added = (row: RecordChange) => row.kind === 'recipe' && !before.has(recordKey(row))
   const byMeal = new Map<string | undefined, RecordChange[]>()
   for (const row of changes.filter(added)) { const { mealId } = row.value as { mealId?: string }; byMeal.set(mealId, [...byMeal.get(mealId) ?? [], row]) }
-  // An answer given beside a changed restriction or recipe was about that change, so it must not be saved without it.
-  type Settings = { diners: { id: string; active: boolean }[]; hardRestrictions: unknown[] }
-  const askedAbout = ({ diners, hardRestrictions }: Settings) => ({ hardRestrictions, away: diners.filter((diner) => !diner.active).map((diner) => diner.id) })
+  // An answer given beside a changed restriction, swap or recipe was about that change, so it must not be saved without it.
+  type Settings = { diners: { id: string; active: boolean }[]; hardRestrictions: unknown[]; swaps?: unknown[] }
+  const askedAbout = ({ diners, hardRestrictions, swaps = [] }: Settings) => ({ hardRestrictions, swaps, away: diners.filter((diner) => !diner.active).map((diner) => diner.id) })
   const settings = changes.find((row) => row.kind === 'settings')
   const sameQuestion = !settings || sameValue(askedAbout((before.get(recordKey(settings))?.value ?? emptySettings) as Settings), askedAbout(settings.value as Settings))
   const edited = changes.filter((row) => row.kind === 'recipe' && !added(row))

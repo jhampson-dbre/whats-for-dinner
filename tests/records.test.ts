@@ -270,6 +270,17 @@ describe('record API', () => {
     expect(rpc.mock.calls.some(([name]) => name === 'read_household_effort')).toBe(false)
   })
 
+  it.each([
+    [{ swaps: [{ id: 'swap1', from: 'cream', use: 'oat cream', avoid: 'Acme', checkedFor: ['Dairy'] }] }, 200],
+    [{ swaps: [{ id: 'swap1', from: 'cream' }] }, 400],
+  ])('accepts the household swaps only when they are complete', async (more, status) => {
+    mockAffected([{ seq: 1, kind: 'settings', id: 'settings', value: { diners: [], hardRestrictions: [], scheduleExceptions: [] } }])
+    const response = await handler.fetch(new Request('https://dinner.example/api/records', { method: 'POST', headers, body: JSON.stringify({
+      householdId, expectedRevision: 0, idempotencyKey: 'new-swap', changes: [{ kind: 'settings', id: 'settings', value: { diners: [], hardRestrictions: [], scheduleExceptions: [], ...more } }],
+    }) }))
+    expect(response.status).toBe(status)
+  })
+
   it('uses a corrected effort outcome for constrained-night confirmation', async () => {
     mockAffected([
       { seq: 1, kind: 'settings', id: 'settings', value: { diners: [], hardRestrictions: [], scheduleExceptions: [{ id: 'night1', date: '2026-09-27', constrained: true }] } },

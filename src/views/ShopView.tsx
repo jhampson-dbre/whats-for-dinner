@@ -1,4 +1,5 @@
 import { dinnersMissingIngredients, shoppingHistory, shoppingList, stillUnavailable, type RowStatus, type ShoppingRow, type TripRecord } from '../domain/shoppingList'
+import { shownGrocery } from '../domain/swaps'
 import type { AppStateV4 } from '../state/schema'
 import { useCanEdit } from '../ui/canEdit'
 import { fullDate, shortWeekday, weekday } from '../ui/dates'
@@ -21,20 +22,24 @@ function GroceryRow({ state, plan, row, actions }: { state: AppStateV4; plan: Pl
   const partly = row.status === 'partly-checked' || row.status === 'rest-unavailable'
   const have = row.lines.filter((line) => line.checked)
   const dinner = (slotId: string) => { const slot = plan.slots.find((item) => item.id === slotId)!; return `${dinnerName(state, slot)}, ${shortWeekday(slot.date)}` }
+  const needing = plan.slots.filter((slot) => row.lines.some((line) => line.slotId === slot.id))
+  const shown = (label: string) => shownGrocery(state, needing, label)
+  const { text: label, was, avoid } = shown(row.label)
   return <li className={`grocery-row${checked ? ' checked' : ''}`}>
     <label className="check-label">
-      <input type="checkbox" aria-label={row.label} disabled={!canEdit && row.marked} checked={checked} ref={(input) => { if (input) input.indeterminate = partly }} onChange={() => actions.onMark(row.id, checked ? 'skipped' : 'available')} />
+      <input type="checkbox" aria-label={avoid.length ? `${label}, not ${avoid.join(' or ')}` : label} disabled={!canEdit && row.marked} checked={checked} ref={(input) => { if (input) input.indeterminate = partly }} onChange={() => actions.onMark(row.id, checked ? 'skipped' : 'available')} />
       <span>
-        <span className="item-name">{row.label}</span>{isUnavailable(row) && <> <span className="badge warning">{partly ? 'Rest unavailable' : 'Unavailable'}</span></>}
-        {partly && <small>Partly checked. You have {have.map((line) => line.label).join(', ')}.</small>}
+        <span className="item-name">{label}</span>{avoid.length > 0 && <> <span className="badge warning">Not {avoid.join(' or ')}</span></>}{isUnavailable(row) && <> <span className="badge warning">{partly ? 'Rest unavailable' : 'Unavailable'}</span></>}
+        {was && <small>Instead of {was}</small>}
+        {partly && <small>Partly checked. You have {have.map((line) => shown(line.label).text).join(', ')}.</small>}
         {row.adjustByHand && <small>Adjust this amount by hand for the larger batch.</small>}
         {!canEdit && row.marked && <small>Marked unavailable, so a grown-up has to change this one.</small>}
-        <small>For {row.lines.map((line) => row.lines.length > 1 ? `${dinner(line.slotId)} (${line.label})` : dinner(line.slotId)).join('; ')}</small>
+        <small>For {row.lines.map((line) => row.lines.length > 1 ? `${dinner(line.slotId)} (${shown(line.label).text})` : dinner(line.slotId)).join('; ')}</small>
       </span>
     </label>
     {canEdit && <div className="grocery-actions">
-      {!checked && <button className="text-button" aria-label={isUnavailable(row) ? `Undo unavailable for ${row.label}` : `Mark ${partly ? 'the rest of ' : ''}${row.label} unavailable`} onClick={() => actions.onMark(row.id, isUnavailable(row) ? 'skipped' : 'unavailable')}>{isUnavailable(row) ? 'Undo' : partly ? 'Rest not available?' : 'Not available?'}</button>}
-      {have.length > 0 && <label className="check-label small"><input type="checkbox" aria-label={`${row.label} spoils soon`} checked={row.perishable} onChange={(event) => actions.onPerishable(row.id, event.target.checked)} /> Spoils soon</label>}
+      {!checked && <button className="text-button" aria-label={isUnavailable(row) ? `Undo unavailable for ${label}` : `Mark ${partly ? 'the rest of ' : ''}${label} unavailable`} onClick={() => actions.onMark(row.id, isUnavailable(row) ? 'skipped' : 'unavailable')}>{isUnavailable(row) ? 'Undo' : partly ? 'Rest not available?' : 'Not available?'}</button>}
+      {have.length > 0 && <label className="check-label small"><input type="checkbox" aria-label={`${label} spoils soon`} checked={row.perishable} onChange={(event) => actions.onPerishable(row.id, event.target.checked)} /> Spoils soon</label>}
     </div>}
   </li>
 }
@@ -56,8 +61,9 @@ export function ShopView({ state, plans, plan, onChoose, onPlan, actions }: { st
   const slotOf = (slotId: string) => plan.slots.find((slot) => slot.id === slotId)!
   const checked = rows.filter((row) => row.status === 'checked').length
   const open = rows.filter((row) => row.status === 'open' || row.status === 'partly-checked').length
+  const shown = (label: string) => shownGrocery(state, plan.slots, label).text
   const affected = dinnersMissingIngredients(state, plan.id)
-  const remembered = stillUnavailable(state, plan.id)
+  const remembered = stillUnavailable(state, plan.id).map((item) => ({ ...item, label: shown(item.label) }))
   return <>
     {choice}
     {incompleteSlotIds.length > 0 && <section className="alert">
@@ -66,7 +72,7 @@ export function ShopView({ state, plans, plan, onChoose, onPlan, actions }: { st
     </section>}
     {affected.length > 0 && <section className="alert" aria-labelledby="affected-heading">
       <h2 id="affected-heading">Dinners missing an ingredient</h2>
-      <ul className="action-list">{affected.map(({ slotId, ingredients }) => <li key={slotId}><span><strong>{weekday(slotOf(slotId).date)}: {dinnerTitle(state, slotOf(slotId))}</strong><small>{ingredients.join(', ')}</small></span>{canEdit && <button aria-label={`Change dinner for ${fullDate(slotOf(slotId).date)}`} onClick={() => actions.onChange(slotId)}>Change dinner</button>}</li>)}</ul>
+      <ul className="action-list">{affected.map(({ slotId, ingredients }) => <li key={slotId}><span><strong>{weekday(slotOf(slotId).date)}: {dinnerTitle(state, slotOf(slotId))}</strong><small>{ingredients.map(shown).join(', ')}</small></span>{canEdit && <button aria-label={`Change dinner for ${fullDate(slotOf(slotId).date)}`} onClick={() => actions.onChange(slotId)}>Change dinner</button>}</li>)}</ul>
     </section>}
     {remembered.length > 0 && <section className="alert" aria-labelledby="remembered-heading">
       <h2 id="remembered-heading">Still marked unavailable</h2>

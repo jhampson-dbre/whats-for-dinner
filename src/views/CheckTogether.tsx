@@ -1,14 +1,16 @@
 import { useMemo, useState } from 'react'
 import { sortMeals, type Answers, type Reason, type Sorted } from '../domain/restrictionSort'
+import { recipeSwaps, shownLine } from '../domain/swaps'
 import { mealRecipes, type Meal } from '../domain/upkeep'
 import type { AppStateV4 } from '../state/schema'
 import { count, restrictionsText } from './dinners'
+import { IngredientText } from './Swaps'
 
 export type BulkReview = 'approved' | 'rejected'
 
 const reasonText: Record<Reason['kind'], (text: string) => string> = {
   contains: (text) => text, choice: (text) => `${text} (optional, or there is another choice)`, label: (text) => `${text} (check)`, unknown: (text) => `“${text}”`, packaged: (text) => text, heading: (text) => `${text} is in a heading, not its ingredients`,
-  name: (text) => `${text} is in its name, not its ingredients`, method: (text) => `${text} is in its method, not its ingredients`, 'no-ingredients': () => 'no ingredient list', restriction: (text) => `“${text}” is not a restriction the app can sort by`,
+  name: (text) => `${text} is in its name, not its ingredients`, method: (text) => `${text} is in its method, not its ingredients`, swap: (text) => text, 'swap-check': (text) => `${text} (you have not checked it for your restrictions)`, 'no-ingredients': () => 'no ingredient list', restriction: (text) => `“${text}” is not a restriction the app can sort by`,
 }
 
 /** Meals sorted alike, with one answer for the ticked ones. */
@@ -39,8 +41,8 @@ function Group({ state, id, title, note, items, ticked: startTicked, attest, con
     <button onClick={() => tickAll(!all)}>{all ? 'Untick all' : `Tick all ${items.length}`}</button>
     <ul className="tick-list" tabIndex={0} aria-label={`${title} meals`}>{items.map(({ meal, reasons }) => <li key={meal.id}>
       <div><label className="check-label"><input type="checkbox" checked={isTicked(meal)} onChange={() => { const next = new Set(changed); if (!next.delete(meal.id)) next.add(meal.id); choose(next) }} /><span>{meal.name}</span></label>
-        {reasons.length > 0 && <p className="small muted">{startTicked && confirm ? 'Packaged: ' : ''}{(startTicked && confirm ? reasons : reasons.filter((reason) => reason.kind !== 'packaged')).map((reason) => reasonText[reason.kind](reason.text)).join(', ')}</p>}</div>
-      <details><summary>Ingredients<span className="visually-hidden"> of {meal.name}</span></summary>{mealRecipes(state, meal).map((recipe) => recipe.ingredients?.length ? <ul key={recipe.id} aria-label={recipe.title}>{recipe.ingredients.map((line, index) => <li key={index}>{line}</li>)}</ul> : <p key={recipe.id}>{recipe.title} has no ingredient list.</p>)}{!mealRecipes(state, meal).length && <p>No recipe yet.</p>}</details>
+        {[['Our swaps: ', reasons.filter((reason) => reason.kind === 'swap')] as const, startTicked && confirm ? ['Packaged: ', reasons.filter((reason) => reason.kind === 'packaged')] as const : ['', reasons.filter((reason) => reason.kind !== 'packaged' && reason.kind !== 'swap')] as const].map(([label, listed]) => listed.length > 0 && <p key={label} className="small muted">{label}{listed.map((reason) => reasonText[reason.kind](reason.text)).join(', ')}</p>)}</div>
+      <details><summary>Ingredients<span className="visually-hidden"> of {meal.name}</span></summary>{mealRecipes(state, meal).map((recipe) => recipe.ingredients?.length ? <ul key={recipe.id} aria-label={recipe.title}>{recipe.ingredients.map((line, index) => <li key={index}><IngredientText line={shownLine(state, line, recipeSwaps(recipe).find((swap) => swap.use === line))} /></li>)}{recipeSwaps(recipe).filter((swap) => swap.use === undefined).map((swap) => <li key={swap.was}>Left out: {swap.was}</li>)}</ul> : <p key={recipe.id}>{recipe.title} has no ingredient list.</p>)}{!mealRecipes(state, meal).length && <p>No recipe yet.</p>}</details>
     </li>)}</ul>
     {confirm && <label className="check-label"><input type="checkbox" disabled={!ticked.length} checked={confirmed} onChange={(event) => setChecked(event.target.checked ? { state, ids, answers } : undefined)} /><span>{attest}</span></label>}
     <p className="actions">
@@ -93,7 +95,7 @@ export function CheckTogether({ state, meals, answers, onAnswers, onReview }: {
       attest="I have looked over every ticked meal, and it works for everyone in our household." />
     <Group {...shared} id="check-unsure-heading" title="Not sure" items={group('unsure')} ticked={false} confirm reject note="What the app could not settle is under each name. Tick the ones you have decided on, then confirm them or mark them as not compatible."
       attest="I have checked every ticked meal, and it works for everyone in our household." />
-    <Group {...shared} id="check-unlikely-heading" title="Likely not compatible" items={group('unlikely')} ticked reject note="Each names something you avoid. Untick any you make a different way. You can confirm those on their own page." />
+    <Group {...shared} id="check-unlikely-heading" title="Likely not compatible" items={group('unlikely')} ticked reject note="Each names something you avoid. Untick any you make a different way. If you always use something else, add it under Our swaps in Household. You can also open a meal and swap an ingredient." />
     <p className="small muted">This is your own check. The app does not certify allergy safety.</p>
   </section>
 }

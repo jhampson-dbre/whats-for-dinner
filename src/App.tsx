@@ -19,6 +19,8 @@ import { confirmFailedLeftover, unresolvedFailedLeftovers } from './domain/faile
 import { DinnerRepair } from './DinnerRepair'
 import { FailedLeftoverRepair, type ReadyRepair } from './FailedLeftoverRepair'
 import { classifyRecovery, correctedOutcomes, householdAcceptance, type NeutralReason } from './domain/outcomes'
+import { recipesUsing, removeSwap, saveSwap, swapInRecipe, swapProblem, undoRecipeSwap } from './domain/swaps'
+import type { SwapDraft } from './views/Swaps'
 import { addDiner, addMeal, dinerNameProblem, editRecipe, linkRecipe, mealCompatible, mealNameProblem, mealRecipes, plannedDinners, recheck, recipeMeal, removeDiner, removeRestriction, renameDiner, restoreDiner, reviewMeal, saveRestriction, setMealActive, type FormStart, type Fresh, type RecipeFields } from './domain/upkeep'
 import { addImported, importedRecipe } from './domain/recipeImport'
 import { SharedHousehold, SharedSaveStatus, type Shared } from './SharedHousehold'
@@ -547,6 +549,21 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   }
   const refused = (problem?: string) => { if (problem) setMessage(problem); return Boolean(problem) }
   const recheckNote = state.meals.length ? ' Every meal needs a compatibility check.' : ''
+  /* Swaps. A meal that is now made another way loses its confirmation, and nothing is confirmed for anyone. */
+  const lostChecks = (next: AppStateV4) => { const lost = next.meals.filter((meal) => meal.active && needsCheck(next, meal.id) && !needsCheck(state, meal.id)).length; return lost ? ` ${count(lost, 'meal needs', 'meals need')} a new compatibility check.` : '' }
+  const keepSwap = ({ id, ...draft }: SwapDraft): boolean => {
+    const swap = { id: id ?? crypto.randomUUID(), ...draft }
+    if (id && !state.household.swaps?.some((item) => item.id === id)) { setMessage('That swap was removed in the meantime. Add it again if you still use it.'); return false }
+    if (refused(swapProblem(state, swap))) return false
+    const next = saveSwap(state, swap)
+    return saveHousehold(next, `Swap ${id ? 'changed' : 'added'}. ${count(recipesUsing(next, swap).length, 'recipe uses', 'recipes use')} it.${lostChecks(next)}`)
+  }
+  const swapLineIn: MealActions['onSwapLine'] = (recipe, line, swap) => {
+    const next = swapInRecipe(state, recipe.id, line, swap)
+    if (typeof next === 'string') { setMessage(next); return false }
+    return saveHousehold(next, `${swap.use === undefined ? 'Left out of' : 'Swapped in'} ${recipe.title}.${lostChecks(next)}`)
+  }
+  const undoSwap: MealActions['onUndoSwap'] = (recipe, swap) => { const next = undoRecipeSwap(state, recipe.id, swap); return saveHousehold(next, `${recipe.title} is back to ${swap.was}.${lostChecks(next)}`) }
   const takeAway = (diner: { id: string; name: string }) => {
     if (refused(state.household.diners.filter((item) => item.active).length < 2 ? 'A household needs at least one diner. Add someone else first.' : undefined)) return
     const theirs = state.household.hardRestrictions.filter((item) => item.dinerId === diner.id).map((item) => item.label)
@@ -723,6 +740,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
         ? <MealView key={`${entry?.kind} ${entry?.id}`} state={state} meal={shownMeal} recipeId={entry?.kind === 'meal' ? entry.recipeId : looseRecipe?.id} actions={{
           onBack: () => navigate('Recipes'), onChooseRecipe: (recipeId) => openMeal(shownMeal!.id, recipeId), onEdit: saveEdit, onEditLost: editLost,
           onReview: (review) => { if (commit(reviewMeal(state, shownMeal!.id, review)).applied) { setMessage(review === 'approved' ? 'Compatibility confirmed.' : 'Marked as not compatible. It won’t be planned.'); requestFocus('edit-recipe') } },
+          onSwapLine: swapLineIn, onUndoSwap: undoSwap, onAlwaysSwap: keepSwap,
           onActive: changeActive, onLink: moveRecipe, onNewMeal: makeMeal, onRecovery: changeRecovery, onAdapt: saveAdaptation,
           onOpenPlan: (planId, slotId) => { navigate('Plan'); setWeekId(planId); requestFocus(`change-${slotId}`) }, onFocus: requestFocus,
         }} />
@@ -753,6 +771,12 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
             const waiting = state.meals.filter((meal) => meal.active && meal.safetyReview !== 'approved').length
             if (!window.confirm(`Remove ${item.label}?\n\nYou won’t be asked to check meals against it. Meals you confirmed stay confirmed.${waiting && state.household.hardRestrictions.length > 1 ? ` ${count(waiting, 'other meal still needs', 'other meals still need')} a check.` : ''}`)) return
             if (saveHousehold(removeRestriction(state, item.id), 'Restriction removed. No meal was confirmed for you.', false)) requestFocus('restrictions-heading')
+          },
+          onSaveSwap: keepSwap,
+          onRemoveSwap: (swap) => {
+            const next = removeSwap(state, swap.id)
+            if (!window.confirm(`Stop using ${swap.use} for ${swap.from}?\n\nRecipes and the shopping list go back to what each recipe says.${lostChecks(next)}`)) return
+            if (saveHousehold(next, `Swap removed.${lostChecks(next)}`)) requestFocus('swaps-heading')
           },
           onReviewMeal: openMeal, onPlan: () => navigate('Plan'), onFocus: requestFocus,
         }}

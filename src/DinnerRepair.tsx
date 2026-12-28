@@ -1,6 +1,7 @@
 import { dinnerChange, dinnerChoices } from './domain/dinnerChange'
 import { leftoversUncovered } from './domain/failedLeftovers'
 import type { RepairChoice, RepairPreview } from './domain/repair'
+import { swappedText } from './domain/swaps'
 import { effectiveCapacity } from './domain/weeklyPlan'
 import type { AppStateV4 } from './state/schema'
 import { fullDate, weekday } from './ui/dates'
@@ -43,6 +44,7 @@ export function DinnerRepair({ state, plan, slot, today, preview, acknowledged, 
   const mealOption = (item: typeof others[number]) => <option key={item.mealId} value={`meal:${item.mealId}`}>{item.name}{item.unfamiliar && ' (new to your household)'}{item.plannedDates.length > 0 && ` (also ${item.plannedDates.map(weekday).join(', ')})`}</option>
   const nothingFits = choices && !choices.again && !choices.meals.length && !choices.leftovers.length && !choices.simpler.length && !choices.swaps.length
 
+  const shown = (line: string) => swappedText(state, line)
   const change = preview && dinnerChange(state, preview)
   const { added, removed, changed, manual } = change?.groceries ?? { added: [], removed: [], changed: [], manual: [] }
   const recipeNote = (before: Slot, after: Slot) => before.mealId === after.mealId && before.recipeId !== after.recipeId && !after.leftoverLotIds?.length ? state.recipes.find((recipe) => recipe.id === after.recipeId)?.title : undefined
@@ -83,13 +85,13 @@ export function DinnerRepair({ state, plan, slot, today, preview, acknowledged, 
       {alsoReplaced.length > 0 && <p>{alsoReplaced.map((item) => weekday(item.date)).join(' and ')} relied on this dinner’s leftovers, so a dinner that fits was picked. You can change it afterwards.</p>}
       <h4>Groceries still to buy</h4>
       {added.length + removed.length + changed.length + manual.length + noList.length === 0 ? <p>No changes.</p> : <ul>
-        {added.map((item, index) => <li key={`add-${index}`}>Add {item}</li>)}
-        {changed.map((item, index) => <li key={`change-${index}`}>Change {item.before} to {item.after}</li>)}
-        {removed.map((item, index) => <li key={`remove-${index}`}>Remove {item}</li>)}
-        {manual.map((item, index) => <li key={`manual-${index}`}>Adjust {item} by hand</li>)}
+        {added.map((item, index) => <li key={`add-${index}`}>Add {shown(item)}</li>)}
+        {changed.map((item, index) => <li key={`change-${index}`}>Change {shown(item.before)} to {shown(item.after)}</li>)}
+        {removed.map((item, index) => <li key={`remove-${index}`}>Remove {shown(item)}</li>)}
+        {manual.map((item, index) => <li key={`manual-${index}`}>Adjust {shown(item)} by hand</li>)}
         {noList.map((name, index) => <li key={`check-${index}`}>{name} has no ingredient list, so check what it needs</li>)}
       </ul>}
-      {change.freshFood && <label className="check-label"><input type="checkbox" checked={acknowledged} onChange={(event) => onAcknowledge(event.target.checked)} /> <span>Some fresh food you already bought may not be used{change.freshFood.length > 0 && `: ${change.freshFood.join(', ')}`}. Change the plan anyway.</span></label>}
+      {change.freshFood && <label className="check-label"><input type="checkbox" checked={acknowledged} onChange={(event) => onAcknowledge(event.target.checked)} /> <span>Some fresh food you already bought may not be used{change.freshFood.length > 0 && `: ${change.freshFood.map(shown).join(', ')}`}. Change the plan anyway.</span></label>}
     </>}
     <p className="actions">
       <button className="primary" disabled={!change || Boolean(change.freshFood && !acknowledged)} onClick={onConfirm}>Save this change</button>

@@ -1,5 +1,6 @@
 import type { AppStateV4 } from '../state/schema'
 import { readFoods, wordsOf, type Food } from './foods'
+import { recipeSwaps, restrictionLabels, swapChecked, swapLine } from './swaps'
 import { mealRecipes, type Meal, type Recipe } from './upkeep'
 
 /**
@@ -7,13 +8,16 @@ import { mealRecipes, type Meal, type Recipe } from './upkeep'
  * whatever is not recognized is "not sure". A packaged food that seldom contains what is avoided is only mentioned.
  */
 export type Reason = {
-  kind: 'contains' | 'choice' | 'label' | 'packaged' | 'unknown' | 'name' | 'heading' | 'method' | 'no-ingredients' | 'restriction'; text: string
+  kind: 'contains' | 'choice' | 'label' | 'packaged' | 'unknown' | 'name' | 'heading' | 'method' | 'no-ingredients' | 'restriction' | 'swap' | 'swap-check'; text: string
   /** One product by name, so one answer settles it in every meal. */
   product?: true
 }
 export type Sorted = { meal: Meal; group: 'likely' | 'unsure' | 'unlikely'; reasons: Reason[] }
 /** What the household said about one product while sorting. */
 export type Answers = ReadonlyMap<string, 'fine' | 'avoid'>
+
+/** `settled` is a product the household said it uses instead, and checked. */
+const swapReason = (text: string, settled: boolean): Reason => ({ kind: settled ? 'swap' : 'swap-check', text })
 
 type Avoid = { tags: Set<string>; near: Set<string>; words: string[][]; unclear: string[] }
 
@@ -54,7 +58,8 @@ function avoidOf(labels: string[]): Avoid {
 const includes = (words: string[], phrase: string[]) => words.some((_, at) => phrase.every((word, offset) => words[at + offset] === word))
 const optional = new Set(['optional', 'omit', 'optionally'])
 
-function readLine(line: string, avoid: Avoid) {
+function readLine(said: string, avoid: Avoid, state: AppStateV4) {
+  const { rest: line, used } = swapLine(state.household.swaps ?? [], said)
   let words = wordsOf(line.replace(/\b(?:sugar|fat|salt|cage)[ -]free\b|\bfree[ -]range\b/gi, ' '))
   const claimed: string[] = []
   for (const claim of claims) for (let at = words.length - claim.length; at >= 0; at--) if (claim.every((word, offset) => words[at + offset] === word)) { words = [...words.slice(0, at), ...words.slice(at + claim.length)]; if (!claimed.length) claimed.push(claim.join(' ')) }
@@ -64,7 +69,7 @@ function readLine(line: string, avoid: Avoid) {
   const without = new Set(parts.flatMap((part) => 'food' in part ? [choiceOf(part.at)] : []))
   parts.forEach((part) => 'food' in part && isAvoided(part.food) && without.delete(choiceOf(part.at)))
   const avoidable = without.size > 0 && words.some((word) => word === 'or' || word === '/') || words.some((word) => optional.has(word))
-  const whole = line.trim()
+  const whole = said.trim()
   const reasons = parts.flatMap((part): Reason[] => {
     if (!('food' in part)) return [{ kind: 'unknown', text: whole }]
     const { food } = part
@@ -77,42 +82,48 @@ function readLine(line: string, avoid: Avoid) {
     if (doubtful || food.made && avoid.words.length) return [{ kind: 'label', text: food.phrase, product: true }]
     return food.made ? [{ kind: 'packaged', text: food.phrase }] : []
   })
-  if (!parts.length && whole) reasons.push({ kind: 'unknown', text: whole })
-  return { reasons, foods: parts.flatMap((part) => 'food' in part ? [part.food.phrase] : []) }
+  if (!parts.length && !used.length && whole) reasons.push({ kind: 'unknown', text: whole })
+  used.forEach((swap) => reasons.push(swapReason(`uses ${swap.use}`, swapChecked(state, swap))))
+  // What was swapped still explains a shorter name for it in the method.
+  return { reasons, foods: (used.length ? [...parts, ...readFoods(wordsOf(said))] : parts).flatMap((part) => 'food' in part ? [part.food.phrase] : []) }
 }
 
 /** In a method these are mostly something to do, not something to add. */
 const verbs = new Set(['roll', 'toast', 'shell', 'bone'])
 
-function readRecipe(recipe: Recipe, avoid: Avoid): Reason[] {
+function readRecipe(recipe: Recipe, avoid: Avoid, state: AppStateV4): Reason[] {
   const lines = (recipe.ingredients ?? []).filter((line) => line.trim())
   if (!lines.length) return [{ kind: 'no-ingredients', text: recipe.title }]
   const isHeading = (line: string) => /:\s*$/.test(line)
-  const listed = lines.filter((line) => !isHeading(line)).map((line) => readLine(line, avoid))
+  const swaps = recipeSwaps(recipe)
+  const own = new Map(swaps.flatMap((swap) => swap.use === undefined ? [] : [[swap.use, swap] as const]))
+  const listed = lines.filter((line) => !isHeading(line)).map((line) => { const swap = own.get(line); return swap ? { reasons: [swapReason(`uses ${line}`, swapChecked(state, swap))], foods: [] } : readLine(line, avoid, state) })
+  /** What this household no longer puts in, though the method may still name it. */
+  const replaced = new Set(swaps.flatMap((swap) => readLine(swap.was, avoid, state).foods))
   if (!listed.length) return [{ kind: 'no-ingredients', text: recipe.title }]
   const foods = listed.flatMap((line) => line.foods)
   // Outside the list, only named foods count, and a product that the list already names more exactly does not.
-  const mentions = (kind: 'name' | 'heading' | 'method', text: string) => readLine(text, avoid).reasons.flatMap((reason): Reason[] => {
+  const mentions = (kind: 'name' | 'heading' | 'method', text: string) => readLine(text, avoid, state).reasons.flatMap((reason): Reason[] => {
+    if (replaced.has(reason.text) || reason.kind === 'swap' || reason.kind === 'swap-check') return []
     if (reason.kind === 'unknown' || kind === 'method' && verbs.has(reason.text)) return []
     if (reason.kind !== 'label' && reason.kind !== 'packaged') return [{ kind, text: reason.text }]
     return (reason.product || reason.kind === 'packaged') && !foods.some((food) => food.endsWith(` ${reason.text}`)) ? [reason] : []
   })
-  return [...listed.flatMap((line) => line.reasons), ...lines.filter(isHeading).flatMap((line) => mentions('heading', line)), ...mentions('name', recipe.title), ...(recipe.instructions ?? []).flatMap((step) => mentions('method', step))]
+  return [...listed.flatMap((line) => line.reasons), ...swaps.filter((swap) => swap.use === undefined).map((swap) => swapReason(`without ${swap.was}`, true)), ...lines.filter(isHeading).flatMap((line) => mentions('heading', line)), ...mentions('name', recipe.title), ...(recipe.instructions ?? []).flatMap((step) => mentions('method', step))]
 }
 
 export function sortMeals(state: AppStateV4, meals: Meal[], answers: Answers = new Map()): Sorted[] {
-  const { diners, hardRestrictions } = state.household
-  const avoid = avoidOf(hardRestrictions.filter((item) => !item.dinerId || diners.some((diner) => diner.id === item.dinerId && diner.active)).map((item) => item.label))
+  const avoid = avoidOf(restrictionLabels(state))
   return meals.map((meal) => {
     const recipes = mealRecipes(state, meal)
-    const named = recipes.length ? readLine(meal.name, avoid).reasons.filter((reason) => reason.kind === 'contains' || reason.kind === 'choice').map((reason): Reason => ({ kind: 'name', text: reason.text })) : [{ kind: 'no-ingredients' as const, text: meal.name }]
-    const found = [...avoid.unclear.map((text): Reason => ({ kind: 'restriction', text })), ...recipes.flatMap((recipe) => readRecipe(recipe, avoid)), ...named]
+    const named = recipes.length ? readLine(meal.name, avoid, state).reasons.filter((reason) => reason.kind === 'contains' || reason.kind === 'choice').map((reason): Reason => ({ kind: 'name', text: reason.text })) : [{ kind: 'no-ingredients' as const, text: meal.name }]
+    const found = [...avoid.unclear.map((text): Reason => ({ kind: 'restriction', text })), ...recipes.flatMap((recipe) => readRecipe(recipe, avoid, state)), ...named]
     const answered = found.flatMap((reason): Reason[] => {
       const answer = reason.product && answers.get(reason.text)
       return answer === 'fine' ? [] : answer === 'avoid' ? [{ kind: 'contains', text: reason.text }] : [reason]
     })
     const sure = new Set(answered.filter((reason) => reason.kind === 'contains').map((reason) => reason.text))
     const reasons = [...new Map(answered.filter((reason) => reason.kind === 'contains' || !sure.has(reason.text)).map((reason) => [`${reason.kind} ${reason.text}`, reason])).values()]
-    return { meal, group: sure.size ? 'unlikely' : reasons.some((reason) => reason.kind !== 'packaged') ? 'unsure' : 'likely', reasons }
+    return { meal, group: sure.size ? 'unlikely' : reasons.some((reason) => reason.kind !== 'packaged' && reason.kind !== 'swap') ? 'unsure' : 'likely', reasons }
   })
 }

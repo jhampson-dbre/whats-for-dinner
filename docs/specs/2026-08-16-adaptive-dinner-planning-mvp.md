@@ -88,6 +88,14 @@ compatible, to show a person where to look. A meal is likely fine only when ever
 ingredient is recognized, every restriction is understood, and nothing in it is, or often
 contains, what is avoided, unless the household said that product is fine. Its packaged foods are named, since only a label is certain. Sorting changes nothing
 that is saved: only a person's answer does.
+
+A household may save swaps. An always swap says what it uses instead of an ingredient in
+every recipe, optionally as an exact product and with a brand not to buy. "Our version"
+changes or leaves out one line of one recipe and remembers what the recipe said. A swap
+settles its ingredient in sorting only once a person says they checked that product
+against every restriction that applies now; until then the meal is not sure. Adding,
+changing, or removing a swap, or taking back that check, sends each confirmed meal it
+affects back for a check. No swap confirms a meal.
 The product is a review aid and must not claim to certify allergy safety.
 
 ### Planner
@@ -280,6 +288,10 @@ through reason-aware recovery.
 
 ### Shopping and leftovers
 
+The list, recipes, and Today show what the household uses, with what the recipe says and
+any brand not to buy beside it. Saved shopping items keep the recipe's own line, so a
+changed swap never loses what was bought, and the shopping history stays as recorded.
+
 **Shopping done** confirms either all planned items or identifies unavailable/skipped
 items. Before confirmation, purchased-food preservation is provisional. Afterward,
 confirmed perishables receive stronger protection during repair.
@@ -447,11 +459,12 @@ semantics were its only schema-version changes:
 - Calendar dates use `YYYY-MM-DD`, timestamps use UTC ISO 8601 strings, and durations
   use non-negative integer minutes.
 
-- `household`: diners, hard restrictions, and household schedule exceptions.
+- `household`: diners, hard restrictions, household schedule exceptions, and optional
+  always swaps (V4 only).
 - `meals`: active state, provisional attributes, safety-review state, recipe references,
   adaptations, and linked recovery meals.
 - `recipes`: source metadata, optional meal association, ingredients, method, serving
-  data, and preparation-specific attributes.
+  data, preparation-specific attributes, and optional swaps of single lines (V4 only).
 - `plans`: confirmed slots, variants, score reasons, leftover dependencies, and repair
   revisions.
 - `leftoverLots`: plan-derived dinner coverage only, not pantry inventory.

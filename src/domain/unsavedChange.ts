@@ -2,6 +2,7 @@ import { sameValue, validSharedState } from '../state/records'
 import type { AppStateV4 } from '../state/schema'
 import { dinnerIssues } from './dinnerIssues'
 import { wastesFreshFood } from './shoppingList'
+import { usedLines } from './swaps'
 import { mealRecipes, recheck } from './upkeep'
 import type { Meal } from './upkeep'
 
@@ -59,7 +60,14 @@ function mergeHousehold(base: Household, draft: Household, current: Household): 
   // What a restriction says and who it is for are one statement. Half of each would be one that nobody made.
   const removed = base.hardRestrictions.find((item) => !byId(draft.hardRestrictions).has(item.id) && byId(current.hardRestrictions).has(item.id) && !sameValue(byId(current.hardRestrictions).get(item.id), item))
   if (removed) throw new Redo(`${removed.label} was changed in the meantime. Look at the restriction again before you remove it.`)
+  const removedSwap = base.swaps?.find((item) => !byId(draft.swaps).has(item.id) && byId(current.swaps).has(item.id) && !sameValue(byId(current.swaps).get(item.id), item))
+  if (removedSwap) throw new Redo(`${removedSwap.use} was changed in the meantime. Look at the swap again before you remove it.`)
+  const swaps = mergeList(base.swaps, draft.swaps, current.swaps, (before, mine, theirs) => {
+    if (!sameValue(before, theirs) && !sameValue(mine, theirs)) throw new Redo(`${before.use} was changed in the meantime. Look at the swap again before you change it.`)
+    return mine
+  })
   return {
+    ...(swaps.length && { swaps }),
     diners: mergeList(base.diners, draft.diners, current.diners, mergeFields),
     hardRestrictions: mergeList(base.hardRestrictions, draft.hardRestrictions, current.hardRestrictions, (before, mine, theirs) => {
       if (!sameValue(before, theirs) && !sameValue(mine, theirs)) throw new Redo(`${before.label} was changed in the meantime. Look at the restriction again before you change it.`)
@@ -119,7 +127,7 @@ function stillConfirmed(reviewed: AppStateV4, next: AppStateV4, id: string): boo
   const meal = reviewed.meals.find((item) => item.id === id)
   if (meal?.safetyReview !== 'approved') return false
   const restrictions = (state: AppStateV4) => state.household.hardRestrictions.filter((item) => !item.dinerId || state.household.diners.some((diner) => diner.id === item.dinerId && diner.active))
-  const cooked = (state: AppStateV4) => mealRecipes(state, state.meals.find((item) => item.id === id)!).map((recipe) => [recipe.id, recipe.ingredients ?? []])
+  const cooked = (state: AppStateV4) => mealRecipes(state, state.meals.find((item) => item.id === id)!).map((recipe) => [recipe.id, usedLines(state, recipe)])
   return restrictions(next).every((item) => restrictions(reviewed).some((other) => sameValue(other, item))) && sameValue(cooked(reviewed), cooked(next))
 }
 
@@ -142,7 +150,7 @@ function checkNames(draft: AppStateV4, base: AppStateV4, next: AppStateV4) {
 /** Whether anything they changed since `base` is missing from `next`. */
 function replacesTheirs(base: AppStateV4, current: AppStateV4, next: AppStateV4): boolean {
   const records = ({ household, meals, recipes, plans, leftoverLots, outcomes }: AppStateV4) => new Map<string, object>([
-    ...household.diners.map((item) => [`diner ${item.id}`, item] as const), ...household.hardRestrictions.map((item) => [`restriction ${item.id}`, item] as const),
+    ...household.diners.map((item) => [`diner ${item.id}`, item] as const), ...household.hardRestrictions.map((item) => [`restriction ${item.id}`, item] as const), ...(household.swaps ?? []).map((item) => [`swap ${item.id}`, item] as const),
     ...household.scheduleExceptions.map((item) => [`night ${item.date}`, { ...item, id: undefined }] as const),
     ...meals.map((item) => [`meal ${item.id}`, item] as const), ...recipes.map((item) => [`recipe ${item.id}`, item] as const),
     ...plans.flatMap((plan) => [...plan.slots.map((item) => [`slot ${item.id}`, item] as const), ...(plan.shopping?.items ?? []).map((item) => [`item ${plan.id} ${item.id}`, item] as const)]),

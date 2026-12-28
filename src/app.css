@@ -156,6 +156,11 @@ button.text-button.danger { color: var(--error); }
 .actions .badge { align-self: center; }
 .ingredients li { padding: 4px 0; }
 .ingredients li, .steps li { overflow-wrap: anywhere; }
+.ingredient-line { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; }
+.ingredient-line > span:first-child { min-width: 0; }
+.ingredient-line .row-actions { flex: none; }
+small.swapped { display: block; }
+.swap-line { display: grid; gap: 14px; margin: 8px 0 16px; padding: 14px; background: var(--paper); border: 1px solid var(--line); border-radius: 6px; }
 .steps li { margin-bottom: 14px; padding-left: 6px; }
 .steps li::marker { color: var(--cobalt); font-weight: 700; }
 textarea { width: 100%; padding: 10px 12px; color: var(--ink); background: var(--paper); border: 1px solid #8391b0; border-radius: 6px; resize: vertical; }
@@ -195,6 +200,7 @@ textarea { width: 100%; padding: 10px 12px; color: var(--ink); background: var(-
 input[type='file'] { display: block; width: 100%; min-width: 0; max-width: 100%; margin-top: 4px; }
 
 /* Household */
+.swaps { margin-bottom: 28px; }
 .section-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 28px; align-items: start; margin-bottom: 28px; }
 .section-grid .action-list, section.surface > .action-list { margin-bottom: 16px; }
 .section-grid .action-list li, section.surface > .action-list > li { border-bottom: 1px solid var(--line); }
