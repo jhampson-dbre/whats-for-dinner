@@ -37,7 +37,7 @@ A named member is a membership with a `member_name`, held by a confirmed Auth ac
 
 There is no attempt counter. A code has 40 random bits, works once, and lasts 10 minutes, so even 10,000 guesses per second for the whole window have about a 5 in 1,000,000 chance against one live code. A wrong guess costs one indexed lookup.
 
-Shared use needs a connection: with sign-in configured, a device that starts offline shows "Can't connect". Sign-in still needs a trial on the hosted project before family use, including email delivery, redirect addresses, and staying signed in on the actual tablet.
+Shared use needs a connection: with sign-in configured, a device that starts offline shows "Can't connect yet" after five seconds, keeps trying for about half a minute, and stays signed in. Sign-in still needs a trial on the hosted project before family use, including email delivery, redirect addresses, and staying signed in on the actual tablet.
 
 ## Database access
 

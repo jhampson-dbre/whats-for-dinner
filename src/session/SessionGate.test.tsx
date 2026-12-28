@@ -163,6 +163,49 @@ describe('keeping the session', () => {
     expect(reload).toHaveBeenCalledOnce()
   })
 
+  describe('while the first check gets no answer', () => {
+    let answer: (value: unknown) => void
+    beforeEach(() => {
+      vi.useFakeTimers()
+      auth.getSession.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    })
+    afterEach(() => { vi.useRealTimers() })
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+
+    it('says so within five seconds, stays signed in, and opens the app once it connects', async () => {
+      const reload = vi.fn()
+      vi.stubGlobal('location', { ...window.location, reload })
+      open()
+      await pass(4_900)
+      expect(screen.getByRole('status')).toHaveTextContent('Connecting…')
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      await pass(100)
+      expect(screen.getByRole('heading', { name: 'Can’t connect yet' })).toBeInTheDocument()
+      expect(screen.getByRole('status')).toHaveTextContent('Still trying')
+      expect(screen.getByText(/This device is still signed in/)).toBeInTheDocument()
+      expect(screen.queryByLabelText('Code')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+      expect(reload).toHaveBeenCalledOnce()
+      expect(auth.signOut).not.toHaveBeenCalled()
+
+      signedIn()
+      answer({ data: { session: session('sam-id') }, error: null })
+      await pass(0)
+      expect(screen.getByText('The app')).toBeInTheDocument()
+      expect(screen.queryByText(/Can’t connect/)).not.toBeInTheDocument()
+    })
+
+    it('stops saying it is still trying once the check fails', async () => {
+      open()
+      await pass(5_000)
+      answer({ data: { session: null }, error: offline })
+      await pass(0)
+      expect(screen.getByRole('heading', { name: 'Can’t connect' })).toBeInTheDocument()
+      expect(screen.queryByText(/Still trying/)).not.toBeInTheDocument()
+      expect(auth.signOut).not.toHaveBeenCalled()
+    })
+  })
+
   it('says so when the stored session was rejected', async () => {
     signedOut(rejected)
     open()
