@@ -71,17 +71,17 @@ export function fromRecords(rows: RecordChange[]): AppStateV4 {
   }) as AppStateV4
 }
 
-function same(a: unknown, b: unknown): boolean {
+export function sameValue(a: unknown, b: unknown): boolean {
   if (a === b) return true
   if (!a || !b || typeof a !== 'object' || typeof b !== 'object' || Array.isArray(a) !== Array.isArray(b)) return false
   const keys = Object.keys(a)
-  return keys.length === Object.keys(b).length && keys.every((key) => key in b && same((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
+  return keys.length === Object.keys(b).length && keys.every((key) => key in b && sameValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]))
 }
 
 const emptySettings = { diners: [], hardRestrictions: [], scheduleExceptions: [] }
 
 export function changedRecords(before: Map<string, RecordChange>, after: Map<string, RecordChange>): RecordChange[] {
-  return [...after].filter(([key, row]) => !same(before.get(key)?.value ?? (row.kind === 'settings' ? emptySettings : undefined), row.value))
+  return [...after].filter(([key, row]) => !sameValue(before.get(key)?.value ?? (row.kind === 'settings' ? emptySettings : undefined), row.value))
     .map(([key, row]) => { const prior = before.get(key); return prior?.planId === undefined ? row : { ...row, planId: prior.planId, position: prior.position } })
 }
 
@@ -89,14 +89,14 @@ export function changedRecords(before: Map<string, RecordChange>, after: Map<str
 function clearsSafetyReview(before: Map<string, RecordChange>, row: RecordChange): boolean {
   const prior = before.get(recordKey(row))
   return row.kind === 'meal' && Boolean(prior) && (row.value as { safetyReview?: string }).safetyReview === 'unknown'
-    && same({ ...(prior!.value as object), safetyReview: 'unknown' }, row.value)
+    && sameValue({ ...(prior!.value as object), safetyReview: 'unknown' }, row.value)
 }
 
 /** List items mean nothing more than what they say, so a long list may be saved ahead of the trip that refers to it. */
 function startsShoppingList(before: Map<string, RecordChange>, row: RecordChange): boolean {
   const prior = before.get(recordKey(row))?.value as { shopping?: unknown } | undefined
   return row.kind === 'shopping-item' || (row.kind === 'plan' && Boolean(prior) && !prior!.shopping
-    && same({ ...prior, shopping: undefined }, { ...(row.value as object), shopping: undefined }))
+    && sameValue({ ...prior, shopping: undefined }, { ...(row.value as object), shopping: undefined }))
 }
 
 const mayGoFirst = (before: Map<string, RecordChange>, row: RecordChange) => clearsSafetyReview(before, row) || startsShoppingList(before, row)

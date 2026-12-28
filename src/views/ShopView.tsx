@@ -46,7 +46,7 @@ function Trip({ trip, number }: { trip: TripRecord; number: number }) {
 
 export function ShopView({ state, plans, plan, onChoose, onPlan, actions }: { state: AppStateV4; plans: Plan[]; plan?: Plan; onChoose: (planId: string) => void; onPlan: () => void; actions: ShopActions }) {
   const choice = <WeekChoice plans={plans} plan={plan} onChoose={onChoose} />
-  if (!plan) return <>{choice}<section className="empty-state"><h2>{plans.length ? 'Choose a week to shop for' : 'Your list follows your plan'}</h2><p>{plans.length ? 'More than one week is confirmed.' : 'Confirm a week first. The list then uses what its recipes need.'}</p>{!plans.length && <button className="primary" onClick={onPlan}>Plan a week</button>}</section></>
+  if (!plan) return <>{choice}<section className="empty-state"><h2>{plans.length ? 'Choose a week to shop for' : 'Your list follows your plan'}</h2><p>{plans.length ? 'More than one week is confirmed.' : 'Confirm a week, and what its recipes need is listed here.'}</p>{!plans.length && <button className="primary" onClick={onPlan}>Plan your first week</button>}</section></>
   const { rows, incompleteSlotIds, changedSinceTrip } = shoppingList(state, plan.id)
   const trips = shoppingHistory(state, plan.id)
   const slotOf = (slotId: string) => plan.slots.find((slot) => slot.id === slotId)!

@@ -1,10 +1,10 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
 import { changedRecords, fromRecords, toRecords } from './state/records'
 import type { AppStateV4 } from './state/schema'
 import { APP_STATE_STORAGE_KEY, createEmptyAppState } from './state/storage'
-import { addMeal, addRestriction, editRecipe, fillRecipe, changeDinner, go, openDinner } from './test/screens'
+import { addMeal, addRestriction, editRecipe, fillRecipe, changeDinner, dinnerChoice, go, openDinner, pickDinner, saveDinner } from './test/screens'
 
 const household = { householdId: '31a95af5-89dc-4858-9546-5c039852f63a', getAccessToken: async () => 'token' }
 
@@ -56,8 +56,8 @@ const ready = () => screen.findByText('Saved for your household.')
 
 async function openRepair(recovery = 'Soup') {
   changeDinner('one')
-  fireEvent.click(screen.getByRole('button', { name: `Use recovery ${recovery}` }))
-  await screen.findByText(/Repair preview/)
+  pickDinner(recovery)
+  await screen.findByText('What will change')
 }
 
 describe('shared household app', () => {
@@ -119,22 +119,20 @@ describe('shared household app', () => {
   })
 
   it('checks before confirming, so a stale repair is never applied', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const server = serve(planned())
     render(<App household={household} />)
     await ready()
     await openRepair()
     server.write(rename('soup', 'Lentil soup'))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm repair' }))
+    saveDinner()
 
     expect(await screen.findByText(/Your household changed/)).toBeInTheDocument()
-    expect(screen.queryByText(/Repair preview/)).not.toBeInTheDocument()
-    expect(confirm).not.toHaveBeenCalled()
+    expect(screen.queryByText('What will change')).not.toBeInTheDocument()
     expect(server.writes).toBe(0)
 
     await openRepair('Lentil soup')
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm repair' }))
-    expect(await screen.findByText('Plan repair confirmed.')).toBeInTheDocument()
+    saveDinner()
+    expect(await screen.findByText('Dinner changed.')).toBeInTheDocument()
     expect(server.state().plans[0].slots[0].mealId).toBe('soup')
   })
 
@@ -263,7 +261,7 @@ describe('shared household app', () => {
     server.write(rename('soup', 'Lentil soup'))
     await focus()
     expect(await screen.findByText(/Your household changed/)).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Use recovery Lentil soup' })).toBeInTheDocument()
+    expect(dinnerChoice('Lentil soup')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Replace Tuesday’s leftovers' })).not.toBeInTheDocument()
   })
 
@@ -297,16 +295,14 @@ describe('shared household app', () => {
   })
 
   it('does not confirm when it cannot check for changes', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const server = serve(planned())
     render(<App household={household} />)
     await ready()
     await openRepair()
     server.fail = () => 503
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm repair' }))
+    saveDinner()
     expect(await screen.findByText(/Could not check for changes/)).toBeInTheDocument()
-    expect(confirm).not.toHaveBeenCalled()
-    expect(screen.getByText(/Repair preview/)).toBeInTheDocument()
+    expect(screen.getByText('What will change')).toBeInTheDocument()
   })
 
   it('saves each shopping check, and keeps it for the lines someone else did not change', async () => {
@@ -349,7 +345,9 @@ describe('shared household app', () => {
     editRecipe('Tacos', { 'Meal name': 'Bean tacos' })
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Someone else changed your household first')
-    expect(alert).toHaveTextContent('Meal: Bean tacos')
+    expect(alert).toHaveTextContent('Before: Tacos')
+    expect(alert).toHaveTextContent('changed by someone elseFish tacos')
+    expect(alert).toHaveTextContent('Your change, not savedBean tacos')
     expect(alert).toHaveFocus()
     expect(screen.getByRole('heading', { name: 'Fish tacos' })).toBeInTheDocument()
 
@@ -358,6 +356,72 @@ describe('shared household app', () => {
     expect(server.state().meals[0].name).toBe('Fish tacos')
     expect(document.querySelector('.save-alert')).not.toBeInTheDocument()
     expect(screen.getByLabelText('Meal name')).toHaveValue('Bean tacos')
+  })
+
+  it('replaces the household’s version with the unsaved change only when asked, and keeps the rest', async () => {
+    const server = serve(planned())
+    render(<App household={household} />)
+    await ready()
+    server.fail = (method) => { if (method !== 'POST') return undefined; server.fail = undefined; server.write((state) => rename('pasta', 'Lasagna')(rename('tacos', 'Fish tacos')(state))); return 409 }
+    editRecipe('Tacos', { 'Meal name': 'Bean tacos' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Replace theirs with my change' }))
+    expect(await screen.findByText('Your change is saved with the household’s version.')).toBeInTheDocument()
+    expect(server.state().meals.map((meal) => meal.name)).toEqual(['Bean tacos', 'Lasagna', 'Soup'])
+    expect(server.writes).toBe(1)
+  })
+
+  it('saves an unsaved change too when it does not touch what someone else changed', async () => {
+    const server = serve(planned())
+    render(<App household={household} />)
+    await ready()
+    server.fail = (method) => { if (method !== 'POST') return undefined; server.fail = undefined; server.write(rename('tacos', 'Fish tacos')); return 409 }
+    addMeal('Curry')
+    fireEvent.click(await screen.findByRole('button', { name: 'Save my change too' }))
+    await ready()
+    expect(server.state().meals.map((meal) => meal.name)).toEqual(['Fish tacos', 'Pasta', 'Soup', 'Curry'])
+  })
+
+  it('does not offer to save a dinner change over someone else’s start of cooking', async () => {
+    const server = serve(planned())
+    render(<App household={household} />)
+    await ready()
+    await openRepair()
+    server.fail = (method) => { if (method !== 'POST') return undefined; server.fail = undefined; server.write((state) => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, slots: plan.slots.map((slot) => slot.id === 'one' ? { ...slot, cookingStartedAt: '2026-08-17T17:00:00.000Z' } : slot) })) })); return 409 }
+    saveDinner()
+    const alert = await screen.findByRole('alert')
+    expect(within(alert).getAllByRole('button').map((button) => button.textContent)).toEqual(['Use the household’s version'])
+  })
+
+  it('saves a failed change by itself once the device is back online', async () => {
+    const server = serve(library())
+    render(<App household={household} />)
+    await ready()
+    server.fail = () => 503
+    addMeal('Curry')
+    await screen.findByText(/tried again when this device is back online/)
+    server.fail = undefined
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    await ready()
+    expect(server.writes).toBe(1)
+    expect(server.state().meals.at(-1)?.name).toBe('Curry')
+  })
+
+  it('loads the household by itself once the device is back online', async () => {
+    const server = serve(library())
+    server.fail = () => 503
+    render(<App household={household} />)
+    await screen.findByRole('heading', { name: 'Can’t load your household' })
+    server.fail = undefined
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    await ready()
+  })
+
+  it('leads a new, empty household to its first week', async () => {
+    serve(createEmptyAppState())
+    render(<App household={household} />)
+    await ready()
+    expect(screen.getByRole('heading', { name: 'Plan your first week' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Add people' })).toHaveClass('primary')
   })
 
   it('lets cooking start again once someone else has resolved a review', async () => {
@@ -558,7 +622,7 @@ describe('shared household app', () => {
     view.unmount()
     server.fail = () => 500
     render(<App household={household} access={<p>Who has access</p>} />)
-    await screen.findByText('Your household could not be loaded.')
+    await screen.findByText(/^Your household could not be loaded\./)
     expect(screen.getByText('Who has access')).toBeInTheDocument()
   })
 
@@ -580,7 +644,7 @@ describe('shared household app', () => {
     const fetchNow = fetch
     const waiting: (() => void)[] = []
     vi.stubGlobal('fetch', async (input: string, init: RequestInit) => { await new Promise<void>((resolve) => { waiting.push(resolve) }); return fetchNow(input, init) })
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm repair' }))
+    saveDinner()
     addMeal('Curry')
     await waitFor(() => expect(waiting).toHaveLength(2))
     await act(async () => { waiting[0]() })
@@ -591,15 +655,13 @@ describe('shared household app', () => {
   })
 
   it('confirms once when the button is pressed twice', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const server = serve(planned())
     render(<App household={household} />)
     await ready()
     await openRepair()
-    const button = screen.getByRole('button', { name: 'Confirm repair' })
+    const button = screen.getByRole('button', { name: 'Save this change' })
     fireEvent.click(button); fireEvent.click(button)
-    await screen.findByText('Plan repair confirmed.')
-    expect(confirm).toHaveBeenCalledTimes(1)
+    await screen.findByText('Dinner changed.')
     expect(server.writes).toBe(1)
   })
 

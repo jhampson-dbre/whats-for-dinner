@@ -1,0 +1,44 @@
+import type { AppStateV4 } from '../state/schema'
+import type { Reapplied } from '../domain/unsavedChange'
+import { changeRows, type ChangeRow } from './changeRows'
+import { count } from './dinners'
+
+function Compared({ row, who }: { row: ChangeRow; who: string }) {
+  return <li>
+    <h3>{row.title === row.before && row.title === row.household ? row.field : `${row.title} · ${row.field}`}</h3>
+    {row.household !== row.before && <p className="small muted compared-value">Before: {row.before}</p>}
+    <div className="compare-pair">
+      <div><h4>{row.household === row.before ? 'Household’s version' : `Household’s version, changed by ${who}`}</h4><p className="compared-value">{row.household}</p></div>
+      <div className="mine"><h4>Your change, not saved</h4><p className="compared-value">{row.mine}</p></div>
+    </div>
+  </li>
+}
+
+/** An unsaved change beside the version that someone else saved first. This is the review before saving it after all. */
+export function SaveConflict({ who, base, draft, current, reapplied, onKeep, onReapply }: {
+  who: string
+  base: AppStateV4
+  draft: AppStateV4
+  current: AppStateV4
+  reapplied: Reapplied
+  onKeep: () => void
+  onReapply: () => void
+}) {
+  const rows = changeRows(base, draft, current)
+  const mine = rows.filter((row) => row.mine !== undefined)
+  const others = rows.filter((row) => row.mine === undefined)
+  const replaces = mine.some((row) => row.household !== row.before && row.household !== row.mine)
+  const ready = reapplied.kind === 'ready'
+  return <>
+    <h2>{who.charAt(0).toUpperCase() + who.slice(1)} changed your household first</h2>
+    <p>The household’s version is saved. Your change isn’t.</p>
+    {mine.length > 0 ? <ol className="compare">{mine.map((row) => <Compared key={row.key} row={row} who={who} />)}</ol> : <p>Your change was a small one that has nothing to compare.</p>}
+    {others.length > 0 && <details><summary>{count(others.length, 'other change')} since you started</summary><ul>{others.map((row) => <li key={row.key} className="compared-value">{row.title} · {row.field}: {row.before} → {row.household}</li>)}</ul></details>}
+    {reapplied.kind === 'redo' ? <p><strong>{reapplied.reason}</strong></p>
+      : <p>{replaces ? 'Saving yours replaces what they changed in the same place. Everything else they changed stays.' : 'Your change can be saved as well. Everything they changed stays.'}{reapplied.rechecks > 0 && ` ${count(reapplied.rechecks, 'meal needs', 'meals need')} a new compatibility check afterwards.`}</p>}
+    <p className="actions">
+      {ready && <button className="primary" onClick={onReapply}>{replaces ? 'Replace theirs with my change' : 'Save my change too'}</button>}
+      <button className={ready ? undefined : 'primary'} onClick={onKeep}>Use the household’s version</button>
+    </p>
+  </>
+}
