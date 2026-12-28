@@ -320,9 +320,11 @@ Grocery consolidation:
   shown. Recipes, saved items, and shopping history are not changed by it.
 - Lets the household combine two items, or list a wording separately, and remembers it for
   every week. A word the app does not know keeps an item apart.
-- Never combines items that differ in something a hard restriction is about, including
-  what the household combined before that restriction. What is swapped, or has a brand not
-  to buy, is only combined with its own kind.
+- Never combines items that are known to differ in something a hard restriction is about.
+  Where the app cannot tell, a person has to confirm that the two are the same for the
+  restrictions there are, and such a match is not used while a newer restriction is
+  unconfirmed. What is swapped, or has a brand not to buy, is only combined with its own
+  kind.
 - Identifies meals whose ingredients are incomplete.
 - Never presents a partial grocery list as complete.
 

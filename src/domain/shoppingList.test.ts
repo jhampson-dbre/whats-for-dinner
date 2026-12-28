@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { AppStateV4 } from '../state/schema'
 import { createEmptyAppState, importAppState } from '../state/storage'
-import { confirmTrip, dinnersMissingIngredients, setAvailability, setPerishable, shoppingHistory, shoppingList, stillUnavailable, waitsOnIngredient, wastesFreshFood } from './shoppingList'
+import { confirmTrip, dinnersMissingIngredients, setAvailability, setEachAvailability, setPerishable, shoppingHistory, shoppingList, stillUnavailable, waitsOnIngredient, wastesFreshFood } from './shoppingList'
 
 /** Monday and Wednesday both need tomatoes; Tuesday has no ingredient list. */
 function week(): AppStateV4 {
@@ -17,6 +17,27 @@ const row = (state: AppStateV4, label: string) => shoppingList(state, 'plan').ro
 const mark = (state: AppStateV4, label: string, availability: 'available' | 'unavailable' | 'skipped') => setAvailability(state, 'plan', row(state, label).id, availability)
 const change = (state: AppStateV4, slotId: string, next: object): AppStateV4 => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, slots: plan.slots.map((slot) => slot.id === slotId ? { ...slot, ...next } : slot) })) })
 const valid = (state: AppStateV4) => expect(importAppState(JSON.stringify(state))).toEqual(JSON.parse(JSON.stringify(state)))
+
+describe('several rows that are one thing to buy', () => {
+  it('undoes a mark without unchecking what was bought for a dinner that moved', () => {
+    let state = createEmptyAppState()
+    state.meals = [{ id: 'm0', name: 'Stew', active: true }, { id: 'm1', name: 'Curry', active: true }]
+    state.recipes = [{ id: 'r0', mealId: 'm0', title: 'Stew', ingredients: ['2 onions', '2 onions'] }, { id: 'r1', mealId: 'm1', title: 'Curry', ingredients: ['1 cup chopped onion'] }]
+    state.plans = [{ id: 'plan', confirmed: true, slots: [0, 0, 1].map((meal, index) => ({ id: `s${index}`, date: `2026-08-1${index}`, mealId: `m${meal}`, recipeId: `r${meal}` })) }]
+    const rows = () => shoppingList(state, 'plan').rows
+    const standing = () => rows().map(({ id, status }) => [id, status])
+    const each = (ids: string[], how: 'available' | 'unavailable' | 'skipped') => { state = setEachAvailability(state, 'plan', ids, how) }
+    each(['s0:0', 's1:0', 's2:0'], 'available')
+    each(['s0:0'], 'skipped')
+    const [first, , last] = state.plans[0].slots
+    state = change(change(state, 's0', { mealId: last.mealId, recipeId: last.recipeId }), 's2', { mealId: first.mealId, recipeId: first.recipeId })
+    const before = standing()
+    each(rows().filter((item) => item.status !== 'checked').map((item) => item.id), 'unavailable')
+    each(rows().filter((item) => /unavailable/.test(item.status)).map((item) => item.id), 'skipped')
+    expect(standing()).toEqual(before)
+    valid(state)
+  })
+})
 
 describe('shopping list', () => {
   it('adds matching amounts together, checks them as one row, and stays open after each confirmation', () => {

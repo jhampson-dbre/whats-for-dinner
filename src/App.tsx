@@ -12,15 +12,15 @@ import { appStateV4Schema, type AppStateV4 } from './state/schema'
 import { buildWeeklyPlan } from './domain/weeklyPlan'
 import { currentWeek } from './domain/currentWeek'
 import { currentReviewSlots, dinnerIssues, leftoverConsumer } from './domain/dinnerIssues'
-import { combineItems, combineProblem, listSeparately, namesProblem, nameSentence, nameText, removeGroceryName } from './domain/groceryGroups'
-import { confirmTrip, setAvailability, setPerishable } from './domain/shoppingList'
+import { combineDoubts, combineItems, combineProblem, listSeparately, namesProblem, nameSentence, nameText, removeGroceryName } from './domain/groceryGroups'
+import { confirmTrip, setEachAvailability, setPerishable } from './domain/shoppingList'
 import { repairWastesFood } from './domain/dinnerChange'
 import { adaptSharedMeal, previewRepair, type RepairChoice, type RepairPreview } from './domain/repair'
 import { confirmFailedLeftover, unresolvedFailedLeftovers } from './domain/failedLeftovers'
 import { DinnerRepair } from './DinnerRepair'
 import { FailedLeftoverRepair, type ReadyRepair } from './FailedLeftoverRepair'
 import { classifyRecovery, correctedOutcomes, householdAcceptance, type NeutralReason } from './domain/outcomes'
-import { recipesUsing, removeSwap, saveSwap, swapInRecipe, swapProblem, undoRecipeSwap } from './domain/swaps'
+import { recipesUsing, removeSwap, restrictionLabels, saveSwap, swapInRecipe, swapProblem, undoRecipeSwap } from './domain/swaps'
 import type { SwapDraft } from './views/Swaps'
 import { addDiner, addMeal, dinerNameProblem, editRecipe, linkRecipe, mealCompatible, mealNameProblem, mealRecipes, plannedDinners, recheck, recipeMeal, removeDiner, removeRestriction, renameDiner, restoreDiner, reviewMeal, saveRestriction, setMealActive, type FormStart, type Fresh, type RecipeFields } from './domain/upkeep'
 import { addImported, importedRecipe } from './domain/recipeImport'
@@ -741,9 +741,15 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
         onReplace={({ plan, slot }) => openRepair(plan.id, slot.id)} actions={{ onOpen: (slotId) => openDinner(week!.id, slotId), onChange: (slotId) => openRepair(week!.id, slotId), onStopChanging: () => editing?.close(), onKeep: (slotId) => keepDinner(week!.id, slotId), onReviewMeal: openMeal, onCapacity: setCapacity }} />}
       {destination === 'Shop' && <ShopView state={state} plans={weeks} plan={week} onChoose={setWeekId} onPlan={() => navigate('Plan')}
         actions={{
-          onMark: (ids, availability) => { commit(ids.reduce((next, id) => setAvailability(next, week!.id, id, availability), state), false) },
+          onMark: (ids, availability) => { commit(setEachAvailability(state, week!.id, ids, availability), false) },
           onPerishable: (ids, perishable) => { commit(ids.reduce((next, id) => setPerishable(next, week!.id, id, perishable), state), false) },
-          onCombine: (from, into) => !refused(combineProblem(state, from, into)) && nameItem(combineItems(state, from, into, crypto.randomUUID()), `${sentence(nameSentence({ name: from.product, as: into.product }))} ${undoNote}`),
+          onCombine: (from, into) => {
+            if (refused(combineProblem(state, from, into))) return false
+            const labels = restrictionLabels(state)
+            const doubts = combineDoubts(state, from, into)
+            if (doubts.length && !window.confirm(`The app can’t tell whether these differ for ${new Intl.ListFormat('en').format(labels)}: ${new Intl.ListFormat('en').format([...doubts, into.product].map(nameText))}.\n\nCombine them only if you checked that they are the same for ${labels.length > 1 ? 'those' : 'that'}.`)) return false
+            return nameItem(combineItems(state, from, into, crypto.randomUUID(), labels), `${sentence(nameSentence({ name: from.product, as: into.product }))} ${undoNote}`)
+          },
           onListSeparately: ({ name, product }, group) => {
             const next = listSeparately(state, name, product, crypto.randomUUID())
             nameItem(next, next.household.groceryNames?.some((entry) => entry.name === name) ? `${sentence(nameText(name))} is listed separately ${undoNote}` : `${sentence(nameText(name))} is no longer listed as ${nameText(group.product)}.`)

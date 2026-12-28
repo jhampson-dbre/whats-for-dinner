@@ -35,7 +35,7 @@ const checkedFor = z.array(shortText).max(50).optional()
 /** `use` is one of the recipe's ingredient lines. Without it, the line that `was` there is left out. */
 const recipeSwapSchema = z.object({ was: importedItem, use: importedItem.optional(), avoid: shortText.optional(), checkedFor }).strict()
 const swapSchema = z.object({ id, from: shortText, use: shortText, avoid: shortText.optional(), checkedFor }).strict()
-const groceryNameSchema = z.object({ id, name: shortText, as: shortText }).strict()
+const groceryNameSchema = z.object({ id, name: shortText, as: shortText, checkedFor }).strict()
 const v4RecipeSchema = v3RecipeSchema.extend({ handsOffSlowCooker: z.literal(true).optional(), swaps: z.array(recipeSwapSchema).max(100).optional() })
 const planSlotSchema = z.object({
   id, date, mealId: id.optional(), recipeId: id.optional(), leftoverLotIds: z.array(id).max(50).optional(), leftoverDependencyIds: z.array(id).max(50).optional(), leftoverFromSlotId: id.optional(),

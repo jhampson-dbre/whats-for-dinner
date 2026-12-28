@@ -55,10 +55,10 @@ function GroceryItem({ state, plan, group, actions }: { state: AppStateV4; plan:
     </label>
     {canEdit && <div className="grocery-actions">
       {!checked && <button className="text-button" aria-label={isUnavailable(group) ? `Undo unavailable for ${label}` : `Mark ${partly ? 'the rest of ' : ''}${label} unavailable`} onClick={() => isUnavailable(group) ? actions.onMark(ids(marked), 'skipped') : actions.onMark(ids(open), 'unavailable')}>{isUnavailable(group) ? 'Undo' : partly ? 'Rest not available?' : 'Not available?'}</button>}
-      {have.length > 0 && <label className="check-label small"><input type="checkbox" aria-label={`${label} spoils soon`} checked={group.perishable} onChange={(event) => actions.onPerishable(ids(own), event.target.checked)} /> Spoils soon</label>}
+      {have.length > 0 && <label className="check-label small"><input type="checkbox" aria-label={`${label} spoils soon`} checked={group.perishable} ref={(input) => { if (input) input.indeterminate = group.partlyPerishable && !group.perishable }} onChange={() => actions.onPerishable(ids(own), !group.perishable)} /> Spoils soon</label>}
     </div>}
-    {canEdit && names.length > 1 && <details className="grocery-names"><summary>Combined from {names.length} names</summary>
-      <ul className="action-list">{names.map((name) => <li key={name.name}><span>{nameText(name.name)}<small>{name.example}</small></span>{name.name !== group.product && <button className="text-button" aria-label={`List ${nameText(name.name)} separately`} onClick={() => actions.onListSeparately(name, group)}>List separately</button>}</li>)}</ul>
+    {canEdit && names.length > 1 && <details className="grocery-names"><summary>Combined from {names.length} wordings</summary>
+      <ul className="action-list">{names.map((name) => <li key={name.name}><span>{nameText(name.name)}<small>{name.example}</small></span>{name.name === group.product ? <small className="muted">The name used here</small> : <button className="text-button" aria-label={`List ${nameText(name.name)} separately`} onClick={() => actions.onListSeparately(name, group)}>List separately</button>}</li>)}</ul>
     </details>}
   </li>
 }
@@ -73,8 +73,8 @@ function CombineForm({ groups, onCombine }: { groups: GroceryGroup[]; onCombine:
   return <details onToggle={(event) => setOpen(event.currentTarget.open)}><summary>Is something listed twice?</summary>
     {open && <form className="upkeep-form" onSubmit={(event) => { event.preventDefault(); if (from && into && onCombine(from, into)) setChosen({ from: '', into: '' }) }}>
       <p className="small muted">This is remembered for every week. Recipes keep their own words.</p>
-      {choice('This item', 'from', from)}
-      {choice('Is the same as', 'into', into)}
+      {choice('List this item', 'from', from)}
+      {choice('as', 'into', into)}
       <button disabled={!from || !into}>Combine</button>
     </form>}
   </details>

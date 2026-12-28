@@ -134,8 +134,8 @@ describe('putting an unsaved change onto the household’s version', () => {
     expect(reason(remove, edit('lentil'), start)).toMatch(/How zorbo is listed was changed/)
     expect(reason(edit('pea'), remove, start)).toMatch(/was removed in the meantime/)
     expect(saved(edit('pea'), edit('pea'), start).replaces).toBe(false)
-    const { base, draft, current } = both(start, teach('b', 'leek', 'leek'))
-    expect(changeRows(base, draft, current)).toEqual([expect.objectContaining({ field: 'Shopping list name', mine: 'zorbo is listed as bean' }), expect.objectContaining({ household: 'leek is listed on its own' })])
+    const { base, draft, current } = both((state) => { start(state); state.household.groceryNames![0].checkedFor = ['Dairy'] }, teach('b', 'leek', 'leek'))
+    expect(changeRows(base, draft, current)).toEqual([expect.objectContaining({ field: 'Shopping list name', mine: 'zorbo is listed as bean. Checked for Dairy' }), expect.objectContaining({ household: 'leek is listed on its own' })])
   })
 
   it('does not put two edits of one restriction together', () => {

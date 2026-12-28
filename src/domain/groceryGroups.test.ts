@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { appStateV4Schema, type AppStateV4 } from '../state/schema'
 import { createEmptyAppState } from '../state/storage'
-import { amountText, combineItems, combineProblem, groceryGroups, listSeparately, removeGroceryName, type GroceryGroup } from './groceryGroups'
+import { amountText, combineDoubts, combineItems, combineProblem, groceryGroups, listSeparately, removeGroceryName, unusedNames, type GroceryGroup } from './groceryGroups'
 import { readIngredient } from './ingredientName'
 import { setAvailability, shoppingList } from './shoppingList'
 import { saveSwap, swapInRecipe } from './swaps'
@@ -68,6 +68,8 @@ describe('amounts', () => {
     [['1 tbsp oil', '1 cup oil', '2 tbsp oil'], '3 tbsp + 1 cup'], [['1 cup plus 2 tbsp flour', '1 cup flour'], '2 cups + 2 tbsp'],
     [['2 (15 oz) cans corn', '1 (15 oz) can corn'], '3 cans (15 oz)'], [['1 bunch parsley', '1 bunch parsley'], '2 bunches'], [['1 box pasta', '1 box pasta'], '2 boxes'], [['a pinch of salt', '1 dash salt', '1 dash salt'], '1 pinch + 2 dashes'], [['2-inch piece ginger'], '2 inches'], [['1 dozen eggs', '1 dozen eggs'], '2 dozen'],
     [['1 cup cooked rice', '1 cup rice', '2 cups rice, cooked'], '3 cups (cooked) + 1 cup'],
+    [['1 onion, plus 1 more for garnish'], '1, plus some more'], [['1 cup flour, 1/2 cup for dusting', '2 cups flour'], '3 cups, plus some more'], [['1 3 lb chuck roast', '2 lb chuck roast'], '1 (3 lb) + 2 lb'], [['2 cans (28 oz each) tomatoes', '1 (15 oz) can tomatoes'], '2 cans (28 oz) + 1 can (15 oz)'],
+    [['8 oz milk', '1 lb milk'], '8 oz + 1 lb'], [['8 fl oz milk', '4 fluid ounces milk'], '12 fl oz'], [['1 lb beef', '8 fl oz beef'], '1 lb + 8 fl oz'],
     [['1 tsp salt', 'salt to taste'], '1 tsp, plus some more'], [['salt', 'salt to taste'], ''],
   ])('adds %j as %s', (lines, expected) => expect(text(...lines)).toBe(expected))
 })
@@ -137,7 +139,7 @@ describe('restrictions', () => {
 
   it('refuses to put together what differs in a way that matters, and allows the rest', () => {
     const state = restricted(butter, 'Dairy', 'Sesame')
-    expect(combineProblem(state, find(state, 'Zorbo spread'), find(state, 'Butter'))).toBe('These may differ in a way that matters for Dairy and Sesame. They stay separate.')
+    expect(combineProblem(state, find(state, 'Zorbo spread'), find(state, 'Butter'))).toBe('These may differ in a way that matters for Dairy. They stay separate.')
     expect(combineProblem(state, find(state, 'Zorbo fruit'), find(state, 'Apple'))).toBeUndefined()
     const other = restricted(butter, 'Sesame')
     expect(combineProblem(other, find(other, 'Zorbo spread'), find(other, 'Butter'))).toBeUndefined()
@@ -146,10 +148,57 @@ describe('restrictions', () => {
   it('stops following a match once a restriction makes it matter', () => {
     const taught = combine(butter, 'Zorbo spread', 'Butter')
     expect(list(taught)[0]).toBe('Butter: 4 tbsp')
-    expect(list(restricted(taught, 'Sesame'))[0]).toBe('Butter: 4 tbsp')
+    expect(unusedNames(taught)).toEqual([])
+    expect(unusedNames(restricted(taught, 'Dairy')).map(({ name }) => name)).toEqual(['zorbo spread'])
     expect(list(restricted(taught, 'Dairy')).slice(0, 2)).toEqual(['Butter: 2 tbsp', 'Zorbo spread: 2 tbsp'])
     // A restriction this app cannot read could be about anything.
     expect(list(restricted(taught, 'Whatever upsets Sam')).slice(0, 2)).toEqual(['Butter: 2 tbsp', 'Zorbo spread: 2 tbsp'])
+  })
+
+  it('asks about what it cannot tell, and follows the answer only for the restrictions it was about', () => {
+    const state = restricted(butter, 'Sesame')
+    const [spread, plain] = [find(state, 'Zorbo spread'), find(state, 'Butter')]
+    expect(combineDoubts(state, spread, plain)).toEqual(['zorbo spread'])
+    expect(list(combineItems(state, spread, plain, 'x'))).toHaveLength(4)
+    const checked = combineItems(state, spread, plain, 'x', ['Sesame'])
+    expect(checked.household.groceryNames).toEqual([{ id: 'x', name: 'zorbo spread', as: 'butter', checkedFor: ['Sesame'] }])
+    expect(appStateV4Schema.safeParse(checked).success).toBe(true)
+    expect(list(checked)[0]).toBe('Butter: 4 tbsp')
+    const later = restricted(checked, 'Sesame', 'Peanut')
+    expect(list(later)).toHaveLength(4)
+    expect(unusedNames(later)).toHaveLength(1)
+    const again = combineItems(later, find(later, 'Zorbo spread'), find(later, 'Butter'), 'y', ['Sesame', 'Peanut'])
+    expect(again.household.groceryNames).toEqual([{ id: 'x', name: 'zorbo spread', as: 'butter', checkedFor: ['Sesame', 'Peanut'] }])
+    expect(list(again)[0]).toBe('Butter: 4 tbsp')
+    // Nothing is asked without a restriction, or about foods and names this knows.
+    expect(combineDoubts(butter, spread, plain)).toEqual([])
+    expect(combineDoubts(state, { product: 'red onion' }, { product: 'onion' })).toEqual([])
+    expect(list(restricted(week(['4 scallions'], ['1 bunch green onions']), 'Sesame'))).toHaveLength(1)
+    expect(combineDoubts(restricted(butter, 'Whatever upsets Sam'), { product: 'pear' }, { product: 'apple' })).toEqual(['pear'])
+  })
+
+  it('does not take a check of one pair for one of another', () => {
+    let state = restricted(week(['1 zorbo'], ['1 blick'], ['1 apple'], ['1 pear']), 'Sesame')
+    state = combineItems(state, find(state, 'Zorbo'), find(state, 'Apple'), 'x', ['Sesame'])
+    expect(combineDoubts(state, find(state, 'Apple'), find(state, 'Pear'))).toEqual(['zorbo'])
+    const unasked = combineItems(state, find(state, 'Apple'), find(state, 'Pear'), 'y')
+    expect(unasked.household.groceryNames).toEqual([{ id: 'x', name: 'zorbo', as: 'pear' }, { id: 'y', name: 'apple', as: 'pear' }])
+    expect(list(unasked)).toEqual(['Zorbo: 1', 'Blick: 1', 'Pear: 2'])
+    expect(list(combineItems(state, find(state, 'Apple'), find(state, 'Pear'), 'y', ['Sesame']))).toEqual(['Pear: 3', 'Blick: 1'])
+  })
+
+  it.each([
+    ['Soy', '1 lb Beyond crumbles', '1 lb Impossible crumbles'], ['Gluten', '1 cup einkorn', '1 cup kamut'], ['Gluten', '1 cup curry', '1 cup soup'],
+  ])('with %s, asks before it takes %s for %s', (label, one, other) => {
+    const state = restricted(week([one], [other]), label)
+    const [from, into] = groups(state)
+    expect(combineProblem(state, from, into)).toBeUndefined()
+    expect(combineDoubts(state, from, into)).toHaveLength(1)
+  })
+
+  it('keeps a brand in a note, and a claim, apart from the plain food', () => {
+    expect(groups(restricted(week(['1 cup chocolate chips'], ['1 cup chocolate chips (such as Enjoy Life)'], ['1 cup chocolate chips (I use Acme)']), 'Dairy'))).toHaveLength(3)
+    expect(groups(week(['2 cups flour'], ['1 cup flour for celiacs'], ['1 cup gluten-less flour']))).toHaveLength(3)
   })
 
   it.each([
@@ -184,7 +233,24 @@ describe('swaps', () => {
     expect(list(swapped)).toEqual(['Hummus: 2 tbsp', 'Hummus: 1 cup'])
     const own = swapInRecipe(week(['1 cup rice'], ['2 cups white rice']), 'r1', '2 cups white rice', { use: '2 cups rice, rinsed', avoid: 'Acme' })
     if (typeof own === 'string') throw new Error(own)
-    expect(groups(own).map(({ title, avoid }) => [title, avoid])).toEqual([['Rice', []], ['Rice', ['Acme']]])
+    expect(groups(own).map(({ title, avoid }) => [title, avoid])).toEqual([['Rice', []], ['Rice, rinsed', ['Acme']]])
     for (const state of [swapped, own]) expect(combineProblem(state, groups(state)[0], groups(state)[1])).toMatch(/Our swaps/)
+  })
+
+  it('takes a recipe’s own version as exactly what it says, brand to avoid or not', () => {
+    const own = (state: AppStateV4, recipe: string, line: string, use: string) => { const next = swapInRecipe(state, recipe, line, { use }); if (typeof next === 'string') throw new Error(next); return next }
+    let state = week(['1 cup milk'], ['1 cup oat milk'], ['1 cup milk'], ['1 cup almond milk'])
+    state.household.groceryNames = [{ id: 'x', name: 'almond milk', as: 'oat milk' }]
+    state = own(own(state, 'r0', '1 cup milk', '1 cup almond milk (Acme)'), 'r2', '1 cup milk', '2 cups almond milk (Acme)')
+    expect(list(state)).toEqual(['Almond milk (acme): 3 cups', 'Oat milk: 2 cups'])
+    expect(combineProblem(state, groups(state)[0], groups(state)[1])).toMatch(/Our swaps/)
+    // The same line in a recipe that never changed it is still what someone chose by name.
+    expect(groups(own(week(['1 cup rice'], ['1 cup barley']), 'r1', '1 cup barley', '1 cup rice'))).toMatchObject([{ swapped: true }])
+  })
+
+  it('tells products apart by all that their names say', () => {
+    let state = week(['1 cup yogurt'], ['1 cup cottage cheese'], ['2 cups  yogurt'])
+    for (const [from, use] of [['yogurt', 'Acme 0%'], ['cottage cheese', 'Acme 5%']]) state = saveSwap(state, { id: from, from, use }, today)
+    expect(list(state)).toEqual(['Acme 0%: 3 cups', 'Acme 5%: 1 cup'])
   })
 })

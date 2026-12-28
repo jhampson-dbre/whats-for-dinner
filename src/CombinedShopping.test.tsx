@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { setAvailability, shoppingList } from './domain/shoppingList'
+import { setAvailability, setPerishable, shoppingList } from './domain/shoppingList'
 import type { AppStateV4 } from './state/schema'
 import { APP_STATE_STORAGE_KEY, createEmptyAppState } from './state/storage'
 import { chooseWeek, go } from './test/screens'
@@ -73,6 +73,21 @@ describe('one item for one thing to buy', () => {
     expect(screen.getByText('Trip 1 is recorded. 1 item is still to get.')).toBeInTheDocument()
   })
 
+  it('says that only some of it spoils soon, and marks the rest with one press', () => {
+    const [one, two] = ['3 boneless skinless chicken breast', '1.5 lbs chicken breast']
+    kitchen(chicken, [['Curry', 'Tacos']], (state) => {
+      const both = mark(two, 'available')(mark(one, 'available')(state))
+      return setPerishable(both, 'w0', shoppingList(both, 'w0').rows[0].id, true)
+    })
+    const spoils = () => box('Chicken breast, 3 + 1.5 lb spoils soon')
+    expect([spoils().checked, spoils().indeterminate]).toEqual([false, true])
+    fireEvent.click(spoils())
+    expect([spoils().checked, spoils().indeterminate]).toEqual([true, false])
+    expect(saved().plans[0].shopping!.items.map((item) => item.perishable)).toEqual([true, true])
+    fireEvent.click(spoils())
+    expect(saved().plans[0].shopping!.items.map((item) => item.perishable)).toEqual([false, false])
+  })
+
   it('names the wording to adjust for a larger batch', () => {
     kitchen(chicken, [['Curry', 'Tacos']], (state) => { for (const recipe of state.recipes) recipe.leftoverQuantityMultiplier = 2; return state })
     expect(list()).toEqual(['Chicken breast, 3 + 3 lb'])
@@ -96,8 +111,8 @@ describe('one item for one thing to buy', () => {
 describe('names the family puts right', () => {
   const beans = { Stew: ['2 cups zorbo beans', '1 onion'], Salad: ['1 can white beans'], Chili: ['3 cups zorbo beans'], Wraps: ['2 cans white beans'] }
   const put = async (from: string, into: string) => {
-    if (!screen.queryByLabelText('This item')) fireEvent.click(screen.getByText('Is something listed twice?'))
-    for (const [label, item] of [['This item', from], ['Is the same as', into]]) {
+    if (!screen.queryByLabelText('List this item')) fireEvent.click(screen.getByText('Is something listed twice?'))
+    for (const [label, item] of [['List this item', from], ['as', into]]) {
       const select = await screen.findByLabelText<HTMLSelectElement>(label)
       fireEvent.change(select, { target: { value: [...select.options].find((option) => option.text === item)!.value } })
     }
@@ -117,7 +132,8 @@ describe('names the family puts right', () => {
     expect(list()).toEqual(['Canned white bean, 3 cups + 2 cans'])
     expect(saved().recipes.map((recipe) => recipe.ingredients)).toEqual(Object.values(beans))
 
-    fireEvent.click(screen.getByText('Combined from 2 names'))
+    fireEvent.click(screen.getByText('Combined from 2 wordings'))
+    expect(screen.getByText('The name used here')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'List canned white bean separately' })).toBeNull()
     click('List zorbo bean separately')
     expect(screen.getByRole('status')).toHaveTextContent('Zorbo bean is no longer listed as canned white bean.')
@@ -148,14 +164,39 @@ describe('names the family puts right', () => {
 
   it('refuses what a restriction sets apart, and stops following it when the restriction comes later', async () => {
     kitchen({ Toast: ['2 tbsp butter'], Rice: ['1 tbsp zorbo spread'] }, [['Toast', 'Rice']])
+    const ask = vi.spyOn(window, 'confirm')
     await put('1 tbsp zorbo spread', '2 tbsp butter')
+    expect(ask).not.toHaveBeenCalled()
     expect(list()).toEqual(['Butter, 3 tbsp'])
     const state = saved()
-    state.household.hardRestrictions = [{ id: 'dairy', label: 'Dairy' }]
+    state.household.hardRestrictions = [{ id: 'dairy', label: 'Dairy' }, { id: 'sesame', label: 'Sesame' }]
     open(state)
     expect(list()).toEqual(['2 tbsp butter', '1 tbsp zorbo spread'])
     await put('1 tbsp zorbo spread', '2 tbsp butter')
     expect(screen.getByRole('status')).toHaveTextContent('These may differ in a way that matters for Dairy. They stay separate.')
+    go('Household')
+    expect(screen.getByText('Not used now, because of your hard restrictions.')).toBeInTheDocument()
+  })
+
+  it('asks when it cannot tell, and follows only what was confirmed for the restrictions there are', async () => {
+    kitchen({ Toast: ['2 cups zorbo flakes'], Rice: ['1 cup blick flakes'] }, [['Toast', 'Rice']], (state) => ({ ...state, household: { ...state.household, hardRestrictions: [{ id: 'dairy', label: 'Dairy' }] } }))
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await put('1 cup blick flakes', '2 cups zorbo flakes')
+    expect(ask).toHaveBeenCalledWith('The app can’t tell whether these differ for Dairy: blick flake and zorbo flake.\n\nCombine them only if you checked that they are the same for that.')
+    expect(list()).toHaveLength(2)
+    expect(saved().household).not.toHaveProperty('groceryNames')
+    ask.mockReturnValue(true)
+    await put('1 cup blick flakes', '2 cups zorbo flakes')
+    expect(list()).toEqual(['Zorbo flake, 3 cups'])
+    expect(saved().household.groceryNames).toEqual([expect.objectContaining({ checkedFor: ['Dairy'] })])
+    const state = saved()
+    state.household.hardRestrictions.push({ id: 'sesame', label: 'Sesame' })
+    open(state)
+    expect(list()).toHaveLength(2)
+    await put('1 cup blick flakes', '2 cups zorbo flakes')
+    expect(ask).toHaveBeenLastCalledWith(expect.stringContaining('differ for Dairy and Sesame: '))
+    expect(saved().household.groceryNames).toEqual([expect.objectContaining({ checkedFor: ['Dairy', 'Sesame'] })])
+    expect(list()).toEqual(['Zorbo flake, 3 cups'])
   })
 
   it('shows what the household uses instead once, with the brand to avoid', () => {

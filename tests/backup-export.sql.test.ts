@@ -83,7 +83,7 @@ it('exports every record in numeric order across pages, and the archive verifies
 
 it('exports and verifies the shopping list names a household saved, and refuses ones that are not whole', async () => {
   const save = (names: object[]) => (state.db as PGlite).query("insert into public.household_records(household_id,kind,record_id,value) values ($1,'settings','settings',$2) on conflict (household_id,kind,record_id) do update set value=excluded.value", [household, JSON.stringify({ diners: [], hardRestrictions: [], scheduleExceptions: [], groceryNames: names })])
-  const groceryNames = [{ id: 'name1', name: 'scallion', as: 'leek' }]
+  const groceryNames = [{ id: 'name1', name: 'scallion', as: 'leek', checkedFor: ['Dairy'] }]
   await save(groceryNames)
   const archive = join(directory, 'archive')
   const exported = await run('export', household, archive)

@@ -33,7 +33,7 @@ const near: Record<string, string[]> = { nut: ['coconut', 'peanut'], peanut: ['n
 const asides = new Set('a allergen allergic allergy any anything avoid containing disease diet food free from has have in intolerance intolerant no of product severe strict strictly the to with'.split(' '))
 /** Each is about more foods than have its name in them. */
 const broad = new Set(['pepper', 'nightshade', 'citrus', 'bean', 'legume', 'squash', 'melon', 'sugar', 'salt'])
-const claims = ['dairy free', 'non dairy', 'nondairy', 'lactose free', 'gluten free', 'gf', 'wheat free', 'egg free', 'eggless', 'soy free', 'nut free', 'peanut free', 'sesame free', 'keto', 'paleo', 'low carb', 'vegan', 'plant based', 'vegetarian', 'meatless', 'imitation', 'substitute', 'alternative', 'replacement'].map((claim) => claim.split(' '))
+const claims = ['dairy free', 'non dairy', 'nondairy', 'dairyless', 'glutenless', 'lactose free', 'gluten free', 'gf', 'wheat free', 'egg free', 'eggless', 'soy free', 'nut free', 'peanut free', 'sesame free', 'keto', 'paleo', 'low carb', 'vegan', 'plant based', 'vegetarian', 'meatless', 'imitation', 'substitute', 'alternative', 'replacement'].map((claim) => claim.split(' '))
 
 /** What the restrictions, in the household's own words, ask to avoid. */
 function avoidOf(labels: string[]): Avoid {
@@ -81,6 +81,17 @@ export function restrictionMarks(labels: string[]): (text: string) => string {
     return JSON.stringify([claimed, foods.flatMap(({ tags }) => [...tags].filter(matters)), foods.flatMap(({ phrase }) => avoid.words.some((name) => includes(wordsOf(phrase), name)) ? [phrase] : []), avoid.words.length > 0 && foods.some((food) => food.made)]
       .map((marks) => Array.isArray(marks) ? [...new Set(marks)].sort() : marks))
   }
+}
+
+/**
+ * Whether two foods could differ in something that matters to the restrictions without this being able to tell: one is
+ * called something that this does not know and the other is not, or it does not know what a restriction is about.
+ */
+export function restrictionDoubts(labels: string[]): (one: string, other: string) => boolean {
+  if (!labels.length) return () => false
+  const { unclear } = avoidOf(labels)
+  const named = (text: string, unknown: boolean) => [...new Set(readFoods(claimsIn(text).words).flatMap((part) => 'food' in part ? !unknown || part.food.vague ? [part.food.phrase] : [] : unknown ? [part.word] : []))].sort().join()
+  return (one, other) => named(one, true) !== named(other, true) || unclear.length > 0 && named(one, false) !== named(other, false)
 }
 
 function readLine(said: string, avoid: Avoid, state: AppStateV4) {

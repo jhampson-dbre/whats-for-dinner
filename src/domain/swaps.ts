@@ -217,7 +217,7 @@ export function shownLine(state: AppStateV4, line: string, own?: RecipeSwap): Sh
   return { text, ...((own || text !== line) && { was: own?.was ?? line }), avoid: [...new Set([own, ...used].flatMap((swap) => swap?.avoid ?? []))], ...(own && { own }) }
 }
 
-/** `used` are the always swaps that it follows, and `rest` is what it says besides them. */
+/** `own` is set when any recipe that needs it has the line as its own version. `used` are the always swaps that it follows, and `rest` is what it says besides them. */
 export type GroceryLine = ShownLine & { used: Swap[]; rest: string }
 /** A line of the shopping list. It may stand for the same line in several recipes. Without dinners, any recipe counts. */
 export function shownGrocery(state: AppStateV4, slots: { mealId?: string; recipeId?: string }[] | undefined, label: string): GroceryLine {
@@ -228,7 +228,7 @@ export function shownGrocery(state: AppStateV4, slots: { mealId?: string; recipe
   // Where another recipe needs the same line, the always swap still has to be followed.
   const own = owns.length > 0 && owns.every((swaps) => swaps.length > 0)
   const { text, used, rest } = swapLine(own ? [] : swapsOf(state), label)
-  return { text, ...(text !== label && { was: label }), avoid: [...new Set([...owns.flat(), ...used].flatMap((swap) => swap.avoid ?? []))], used, rest }
+  return { text, ...(text !== label && { was: label }), ...(owns.flat()[0] && { own: owns.flat()[0] }), avoid: [...new Set([...owns.flat(), ...used].flatMap((swap) => swap.avoid ?? []))], used, rest }
 }
 /** The same in one text, for a sentence. */
 export const groceryText = (state: AppStateV4, label: string) => { const { text, avoid } = shownGrocery(state, undefined, label); return avoid.length ? `${text} (not ${avoid.join(' or ')})` : text }

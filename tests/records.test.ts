@@ -274,6 +274,7 @@ describe('record API', () => {
     [{ swaps: [{ id: 'swap1', from: 'cream', use: 'oat cream', avoid: 'Acme', checkedFor: ['Dairy'] }] }, 200],
     [{ swaps: [{ id: 'swap1', from: 'cream' }] }, 400],
     [{ groceryNames: [{ id: 'name1', name: 'scallion', as: 'leek' }] }, 200],
+    [{ groceryNames: [{ id: 'name1', name: 'scallion', as: 'leek', checkedFor: ['Dairy'] }] }, 200],
     [{ groceryNames: [{ id: 'name1', name: 'scallion' }] }, 400],
     [{ groceryNames: [{ id: 'name1', name: 'scallion', as: 'leek', note: 'x' }] }, 400],
     [{ groceryNames: [{ id: 'name1', name: 'scallion', as: 'leek' }, { id: 'name1', name: 'yam', as: 'potato' }] }, 400],
