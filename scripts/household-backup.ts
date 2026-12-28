@@ -73,7 +73,7 @@ async function exportHousehold(household: string, destination: string) {
     const outcomes: Row[] = []
     let after = '0'
     for (;;) {
-      const page = await client.query('select seq::text,kind,record_id,plan_id,position,value from public.household_records where household_id=$1 and seq>$2 order by seq limit $3', [household, after, size])
+      const page = await client.query('select seq::text,kind,record_id,plan_id,position,value from public.household_records where household_id=$1 and seq>$2 order by household_records.seq limit $3', [household, after, size])
       if (!page.rowCount) break
       const rows: Row[] = page.rows.map((row) => ({ seq: Number(row.seq), kind: row.kind, id: row.record_id,
         ...(row.plan_id === null ? {} : { planId: row.plan_id }), ...(row.position === null ? {} : { position: row.position }), value: row.value }))
@@ -90,6 +90,8 @@ async function exportHousehold(household: string, destination: string) {
       manifest.count += rows.length
       after = page.rows.at(-1).seq
     }
+    const stored = await client.query('select count(*)::integer count from public.household_records where household_id=$1', [household])
+    if (stored.rows[0].count !== manifest.count) fail('Export is incomplete')
     let afterOutcome = ''
     const effort: Effort[] = []
     for (;;) {
