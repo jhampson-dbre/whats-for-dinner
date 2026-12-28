@@ -129,7 +129,7 @@ export function linkRecipe(before: AppStateV4, recipeId: string, mealId: string 
 }
 
 /** One meal and one of its recipes, as the edit form shows them. A list has one item on each line. */
-export type RecipeFields = { name: string; title: string; prep: string; cook: string; makes: string; ingredients: string; method: string; slowCooker: boolean; leftovers: boolean }
+export type RecipeFields = { name: string; title: string; prep: string; cook: string; makes: string; ingredients: string; method: string; slowCooker: boolean; leftovers: boolean; howOften: 'weekly' | 'treat' | '' }
 export type FieldProblems = Partial<Record<keyof RecipeFields, string>>
 
 const joined = (items?: string[]) => (items ?? []).map((item) => item.replace(/\s+/g, ' ').trim()).join('\n')
@@ -139,7 +139,7 @@ export function recipeFields(meal?: Meal, recipe?: Recipe): RecipeFields {
   return {
     name: meal?.name ?? '', title: recipe?.title ?? '', prep: String(recipe?.prepMinutes ?? ''), cook: String(recipe?.cookMinutes ?? ''),
     makes: recipe?.yield ?? (recipe?.servings ? `${recipe.servings} servings` : ''), ingredients: joined(recipe?.ingredients), method: joined(recipe?.instructions),
-    slowCooker: recipe?.handsOffSlowCooker === true, leftovers: meal?.plannedLeftoverDinner === true,
+    slowCooker: recipe?.handsOffSlowCooker === true, leftovers: meal?.plannedLeftoverDinner === true, howOften: meal?.howOften ?? '',
   }
 }
 
@@ -222,6 +222,7 @@ export function editRecipe(state: AppStateV4, target: EditTarget, { base: first,
     if (changed.has('name')) after.name = fields.name.trim()
     if (created) after.recipeIds = [...(before.recipeIds ?? []), created.id]
     if (changed.has('leftovers')) { if (fields.leftovers) after.plannedLeftoverDinner = true; else delete after.plannedLeftoverDinner }
+    if (changed.has('howOften')) { if (fields.howOften) after.howOften = fields.howOften; else delete after.howOften }
     return after
   }))
 }

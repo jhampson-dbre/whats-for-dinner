@@ -296,16 +296,54 @@ describe('weekly plan', () => {
       expect(new Set(cooked).size).toBe(33 * 7)
     })
 
-    it('rests liked dinners for two weeks, then brings them back', () => {
+    it('rests liked dinners, then brings some back beside others', () => {
       const [first, second, third] = weeks(3, library(20), liked)
       expect(second.filter((id) => first.includes(id))).toEqual([])
-      expect([...third].sort()).toEqual([...first].sort())
+      expect(third.filter((id) => first.includes(id)).length).toBeGreaterThan(0)
+      expect(third.some((id) => !first.includes(id) && !second.includes(id))).toBe(true)
     })
 
-    it('rests liked dinners for eight weeks when there are many to choose from', () => {
-      const cooked = weeks(9, library(240), liked)
-      expect(new Set(cooked.slice(0, 8).flat()).size).toBe(56)
-      expect([...cooked[8]].sort()).toEqual([...cooked[0]].sort())
+    it('gets round to every dinner, even when everything it cooks is liked', () => {
+      const cooked = weeks(16, library(60), liked)
+      expect(new Set(cooked.flat()).size).toBe(60)
+      // Nothing waits forever once everything has had a turn, either.
+      const mixed = weeks(40, library(30), (ids, week) => liked(ids, week).filter(({ mealId }) => mealId < 'm015')).slice(20)
+      expect(new Set(mixed.flat()).size).toBe(30)
+    })
+
+    it('offers a newly added dinner in the next week, ahead of liked ones and older untried ones', () => {
+      const meals = library(60)
+      const plans = [confirmed('last', '2026-08-03', meals.slice(0, 7).map(({ id }) => id))]
+      const outcomes = liked(meals.slice(0, 7).map(({ id }) => id), 0)
+      const slots = plan(buildWeeklyPlan({ ...base, meals: [...meals, meal('zz-new')], plans, outcomes } as Parameters<typeof buildWeeklyPlan>[0], '2026-08-24')).slots
+      expect(slots[1].mealId).toBe('zz-new')
+      expect(slots[1].reasons).toContain('It has not been planned before, so it gets a turn.')
+    })
+
+    it('plans a weekly dinner every week, on the same night once it settles', () => {
+      const cooked = weeks(10, [meal('tacos', { howOften: 'weekly' }), ...library(40)], liked)
+      expect(cooked.map((ids) => ids.filter((id) => id === 'tacos').length)).toEqual(Array(10).fill(1))
+      expect(new Set(cooked.slice(1).map((ids) => ids.indexOf('tacos'))).size).toBe(1)
+    })
+
+    it('still gives other dinners a turn when many are weekly', () => {
+      const cooked = weeks(20, [...library(7).map((item) => ({ ...item, howOften: 'weekly' as const })), ...['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'].map((id) => meal(id))], liked)
+      expect(new Set(cooked.flat()).size).toBe(19)
+    })
+
+    it('waits a month before planning a treat again, even in a small library', () => {
+      for (const size of [4, 10, 40]) {
+        const nights = weeks(25, [meal('steak', { howOften: 'treat' }), ...library(size)], liked).flat().flatMap((id, night) => id === 'steak' ? [night] : [])
+        expect(nights.length).toBeGreaterThan(1)
+        nights.slice(1).forEach((night, index) => expect(night - nights[index]).toBeGreaterThanOrEqual(30))
+      }
+    })
+
+    it('gives slower dinners a turn when only one night has time to cook', () => {
+      const state = { ...base, meals: library(12), recipes: library(12).slice(0, 8).map(({ id }) => ({ id: `${id}-r`, mealId: id, prepMinutes: 10 })), outcomes: liked(library(8).map(({ id }) => id), 0) }
+      const scheduleExceptions = [0, 1, 2, 4, 5, 6].map((day) => ({ date: addDays('2026-08-17', day), constrained: true }))
+      const { slots } = plan(buildWeeklyPlan({ ...state, household: { ...base.household, scheduleExceptions } }, '2026-08-17'))
+      expect(slots[3].mealId).toBe('m011')
     })
 
     it('does not bring the same few liked dinners back every week in a small library', () => {
@@ -315,7 +353,7 @@ describe('weekly plan', () => {
 
     it('repeats only what a small library makes necessary', () => {
       const [first, second] = weeks(2, library(10), liked)
-      expect(second.slice(0, 3)).toEqual(['m007', 'm008', 'm009'])
+      expect(second.slice(0, 3).filter((id) => first.includes(id))).toEqual([])
       expect(new Set(second).size).toBe(7)
       expect(second.slice(3).every((id) => first.includes(id))).toBe(true)
     })

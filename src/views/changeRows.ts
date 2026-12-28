@@ -3,7 +3,7 @@ import { correctedOutcomes } from '../domain/outcomes'
 import { mealRecipes } from '../domain/upkeep'
 import type { AppStateV4 } from '../state/schema'
 import { fullDate, weekday } from '../ui/dates'
-import { dinnerTitle, feedbackText, planDates } from './dinners'
+import { dinnerTitle, feedbackText, howOftenNames, planDates } from './dinners'
 
 type Fact = { title: string; field: string; value: string }
 /** `mine` is missing where only someone else made a change. */
@@ -33,6 +33,7 @@ function facts(state: AppStateV4, base: AppStateV4, isNew: (kind: 'meals' | 'rec
     field('Meal name', meal.name)
     field('In your meals', meal.active ? 'Yes' : 'Removed')
     if (meal.safetyReview === 'approved' || meal.safetyReview === 'rejected') field('Compatibility', reviews[meal.safetyReview])
+    field('How often', howOftenNames[meal.howOften ?? ''])
     field('Extra dinner for leftovers', meal.plannedLeftoverDinner ? 'Yes' : 'No')
     field('Recipes', lines(mealRecipes(state, meal).map((recipe) => recipe.title)))
     field('Backup meals', lines(meal.recoveryMealIds?.map(mealName)))

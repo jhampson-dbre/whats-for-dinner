@@ -408,7 +408,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     setMessage(needsCheck(next, id) ? `${name.trim()} added. Check its compatibility before planning it.` : `${name.trim()} added.`)
     return true
   }
-  const fieldNames: Record<keyof RecipeFields, string> = { name: 'meal name', title: 'recipe title', prep: 'hands-on minutes', cook: 'cooking minutes', makes: 'amount it makes', ingredients: 'ingredients', method: 'method', slowCooker: 'slow-cooker mark', leftovers: 'extra dinner mark' }
+  const fieldNames: Record<keyof RecipeFields, string> = { name: 'meal name', title: 'recipe title', prep: 'hands-on minutes', cook: 'cooking minutes', makes: 'amount it makes', ingredients: 'ingredients', method: 'method', slowCooker: 'slow-cooker mark', leftovers: 'extra dinner mark', howOften: 'how often you have it' }
   const fresh = (): Fresh => ({ newId: () => crypto.randomUUID(), now: new Date().toISOString() })
   const unsavedEdit = { reason: 'This is not saved. Finish with the notice at the top of the page, then save again. What you typed here is kept.', noticed: true as const }
   const applyEdit = (target: Parameters<MealActions['onEdit']>[0], start: FormStart, fields: RecipeFields): { stopped: Stopped } | { done: string; start: FormStart } => {

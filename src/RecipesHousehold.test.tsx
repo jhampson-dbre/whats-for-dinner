@@ -146,6 +146,22 @@ describe('one meal', () => {
     await waitFor(() => expect(screen.queryByLabelText('Recipe title')).not.toBeInTheDocument())
   })
 
+  it('saves how often a meal is wanted without asking for a new check', () => {
+    start(planned)
+    openRecipe('Tacos')
+    expect(screen.getByText('Takes turns with your other dinners.')).toBeInTheDocument()
+    const review = saved().meals[0].safetyReview
+    for (const [label, value, note] of [['About once a week', 'weekly', 'Planned about once a week.'], ['Once a month or less', 'treat', 'A treat, planned once a month or less.'], ['Now and then', undefined, 'Takes turns with your other dinners.']] as const) {
+      click('Edit meal and recipe')
+      const select = screen.getByLabelText<HTMLSelectElement>('How often')
+      fireEvent.change(select, { target: { value: [...select.options].find((option) => option.text === label)!.value } })
+      click('Save changes')
+      expect(screen.getByText(note)).toBeInTheDocument()
+      expect(saved().meals[0].howOften).toBe(value)
+      expect(saved().meals[0].safetyReview).toBe(review)
+    }
+  })
+
   it('keeps a refusal when a backup with other restrictions is imported', async () => {
     start((state) => { planned(state); state.household.hardRestrictions.push({ id: 'nuts', label: 'Nuts' }) })
     vi.spyOn(window, 'confirm').mockReturnValue(true)

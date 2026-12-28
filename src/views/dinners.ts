@@ -55,3 +55,5 @@ export const restrictionsText = (state: AppStateV4) => state.household.hardRestr
   const diner = state.household.diners.find((item) => item.id === restriction.dinerId)
   return diner && !diner.active ? [] : [`${restriction.label} (${diner?.name ?? 'everyone'})`]
 }).join(', ')
+
+export const howOftenNames = { '': 'Now and then', weekly: 'About once a week', treat: 'Once a month or less' } as const
