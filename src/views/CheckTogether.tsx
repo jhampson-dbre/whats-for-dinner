@@ -7,7 +7,7 @@ import { count, restrictionsText } from './dinners'
 export type BulkReview = 'approved' | 'rejected'
 
 const reasonText: Record<Reason['kind'], (text: string) => string> = {
-  contains: (text) => text, choice: (text) => `${text} (optional, or there is another choice)`, label: (text) => `${text} (check)`, unknown: (text) => `“${text}” (not recognized)`, packaged: (text) => text, heading: (text) => `${text} is in a heading, not its ingredients`,
+  contains: (text) => text, choice: (text) => `${text} (optional, or there is another choice)`, label: (text) => `${text} (check)`, unknown: (text) => `“${text}”`, packaged: (text) => text, heading: (text) => `${text} is in a heading, not its ingredients`,
   name: (text) => `${text} is in its name, not its ingredients`, method: (text) => `${text} is in its method, not its ingredients`, 'no-ingredients': () => 'no ingredient list', restriction: (text) => `“${text}” is not a restriction the app can sort by`,
 }
 

@@ -1659,7 +1659,7 @@ describe('Recipe Keeper import', () => {
     const group = (name: string) => within(screen.getByRole('region', { name }))
     expect(group('Likely fine (1)').getByRole('checkbox', { name: 'Rice' })).toBeChecked()
     expect(group('Not sure (3)').getByRole('checkbox', { name: 'Soup' })).not.toBeChecked()
-    expect(group('Not sure (3)').getByText('“1 cup zorbo” (not recognized)')).toBeInTheDocument()
+    expect(group('Not sure (3)').getByText('“1 cup zorbo”')).toBeInTheDocument()
     expect(group('Not sure (3)').getByRole('button', { name: 'Nothing is ticked' })).toBeDisabled()
     fireEvent.click(group('Likely fine (1)').getByLabelText(/^I have looked over/))
     fireEvent.click(screen.getByRole('button', { name: 'vegetable broth is fine for us' }))

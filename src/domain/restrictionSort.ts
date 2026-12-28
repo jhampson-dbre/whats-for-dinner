@@ -75,7 +75,7 @@ function readLine(line: string, avoid: Avoid) {
     // A substitute is named for what it is not, so nothing says what it is made of.
     if (claimed.length) return [{ kind: 'label', text: `${claimed[0]} ${food.phrase}`, ...(!food.vague && { product: true }) }]
     if (isAvoided(food)) return [{ kind: avoidable ? 'choice' : 'contains', text: food.phrase }]
-    if (food.vague) return [{ kind: 'label', text: whole }]
+    if (food.vague) return [{ kind: 'unknown', text: whole }]
     const doubtful = [...food.tags].some((tag) => { const name = tag.replace('~', ''); return name === 'all' || avoid.near.has(name) || avoid.tags.has(name) })
     // A single plain food, such as tomato, can be in anything that is made.
     if (doubtful || food.made && avoid.words.length) return [{ kind: 'label', text: food.phrase, product: true }]
