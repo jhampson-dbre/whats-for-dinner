@@ -142,24 +142,26 @@ most one and adjacent duplicates are avoided whenever another least-used meal fi
 date. An explicitly planned leftover slot is the only planned duplicate exception and
 does not increment the cooking-selection count.
 
-Weeks vary too, and no dinner that the household has not turned down is left out for good. The household may say how often it
-wants a meal: `howOften: 'weekly'` is about once a week, `'treat'` is once a month or
-less, and leaving it out means it takes turns with the rest. It is only ever set by a
-person, never guessed from a recipe. A weekly dinner rests for 6 days, so it can keep its night. The others rest
-for half as many days as there are eligible familiar dinners, but at least 14 and at
-most 56, and a treat for at least 30. Closeness counts confirmed dinners before or after
-the date, including leftovers. A dinner's wait is that distance divided by its rest.
+Weeks vary too. No dinner that the household has not turned down is left out for good,
+as long as planned leftovers leave a night free that it fits. The household may say how
+often it wants a meal: `howOften: 'weekly'` is about once a week, `'treat'` is once a
+month or less, and leaving it out means it takes turns with the rest. It is only ever
+set by a person, never guessed from a recipe. A weekly dinner rests for 7 days. The
+others rest for half as many days as there are eligible familiar dinners, but at least
+14 and at most 56, and a treat for at least 30. Closeness counts confirmed dinners
+before or after the date, including leftovers except for a weekly dinner, which keeps
+its night. A dinner's wait is that distance divided by its rest.
 
-Cooking nights of one kind (normal, quick, or hands-off) alternate, starting with a
-score night. On score nights a weekly dinner that is due goes first, then the highest
-score among rested dinners. The nights between are turn nights, which go to the rested
-dinner that has waited longest, whatever its score. A dinner never planned has waited
-longest of all, and equal waits go to the newest, so a new recipe is offered ahead of
-liked ones. Weekly dinners do not count as due on turn nights, so they cannot crowd out
-the rest. When a week has only one or two nights of a kind, about half of the weeks
-start with a turn night instead; a weekly dinner that fits only a single such night then
-shares it with the others. When no dinner is rested, the one that has waited longest
-goes first.
+A weekly dinner that has rested claims the next night that it fits, up to half the
+nights of each kind (normal, quick, or hands-off), rounded up. The other nights of a
+kind alternate, starting with a score night, which goes to the highest score among
+rested dinners. The nights between are turn nights, which go to the rested dinner that
+has waited longest, whatever its score. A dinner never planned has waited longest of
+all, and equal waits go to the newest, so a new recipe is offered ahead of liked ones.
+When a week has up to three nights of a kind, about half of the weeks start with a turn
+night instead, and no weekly dinner claims the first of them. So a weekly dinner that
+fits only one night a week shares it with the others. When no dinner is rested, the one
+that has waited longest goes first.
 
 A treat that has not rested, or is already in the week, is left out while two other
 dinners fit, unless only its leftovers can cover a night that needs them. A treat left

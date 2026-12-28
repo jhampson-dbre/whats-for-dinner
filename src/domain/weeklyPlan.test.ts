@@ -178,9 +178,11 @@ describe('weekly plan', () => {
     const state = { ...base, meals: [meal('b'), meal('a'), meal('new-a', { provisional: true }), meal('new-z', { provisional: true })] }
     const preview = plan(buildWeeklyPlan(state, '2026-08-17'))
 
-    expect(preview.optional).toEqual({ mealId: 'new-a', fallbackMealId: 'a' })
+    const offered = preview.optional!.mealId
+    expect(['new-a', 'new-z']).toContain(offered)
+    expect(preview.optional?.fallbackMealId).toBe('a')
     expect(preview.slots.some((slot) => slot.mealId.startsWith('new-'))).toBe(false)
-    expect(plan(buildWeeklyPlan(state, '2026-08-17', 'use')).slots[0].mealId).toBe('new-a')
+    expect(plan(buildWeeklyPlan(state, '2026-08-17', 'use')).slots[0].mealId).toBe(offered)
   })
 
   it('reports the scored first-slot familiar fallback when an unfamiliar meal cannot fit', () => {
@@ -383,6 +385,29 @@ describe('weekly plan', () => {
         expect(planned(cooked).size).toBe(25)
       })
 
+      it.each(['NQQQQQN', 'QNQNQQQ', 'QQQQNNN', 'NNNNNNN'])('keeps a weekly dinner weekly on %s', (nights) => {
+        const [quick, slow] = [named('q', 14), named('s', 12)]
+        const weekly = meal('w', { howOften: 'weekly' })
+        const cooked = pattern(nights, 40, [...quick, ...slow, weekly], [...minutes(quick, 10), ...minutes([...slow, weekly], 50)])
+        expect(cooked.map((slots) => slots.filter((slot) => slot.mealId === 'w').length)).toEqual(Array(40).fill(1))
+        expect(planned(cooked).size).toBe(27)
+      })
+
+      it('leaves room for other dinners with leftovers beside a weekly one', () => {
+        const [quick, slow, batch] = [named('q', 10), named('s', 4), named('b', 3, { plannedLeftoverDinner: true })]
+        const weekly = meal('w', { howOften: 'weekly', plannedLeftoverDinner: true })
+        const cooked = pattern('QQQQNNN', 60, [...quick, ...slow, ...batch, weekly], [...minutes(quick, 10), ...minutes([...slow, ...batch, weekly], 50)])
+        expect(planned(cooked).size).toBe(18)
+        expect(cooked.filter((slots) => slots.some((slot) => slot.mealId === 'w')).length).toBeGreaterThan(24)
+      })
+
+      it('does not use a quick treat when a slower dinner can provide the leftovers the next night', () => {
+        const [quick, slow] = [named('q', 8), named('s', 20)]
+        const [treat, batch] = [meal('steak', { plannedLeftoverDinner: true, howOften: 'treat' }), meal('batch', { plannedLeftoverDinner: true })]
+        const nights = pattern('QNHNNNN', 20, [...quick, ...slow, treat, batch], [...minutes([...quick, treat], 10), ...minutes([...slow, batch], 50)]).flat().flatMap((slot, night) => slot.kind === 'cook' && slot.mealId === 'steak' ? [night] : [])
+        nights.slice(1).forEach((night, index) => expect(night - nights[index]).toBeGreaterThanOrEqual(29))
+      })
+
       it('does not use a treat for leftovers that another dinner can provide', () => {
         const meals = [...named('d', 30), meal('batch', { plannedLeftoverDinner: true }), meal('steak', { plannedLeftoverDinner: true, howOften: 'treat' })]
         const nights = pattern('NNNHNNN', 20, meals, []).flat().flatMap((slot, night) => slot.kind === 'cook' && slot.mealId === 'steak' ? [night] : [])
@@ -392,8 +417,8 @@ describe('weekly plan', () => {
 
     it('offers each unfamiliar meal in time when they are passed over', () => {
       const meals = [...library(20), ...['ua', 'ub', 'uc'].map((id) => meal(id, { provisional: true }))]
-      const offered = [0, 1, 2].map((week) => plan(buildWeeklyPlan({ ...base, meals }, addDays('2026-08-17', week * 7))).optional?.mealId)
-      expect([...offered].sort()).toEqual(['ua', 'ub', 'uc'])
+      const offered = [0, 2, 4, 6, 8, 10].map((week) => plan(buildWeeklyPlan({ ...base, meals }, addDays('2026-08-17', week * 7))).optional?.mealId)
+      expect(new Set(offered)).toEqual(new Set(['ua', 'ub', 'uc']))
     })
 
     it('says a dinner is new only the first time it is in the week', () => {
