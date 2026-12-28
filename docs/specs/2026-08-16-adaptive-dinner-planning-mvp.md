@@ -135,12 +135,53 @@ persisted choice. Outcomes affect ranking, reasons, and confidence, not familiar
 eligibility or fallback eligibility.
 
 For each cooking slot, first restrict selection to eligible meals with the lowest
-current-preview non-leftover cooking count. Score and stable ID break ties only inside
-that pool. With seven or more eligible cooking choices, the first seven cooking
+current-preview non-leftover cooking count. Rest, score, and stable ID decide only
+inside that pool. With seven or more eligible cooking choices, the first seven cooking
 selections are distinct. With two through six choices, cooking counts differ by at
 most one and adjacent duplicates are avoided whenever another least-used meal fits the
 date. An explicitly planned leftover slot is the only planned duplicate exception and
 does not increment the cooking-selection count.
+
+Weeks vary too. No dinner that the household has not turned down is left out for good,
+as long as planned leftovers leave a night free that it fits. The household may say how
+often it wants a meal: `howOften: 'weekly'` is about once a week, `'treat'` is once a
+month or less, and leaving it out means it takes turns with the rest. It is only ever
+set by a person, never guessed from a recipe. A weekly dinner rests for 7 days. The
+others rest for half as many days as there are eligible familiar dinners, but at least
+14 and at most 56, and a treat for at least 30. Closeness counts confirmed dinners
+before or after the date, including leftovers except for a weekly dinner, which keeps
+its night. A dinner's wait is that distance divided by its rest.
+
+A weekly dinner that has rested claims the next night that it fits, up to half the
+nights of each kind (normal, quick, or hands-off), rounded up. The other nights of a
+kind alternate, starting with a score night, which goes to the highest score among
+rested dinners. The nights between are turn nights, which go to the rested dinner that
+has waited longest, whatever its score. A dinner never planned has waited longest of
+all, and equal waits go to the newest, so a new recipe is offered ahead of liked ones.
+About half of the weeks are turn weeks: the first of those nights of each kind is a turn
+night instead, and no weekly dinner claims a night of that kind before it. An
+unfamiliar meal that the household chose, or a dinner placed for its leftovers, uses up
+neither a score night nor a turn. So a weekly dinner that has few nights left, after
+leftovers and the other dinners' turn, may miss some weeks. When no dinner is rested, the
+one that has waited longest goes first.
+
+A treat that has not rested, or is already in the week, is left out while two other
+dinners fit, unless only its leftovers can cover a night that needs them. A treat left
+out this way is not one of the choices counted in the paragraph on cooking counts, so
+another dinner may be cooked twice. A dinner with more rejected than accepted outcomes
+comes after the others, rested or not, so it may not return. A dinner confirmed for the
+night before or after is avoided when another least-used one fits. Remaining ties go to
+the longest wait, then to stable ID. Drafts, takeout, and unfinished dinners in the week
+being planned do not count.
+
+Rest is a preference and adds no points to the score. It never overrides **Use this
+meal** or **Make it work for us**. When a night has nothing that fits, the week is
+planned again with a dinner whose planned leftovers cover that night placed first, then
+with any planned-leftover dinners placed first until it is covered. Either may repeat
+the night before, and the other nights still vary. Only if both fail is the week planned
+by score alone, without rest, turns, or how often a meal is wanted. The unfamiliar meal
+offered is the one confirmed furthest from the week's start. Those never planned, or
+equally far, take turns by week.
 
 Constrained-night fit measures hands-on effort rather than total elapsed cooking time.
 Use the unrounded average of defined `activeEffortMinutes` from corrected outcomes when
@@ -464,7 +505,7 @@ semantics were its only schema-version changes:
 - `household`: diners, hard restrictions, household schedule exceptions, and optional
   always swaps (V4 only).
 - `meals`: active state, provisional attributes, safety-review state, recipe references,
-  adaptations, and linked recovery meals.
+  adaptations, linked recovery meals, and optional `howOften` (V4 only).
 - `recipes`: source metadata, optional meal association, ingredients, method, serving
   data, preparation-specific attributes, and optional swaps of single lines (V4 only).
 - `plans`: confirmed slots, variants, score reasons, leftover dependencies, and repair
@@ -483,8 +524,8 @@ only the discriminator and writes `leftoverServing: true` where derivable. Corre
 preserve the marker.
 
 The hands-off-night correction introduces `AppStateV4`. V1, V2, and V3 remain frozen.
-V4 adds only optional `household.scheduleExceptions[].handsOff: true` and
-`recipes[].handsOffSlowCooker: true`. V3-to-V4 changes only the discriminator; absent
+V4 adds only optional fields: `household.scheduleExceptions[].handsOff: true`,
+`recipes[].handsOffSlowCooker: true`, swaps, and `meals[].howOften`. V3-to-V4 changes only the discriminator; absent
 fields preserve all prior meanings, so existing constrained dates remain quick-cook
 dates and imported recipes remain unmarked. When duplicate exceptions exist for one
 date, effective capacity resolves `handsOff` before `constrained` before normal without

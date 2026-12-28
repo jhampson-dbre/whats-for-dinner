@@ -281,6 +281,14 @@ describe('record API', () => {
     expect(response.status).toBe(status)
   })
 
+  it.each([['weekly', 200], ['treat', 200], ['hourly', 400]])('saves how often a meal is wanted: %s', async (howOften, status) => {
+    mockAffected([{ seq: 1, kind: 'settings', id: 'settings', value: { diners: [], hardRestrictions: [], scheduleExceptions: [] } }])
+    const response = await handler.fetch(new Request('https://dinner.example/api/records', { method: 'POST', headers, body: JSON.stringify({
+      householdId, expectedRevision: 0, idempotencyKey: 'how-often', changes: [{ kind: 'meal', id: 'm1', value: { id: 'm1', name: 'Pasta', active: true, howOften } }],
+    }) }))
+    expect(response.status).toBe(status)
+  })
+
   it('uses a corrected effort outcome for constrained-night confirmation', async () => {
     mockAffected([
       { seq: 1, kind: 'settings', id: 'settings', value: { diners: [], hardRestrictions: [], scheduleExceptions: [{ id: 'night1', date: '2026-09-27', constrained: true }] } },

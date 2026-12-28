@@ -178,9 +178,11 @@ describe('weekly plan', () => {
     const state = { ...base, meals: [meal('b'), meal('a'), meal('new-a', { provisional: true }), meal('new-z', { provisional: true })] }
     const preview = plan(buildWeeklyPlan(state, '2026-08-17'))
 
-    expect(preview.optional).toEqual({ mealId: 'new-a', fallbackMealId: 'a' })
+    const offered = preview.optional!.mealId
+    expect(['new-a', 'new-z']).toContain(offered)
+    expect(preview.optional?.fallbackMealId).toBe('a')
     expect(preview.slots.some((slot) => slot.mealId.startsWith('new-'))).toBe(false)
-    expect(plan(buildWeeklyPlan(state, '2026-08-17', 'use')).slots[0].mealId).toBe('new-a')
+    expect(plan(buildWeeklyPlan(state, '2026-08-17', 'use')).slots[0].mealId).toBe(offered)
   })
 
   it('reports the scored first-slot familiar fallback when an unfamiliar meal cannot fit', () => {
@@ -271,6 +273,307 @@ describe('weekly plan', () => {
     expect(new Set(cookingIds(six)).size).toBe(6)
     expect(cookingIds(six).filter((id) => id === 'a')).toHaveLength(2)
     expect(cookingIds(two)).toEqual(['strong', 'weak', 'strong', 'weak', 'strong', 'weak', 'strong'])
+  })
+
+  describe('across weeks', () => {
+    const addDays = (start: string, days: number) => new Date(Date.parse(`${start}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10)
+    type Outcome = { id: string; mealId: string; acceptance: 'accepted' | 'rejected' }
+    const confirmed = (id: string, start: string, mealIds: Array<string | undefined>, extra = {}) => ({ id, confirmed: true, slots: mealIds.map((mealId, index) => ({ id: `${id}-${index}`, date: addDays(start, index), ...(mealId && { mealId }), ...extra })) })
+    /** Confirms consecutive weeks the way the app does, and returns what each one cooks. */
+    const weeks = (count: number, meals: ReturnType<typeof meal>[], outcomesAfter: (mealIds: string[], week: number) => Outcome[] = () => []) => {
+      const state = { ...base, meals, plans: [] as ReturnType<typeof confirmed>[], outcomes: [] as Outcome[] }
+      return Array.from({ length: count }, (_, week) => {
+        const start = addDays('2026-08-17', week * 7)
+        const ids = plan(buildWeeklyPlan(state, start)).slots.map((slot) => slot.mealId)
+        state.plans.push(confirmed(`week-${week}`, start, ids))
+        state.outcomes.push(...outcomesAfter(ids, week))
+        return ids
+      })
+    }
+    const library = (size: number) => Array.from({ length: size }, (_, index) => meal(`m${String(index).padStart(3, '0')}`))
+    const liked = (mealIds: string[], week: number): Outcome[] => mealIds.map((mealId, index) => ({ id: `o-${week}-${index}`, mealId, acceptance: 'accepted' }))
+
+    it('goes through a large library before repeating a dinner nobody has rated', () => {
+      const cooked = weeks(33, library(240)).flat()
+      expect(new Set(cooked).size).toBe(33 * 7)
+    })
+
+    it('rests liked dinners, then brings some back beside others', () => {
+      const [first, second, third] = weeks(3, library(20), liked)
+      expect(second.filter((id) => first.includes(id))).toEqual([])
+      expect(third.filter((id) => first.includes(id)).length).toBeGreaterThan(0)
+      expect(third.some((id) => !first.includes(id) && !second.includes(id))).toBe(true)
+    })
+
+    it('gets round to every dinner, even when everything it cooks is liked', () => {
+      const cooked = weeks(16, library(60), liked)
+      expect(new Set(cooked.flat()).size).toBe(60)
+      // Nothing waits forever once everything has had a turn, either.
+      const mixed = weeks(40, library(30), (ids, week) => liked(ids, week).filter(({ mealId }) => mealId < 'm015')).slice(20)
+      expect(new Set(mixed.flat()).size).toBe(30)
+    })
+
+    it('offers a newly added dinner in the next week, ahead of liked ones and older untried ones', () => {
+      const meals = library(60)
+      const plans = [confirmed('last', '2026-08-03', meals.slice(0, 7).map(({ id }) => id))]
+      const outcomes = liked(meals.slice(0, 7).map(({ id }) => id), 0)
+      const slots = plan(buildWeeklyPlan({ ...base, meals: [...meals, meal('zz-new')], plans, outcomes } as Parameters<typeof buildWeeklyPlan>[0], '2026-08-24')).slots
+      const added = slots.slice(0, 2).find((slot) => slot.mealId === 'zz-new')
+      expect(added?.reasons).toContain('It has not been planned before, so it gets a turn.')
+    })
+
+    it('plans a weekly dinner every week, on the same night once it settles', () => {
+      const cooked = weeks(14, [meal('tacos', { howOften: 'weekly' }), ...library(40)], liked)
+      expect(cooked.map((ids) => ids.filter((id) => id === 'tacos').length)).toEqual(Array(14).fill(1))
+      expect(new Set(cooked.slice(4).map((ids) => ids.indexOf('tacos'))).size).toBe(1)
+    })
+
+    it('still gives other dinners a turn when many are weekly', () => {
+      const cooked = weeks(20, [...library(7).map((item) => ({ ...item, howOften: 'weekly' as const })), ...['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l'].map((id) => meal(id))], liked)
+      expect(new Set(cooked.flat()).size).toBe(19)
+    })
+
+    it('waits a month before planning a treat again, even in a small library', () => {
+      for (const size of [4, 10, 40]) {
+        const nights = weeks(25, [meal('steak', { howOften: 'treat' }), ...library(size)], liked).flat().flatMap((id, night) => id === 'steak' ? [night] : [])
+        expect(nights.length).toBeGreaterThan(1)
+        nights.slice(1).forEach((night, index) => expect(night - nights[index]).toBeGreaterThanOrEqual(30))
+      }
+    })
+
+    describe('with the same quick, hands-off and takeout nights every week', () => {
+      /** One letter a night: N normal, Q quick, H hands-off, T takeout. */
+      const pattern = (nights: string, count: number, meals: ReturnType<typeof meal>[], recipes: Array<{ id: string; mealId: string; prepMinutes?: number; handsOffSlowCooker?: boolean }>, likes: (id: string) => boolean = () => true, action: 'fallback' | 'use' = 'fallback') => {
+        const state = { ...base, meals, recipes, plans: [] as ReturnType<typeof confirmed>[], outcomes: [] as Outcome[] }
+        return Array.from({ length: count }, (_, week) => {
+          const start = addDays('2026-08-17', week * 7)
+          const on = (kind: string) => [...nights].flatMap((night, day) => night === kind ? [addDays(start, day)] : [])
+          const scheduleExceptions = [...on('Q').map((date) => ({ date, constrained: true })), ...on('H').map((date) => ({ date, handsOff: true }))]
+          const { slots } = plan(buildWeeklyPlan({ ...state, household: { ...base.household, scheduleExceptions } }, start, action, on('T')))
+          state.plans.push(confirmed(`week-${week}`, start, slots.map((slot) => slot.mealId || undefined)))
+          state.outcomes.push(...liked(slots.filter((slot) => slot.kind === 'cook').map((slot) => slot.mealId), week).filter(({ mealId }) => likes(mealId)))
+          return slots
+        })
+      }
+      const named = (prefix: string, size: number, extra = {}) => Array.from({ length: size }, (_, index) => meal(`${prefix}${String(index).padStart(2, '0')}`, extra))
+      const minutes = (meals: ReturnType<typeof meal>[], prepMinutes: number, extra = {}) => meals.map(({ id }) => ({ id: `${id}-r`, mealId: id, prepMinutes, ...extra }))
+      const planned = (cooked: ReturnType<typeof pattern>) => new Set(cooked.flat().map((slot) => slot.mealId).filter(Boolean))
+
+      it('gives slow dinners a turn beside ones that also cover the next night', () => {
+        const [quick, batch, slow] = [named('q', 20), named('b', 3, { plannedLeftoverDinner: true }), named('s', 8)]
+        const cooked = planned(pattern('QQQQQNN', 40, [...quick, ...batch, ...slow], [...minutes(quick, 10), ...minutes([...batch, ...slow], 50)]))
+        expect([...cooked].filter((id) => id.startsWith('s'))).toHaveLength(8)
+      })
+
+      it('gives dinners with leftovers a turn when only the first and last nights are free', () => {
+        const [quick, slow, batch] = [named('q', 20), named('s', 8), named('b', 4, { plannedLeftoverDinner: true })]
+        const cooked = pattern('NQQQQQN', 60, [...quick, ...slow, ...batch], [...minutes(quick, 10), ...minutes([...slow, ...batch], 50)], (id) => !id.startsWith('b')).slice(30)
+        expect([...planned(cooked)].filter((id) => id.startsWith('b'))).toHaveLength(4)
+      })
+
+      it('gives every slow-cooker dinner a turn on the only hands-off night', () => {
+        const [quick, slow] = [named('q', 20), named('s', 8)]
+        const cooked = planned(pattern('QQHQQQQ', 60, [...quick, ...slow], [...minutes(quick, 10), ...minutes(slow, 50, { handsOffSlowCooker: true })], (id) => id < 's04'))
+        expect([...cooked].filter((id) => id.startsWith('s'))).toHaveLength(8)
+      })
+
+      it('shares the only normal night between a weekly dinner and the rest', () => {
+        const [quick, slow] = [named('q', 20), named('s', 4)]
+        const weekly = meal('w', { howOften: 'weekly' })
+        const cooked = pattern('QQQQQQN', 30, [...quick, ...slow, weekly], [...minutes(quick, 10), ...minutes([...slow, weekly], 50)])
+        expect(cooked.filter((slots) => slots[6].mealId === 'w').length).toBeGreaterThanOrEqual(10)
+        expect(planned(cooked).size).toBe(25)
+      })
+
+      it.each(['NQQQQQN', 'QNQNQQQ', 'QQQQNNN', 'NNNNNNN'])('keeps a weekly dinner weekly on %s', (nights) => {
+        const [quick, slow] = [named('q', 14), named('s', 12)]
+        const weekly = meal('w', { howOften: 'weekly' })
+        const cooked = pattern(nights, 40, [...quick, ...slow, weekly], [...minutes(quick, 10), ...minutes([...slow, weekly], 50)])
+        expect(cooked.map((slots) => slots.filter((slot) => slot.mealId === 'w').length)).toEqual(Array(40).fill(1))
+        expect(planned(cooked).size).toBe(27)
+      })
+
+      it.each([
+        ['NNNNNNT', 2, 0], ['NNNNNTT', 1, 1], ['NNNNTTT', 1, 0], ['NNNNTTT', 0, 2], ['NNNNNNN', 2, 1], ['QQQNNNN', 1, 1], ['QQNNNNN', 1, 2], ['NNNHQQQ', 0, 2],
+      ])('leaves nothing out on %s with %i weekly dinners that make leftovers and %i that do not', (nights, withLeftovers, without) => {
+        const [quick, slow, batch] = [named('q', 8), named('s', 6), named('b', 3, { plannedLeftoverDinner: true })]
+        const weekly = [...named('w', withLeftovers, { howOften: 'weekly', plannedLeftoverDinner: true }), ...named('x', without, { howOften: 'weekly' })]
+        const cooked = pattern(nights, 78, [...quick, ...slow, ...batch, ...weekly], [...minutes(quick, 10), ...minutes([...slow, ...batch, ...weekly], 50)], (id) => !id.startsWith('s'))
+        // The second half shows that nothing drops out later either.
+        expect(planned(cooked.slice(39)).size).toBe(17 + weekly.length)
+        for (const { id } of weekly) expect(cooked.filter((slots) => slots.some((slot) => slot.mealId === id)).length).toBeGreaterThanOrEqual(39)
+      })
+
+      it('leaves nothing out when an unfamiliar meal is used every week', () => {
+        const [quick, slow, fresh, weekly] = [named('q', 8), named('s', 4), named('n', 4, { provisional: true }), named('w', 2, { howOften: 'weekly' })]
+        const cooked = planned(pattern('NNNQQQQ', 60, [...quick, ...slow, ...fresh, ...weekly], [...minutes(quick, 10), ...minutes([...slow, ...fresh, ...weekly], 50)], (id) => !id.startsWith('n'), 'use'))
+        expect(cooked.size).toBe(18)
+      })
+
+      it('leaves room for other dinners with leftovers beside a weekly one', () => {
+        const [quick, slow, batch] = [named('q', 10), named('s', 4), named('b', 3, { plannedLeftoverDinner: true })]
+        const weekly = meal('w', { howOften: 'weekly', plannedLeftoverDinner: true })
+        const cooked = pattern('QQQQNNN', 60, [...quick, ...slow, ...batch, weekly], [...minutes(quick, 10), ...minutes([...slow, ...batch, weekly], 50)])
+        expect(planned(cooked).size).toBe(18)
+        expect(cooked.filter((slots) => slots.some((slot) => slot.mealId === 'w')).length).toBeGreaterThan(24)
+      })
+
+      it('does not use a quick treat when a slower dinner can provide the leftovers the next night', () => {
+        const [quick, slow] = [named('q', 8), named('s', 20)]
+        const [treat, batch] = [meal('steak', { plannedLeftoverDinner: true, howOften: 'treat' }), meal('batch', { plannedLeftoverDinner: true })]
+        const nights = pattern('QNHNNNN', 20, [...quick, ...slow, treat, batch], [...minutes([...quick, treat], 10), ...minutes([...slow, batch], 50)]).flat().flatMap((slot, night) => slot.kind === 'cook' && slot.mealId === 'steak' ? [night] : [])
+        nights.slice(1).forEach((night, index) => expect(night - nights[index]).toBeGreaterThanOrEqual(29))
+      })
+
+      it('does not use a treat for leftovers that another dinner can provide', () => {
+        const meals = [...named('d', 30), meal('batch', { plannedLeftoverDinner: true }), meal('steak', { plannedLeftoverDinner: true, howOften: 'treat' })]
+        const nights = pattern('NNNHNNN', 20, meals, []).flat().flatMap((slot, night) => slot.kind === 'cook' && slot.mealId === 'steak' ? [night] : [])
+        nights.slice(1).forEach((night, index) => expect(night - nights[index]).toBeGreaterThanOrEqual(29))
+      })
+    })
+
+    it('offers each unfamiliar meal in time when they are passed over', () => {
+      const meals = [...library(20), ...['ua', 'ub', 'uc'].map((id) => meal(id, { provisional: true }))]
+      const offered = [0, 2, 4, 6, 8, 10].map((week) => plan(buildWeeklyPlan({ ...base, meals }, addDays('2026-08-17', week * 7))).optional?.mealId)
+      expect(new Set(offered)).toEqual(new Set(['ua', 'ub', 'uc']))
+    })
+
+    it('says a dinner is new only the first time it is in the week', () => {
+      const reasons = plan(buildWeeklyPlan({ ...base, meals: library(3) }, '2026-08-17')).slots.map((slot) => slot.reasons.join(' '))
+      expect(reasons.filter((text) => text.includes('Used again') && text.includes('not been planned before'))).toEqual([])
+    })
+
+    it('does not bring the same few liked dinners back every week in a small library', () => {
+      const cooked = weeks(6, library(10), (ids, week) => liked(ids, week).filter(({ mealId }) => ['m005', 'm006'].includes(mealId))).flat()
+      cooked.forEach((id, index) => expect(cooked.slice(index + 1, index + 7)).not.toContain(id))
+    })
+
+    it('repeats only what a small library makes necessary', () => {
+      const [first, second] = weeks(2, library(10), liked)
+      expect(second.slice(0, 3).filter((id) => first.includes(id))).toEqual([])
+      expect(new Set(second).size).toBe(7)
+      expect(second.slice(3).every((id) => first.includes(id))).toBe(true)
+    })
+
+    it('does not bring back a disliked dinner only because it has rested', () => {
+      const meals = library(8)
+      const outcomes = [{ id: 'no', mealId: 'm007', acceptance: 'rejected' as const }]
+      const plans = [confirmed('last', '2026-08-10', meals.slice(0, 7).map(({ id }) => id))]
+      const state = { ...base, meals, outcomes, plans }
+      expect(cookingIds(plan(buildWeeklyPlan(state, '2026-08-17')))).not.toContain('m007')
+    })
+
+    it('starts the week with something other than the night before', () => {
+      const state = { ...base, meals: [meal('strong'), meal('weak')], outcomes: [{ id: 'yes', mealId: 'strong', acceptance: 'accepted' as const }], plans: [confirmed('last', '2026-08-16', ['strong'])] }
+      expect(plan(buildWeeklyPlan(state, '2026-08-17')).slots[0].mealId).toBe('weak')
+    })
+
+    it('counts the nearest confirmed dinner on either side, including leftovers', () => {
+      const first = (plans: unknown[]) => plan(buildWeeklyPlan({ ...base, meals: library(8), plans } as Parameters<typeof buildWeeklyPlan>[0], '2026-08-17')).slots[0].mealId
+      expect(first([confirmed('before', '2026-08-04', ['m000'])])).toBe('m001')
+      expect(first([confirmed('leftovers', '2026-08-15', ['m000'], { leftoverLotIds: ['lot'] })])).toBe('m001')
+      expect(first([confirmed('after', '2026-08-24', ['m000'])])).toBe('m001')
+      expect(first([confirmed('eaten', '2026-08-17', ['m000'], { dinnerReadyAt: '2026-08-17T23:00:00.000Z' })])).toBe('m001')
+    })
+
+    it('ignores drafts, takeout, and an unfinished week being planned again', () => {
+      const first = (plans: unknown[]) => plan(buildWeeklyPlan({ ...base, meals: library(8), plans } as Parameters<typeof buildWeeklyPlan>[0], '2026-08-17')).slots[0].mealId
+      expect(first([{ ...confirmed('draft', '2026-08-10', ['m000']), confirmed: undefined }])).toBe('m000')
+      expect(first([confirmed('takeout', '2026-08-10', [undefined])])).toBe('m000')
+      expect(first([confirmed('same', '2026-08-17', ['m000'])])).toBe('m000')
+    })
+
+    it('still covers a hands-off night with leftovers from a dinner that has not rested', () => {
+      const state = { ...base, household: { ...base.household, scheduleExceptions: [{ date: '2026-08-20', handsOff: true }] }, meals: [meal('chili', { plannedLeftoverDinner: true }), ...library(9)], plans: [confirmed('last', '2026-08-10', ['chili'])] }
+      expect(plan(buildWeeklyPlan(state, '2026-08-17')).slots[3]).toMatchObject({ kind: 'leftover', mealId: 'chili' })
+    })
+
+    it('varies the other nights when every week needs leftovers for a hands-off night', () => {
+      const meals = [meal('chili', { plannedLeftoverDinner: true }), ...library(60)]
+      const plans: ReturnType<typeof confirmed>[] = []
+      const others: string[] = []
+      for (let week = 0; week < 6; week++) {
+        const start = addDays('2026-08-17', week * 7)
+        const { slots } = plan(buildWeeklyPlan({ ...base, meals, plans, household: { ...base.household, scheduleExceptions: [{ date: addDays(start, 3), handsOff: true }] } } as Parameters<typeof buildWeeklyPlan>[0], start))
+        expect(slots[3]).toMatchObject({ kind: 'leftover', mealId: 'chili' })
+        const rest = slots.filter((slot) => slot.mealId !== 'chili')
+        expect(rest.flatMap((slot) => slot.reasons).join(' ')).not.toContain('sooner than usual')
+        others.push(...rest.map((slot) => slot.mealId))
+        plans.push(confirmed(`week-${week}`, start, slots.map((slot) => slot.mealId)))
+      }
+      expect(new Set(others).size).toBe(30)
+    })
+
+    it('varies the other nights when a quick night and a hands-off night both need leftovers', () => {
+      const meals = [meal('chili', { plannedLeftoverDinner: true }), meal('stew', { plannedLeftoverDinner: true }), ...library(40)]
+      const plans: ReturnType<typeof confirmed>[] = []
+      const others: string[] = []
+      for (let week = 0; week < 4; week++) {
+        const start = addDays('2026-08-17', week * 7)
+        const { slots } = plan(buildWeeklyPlan({ ...base, meals, plans, household: { ...base.household, scheduleExceptions: [{ date: addDays(start, 2), constrained: true }, { date: addDays(start, 4), handsOff: true }] } } as Parameters<typeof buildWeeklyPlan>[0], start))
+        others.push(...slots.map((slot) => slot.mealId).filter((id) => id.startsWith('m')))
+        plans.push(confirmed(`week-${week}`, start, slots.map((slot) => slot.mealId)))
+      }
+      expect(new Set(others).size).toBe(12)
+    })
+
+    it('saves the only leftovers for a quick night when a slow cooker covers the hands-off night', () => {
+      const slow = ['slow1', 'slow2', 'slow3']
+      const meals = [meal('chili', { plannedLeftoverDinner: true }), ...slow.map((id) => meal(id)), ...library(20)]
+      const plans = [confirmed('before', '2026-08-10', ['chili'])]
+      const others: string[] = []
+      for (let week = 0; week < 3; week++) {
+        const start = addDays('2026-08-17', week * 7)
+        const { slots } = plan(buildWeeklyPlan({ ...base, meals, plans, recipes: slow.map((id) => ({ id: `${id}-r`, mealId: id, handsOffSlowCooker: true })), household: { ...base.household, scheduleExceptions: [{ date: addDays(start, 2), handsOff: true }, { date: addDays(start, 5), constrained: true }] } } as Parameters<typeof buildWeeklyPlan>[0], start))
+        expect(slots[5]).toMatchObject({ kind: 'leftover', mealId: 'chili' })
+        others.push(...slots.map((slot) => slot.mealId).filter((id) => id !== 'chili'))
+        plans.push(confirmed(`week-${week}`, start, slots.map((slot) => slot.mealId)))
+      }
+      expect(new Set(others).size).toBe(15)
+    })
+
+    it('names the fallback that taking no action would plan', () => {
+      const state = { ...base, household: { ...base.household, scheduleExceptions: [{ date: '2026-08-19', handsOff: true }, { date: '2026-08-23', handsOff: true }] }, meals: [meal('m0', { plannedLeftoverDinner: true }), meal('m1'), meal('m2', { provisional: true })] }
+      for (const plans of [[], [confirmed('last', '2026-08-10', ['m0'])], [confirmed('last', '2026-08-10', ['m1'])]]) {
+        const used = plan(buildWeeklyPlan({ ...state, plans } as Parameters<typeof buildWeeklyPlan>[0], '2026-08-17', 'use'))
+        const noAction = plan(buildWeeklyPlan({ ...state, plans } as Parameters<typeof buildWeeklyPlan>[0], '2026-08-17'))
+        expect(used.optional?.fallbackMealId).toBe(noAction.slots[0].mealId)
+      }
+    })
+
+    it('does not repeat last night to avoid the next confirmed night', () => {
+      const state = { ...base, meals: [meal('strong'), meal('weak')], plans: [confirmed('last', '2026-08-16', ['strong']), confirmed('next', '2026-08-24', ['weak'])] }
+      const ids = plan(buildWeeklyPlan(state, '2026-08-17')).slots.map((slot) => slot.mealId)
+      expect(ids.every((id, index) => id !== ids[index + 1])).toBe(true)
+    })
+
+    it('keeps the chosen unfamiliar meal and its fallback whatever was planned the night before', () => {
+      const meals = [meal('f'), meal('g'), meal('new', { provisional: true })]
+      const only = { ...base, household: { ...base.household, scheduleExceptions: [{ date: '2026-08-17', handsOff: true }] }, meals, recipes: ['f', 'new'].map((id) => ({ id: `${id}-r`, mealId: id, handsOffSlowCooker: true })), plans: [confirmed('last', '2026-08-16', ['f'])] }
+      expect(plan(buildWeeklyPlan(only, '2026-08-17', 'use'))).toMatchObject({ optional: { mealId: 'new', fallbackMealId: 'f' }, slots: expect.arrayContaining([expect.objectContaining({ date: '2026-08-17', mealId: 'new' })]) })
+      const again = { ...base, meals, plans: [confirmed('last', '2026-08-16', ['new'])] }
+      const { slots } = plan(buildWeeklyPlan(again, '2026-08-17', 'use'))
+      expect(slots[0].mealId).toBe('new')
+      expect(slots[0].reasons.join(' ')).not.toContain('sooner than usual')
+    })
+
+    it('ends the week with something other than the next confirmed night', () => {
+      const state = { ...base, meals: [meal('a'), meal('b'), meal('c')], plans: [confirmed('next', '2026-08-24', ['a'])] }
+      expect(plan(buildWeeklyPlan(state, '2026-08-17')).slots[6].mealId).not.toBe('a')
+    })
+
+    it('offers a different unfamiliar meal after one was just planned', () => {
+      const state = { ...base, meals: [meal('a'), meal('b'), meal('new-a', { provisional: true }), meal('new-b', { provisional: true })], plans: [confirmed('last', '2026-08-10', ['new-a'])] }
+      expect(plan(buildWeeklyPlan(state, '2026-08-17')).optional?.mealId).toBe('new-b')
+    })
+
+    it('never leaves a night empty to avoid a repeat, and says why it repeats', () => {
+      const state = { ...base, household: { ...base.household, scheduleExceptions: [{ date: '2026-08-17', handsOff: true }] }, meals: library(9), recipes: [{ id: 'slow', mealId: 'm000', handsOffSlowCooker: true }], plans: [confirmed('last', '2026-08-10', ['m000'])] }
+      const { slots } = plan(buildWeeklyPlan(state, '2026-08-17'))
+      expect(slots[0].mealId).toBe('m000')
+      expect(slots[0].reasons).toContain('Comes back sooner than usual, because nothing better suited was available.')
+      expect(slots[1].reasons).not.toContain('Comes back sooner than usual, because nothing better suited was available.')
+    })
   })
 
   it('avoids adjacent cooking duplicates while allowing explicit leftover duplicates', () => {

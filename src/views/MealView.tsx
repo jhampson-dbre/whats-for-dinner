@@ -4,7 +4,7 @@ import { scaledIngredientLine } from '../domain/grocery'
 import { mealCompatible, mealRecipes, plannedDinners, recipeFields, type FieldProblems, type Meal, type Recipe, type RecipeFields, type EditTarget, type FormStart } from '../domain/upkeep'
 import { nameToSwap, recipeSwaps, shownLine, usedLines, type LineSwap, type RecipeSwap } from '../domain/swaps'
 import type { AppStateV4 } from '../state/schema'
-import { restrictionsText } from './dinners'
+import { howOftenNames, restrictionsText } from './dinners'
 import { IngredientText, LineForm, SwapForm, type SwapDraft } from './Swaps'
 import { useCanEdit } from '../ui/canEdit'
 import { fullDate } from '../ui/dates'
@@ -61,7 +61,7 @@ function Editor({ meal, recipe, onSave, onLost, onSaved, onCancel }: { meal?: Me
   }
   const problem = (key: keyof RecipeFields) => stopped?.problems?.[key]
   const invalid = (key: keyof RecipeFields) => problem(key) ? { 'aria-invalid': true, 'aria-describedby': `problem-${key}` } : {}
-  const field = (key: Exclude<keyof RecipeFields, 'slowCooker' | 'leftovers'>, label: string, control: 'line' | 'minutes' | 'list' = 'line') => {
+  const field = (key: Exclude<keyof RecipeFields, 'slowCooker' | 'leftovers' | 'howOften'>, label: string, control: 'line' | 'minutes' | 'list' = 'line') => {
     const props = { id: `field-${key}`, value: fields[key], onChange: (event: { target: { value: string } }) => setFields({ ...fields, [key]: event.target.value }), ...invalid(key) }
     return <div><label htmlFor={props.id}>{label}</label>
       {control === 'list' ? <textarea rows={8} {...props} /> : <input maxLength={key === 'name' ? 160 : 1024} inputMode={control === 'minutes' ? 'numeric' : undefined} placeholder={control === 'minutes' || key === 'makes' ? 'Unknown' : undefined} {...props} />}
@@ -73,6 +73,7 @@ function Editor({ meal, recipe, onSave, onLost, onSaved, onCancel }: { meal?: Me
     <div className="form-fields" inert={saving}>
     {target.mealId && field('name', 'Meal name')}
     {target.recipeId && field('title', 'Recipe title')}
+    {target.mealId && <div><label htmlFor="field-howOften">How often</label><select id="field-howOften" value={fields.howOften} onChange={(event) => setFields({ ...fields, howOften: event.target.value as RecipeFields['howOften'] })}>{(Object.keys(howOftenNames) as RecipeFields['howOften'][]).map((key) => <option key={key} value={key}>{howOftenNames[key]}</option>)}</select></div>}
     <div className="number-fields">{field('prep', 'Hands-on minutes', 'minutes')}{field('cook', 'Cooking minutes', 'minutes')}{field('makes', 'Makes')}</div>
     {field('ingredients', 'Ingredients, one per line', 'list')}
     <p className="small muted">Changing ingredients means checking compatibility again. Recorded dinners keep their results, but show the recipe as it is now.{recipe?.leftoverQuantityMultiplier && ` Enter the amounts for one batch. Shopping makes them ${recipe.leftoverQuantityMultiplier}×.`}</p>
@@ -121,6 +122,8 @@ function MealSelect({ label, action, meals, placeholder, onChoose }: { label: st
     <button disabled={!mealId}>{action}</button>
   </form>
 }
+
+const howOftenNotes: Record<RecipeFields['howOften'], string> = { '': 'Takes turns with your other dinners.', weekly: 'Planned about once a week.', treat: 'A treat, planned once a month or less.' }
 
 const minutesText = (value?: number) => value === undefined ? 'Unknown' : `${Math.round(value)} min`
 
@@ -227,6 +230,7 @@ export function MealView({ state, meal, recipeId, actions }: { state: AppStateV4
       <aside aria-label="Planning">
         <section className="surface">
           <h2>How it is planned</h2>
+          <p className="small">{howOftenNotes[meal.howOften ?? '']}</p>
           <p className="small">{recipe?.handsOffSlowCooker ? 'Fits hands-off nights, because you can start this slow cooker ahead.' : 'Someone needs to cook it at dinner time.'}</p>
           <p className="small">{meal.plannedLeftoverDinner ? 'Makes one extra dinner to plan as leftovers.' : 'No extra dinner is planned from it.'}</p>
           {dinners.length > 0 && <><h3>Planned dinners</h3>
