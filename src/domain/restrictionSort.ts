@@ -99,16 +99,19 @@ function readRecipe(recipe: Recipe, avoid: Avoid, state: AppStateV4): Reason[] {
   const own = new Map(swaps.flatMap((swap) => swap.use === undefined ? [] : [[swap.use, swap] as const]))
   const listed = lines.filter((line) => !isHeading(line)).map((line) => { const swap = own.get(line); return swap ? { reasons: [swapReason(`uses ${line}`, swapChecked(state, swap))], foods: [] } : readLine(line, avoid, state) })
   /** What this household no longer puts in, though the method may still name it. */
-  /** Always swaps for something this recipe has its own version of. */
-  const notHere = new Set((state.household.swaps ?? []).filter((swap) => swaps.some(({ was }) => swapLine([swap], was).used.length)).map((swap) => `uses ${swap.use}`))
+  /** Outside the list, a name that this recipe has its own version of means that, and not an always swap. */
+  const elsewhere = { ...state, household: { ...state.household, swaps: (state.household.swaps ?? []).flatMap((swap) => {
+    const from = swap.from.split(',').filter((name) => !swaps.some(({ was }) => swapLine([{ ...swap, from: name }], was).used.length)).join(',')
+    return from.trim() ? [{ ...swap, from }] : []
+  }) } }
   const always = (state.household.swaps ?? []).filter((swap) => lines.some((line) => !isHeading(line) && !own.has(line) && swapLine([swap], line).used.length))
   const replaced = new Set([...swaps.map((swap) => swap.was), ...always.flatMap((swap) => swap.from.split(','))].flatMap((text) => readFoods(wordsOf(text)).flatMap((part) => 'food' in part ? [part.food.phrase] : [])))
   if (!listed.length) return [{ kind: 'no-ingredients', text: recipe.title }]
   const foods = listed.flatMap((line) => line.foods)
   // Outside the list, only named foods count, and a product that the list already names more exactly does not.
-  const mentions = (kind: 'name' | 'heading' | 'method', text: string) => readLine(text, avoid, state).reasons.flatMap((reason): Reason[] => {
+  const mentions = (kind: 'name' | 'heading' | 'method', text: string) => readLine(text, avoid, elsewhere).reasons.flatMap((reason): Reason[] => {
     if (replaced.has(reason.text) || reason.kind === 'swap') return []
-    if (reason.kind === 'swap-check') return notHere.has(reason.text) ? [] : [reason]
+    if (reason.kind === 'swap-check') return [reason]
     if (reason.kind === 'unknown' || kind === 'method' && verbs.has(reason.text)) return []
     if (reason.kind !== 'label' && reason.kind !== 'packaged') return [{ kind, text: reason.text }]
     return (reason.product || reason.kind === 'packaged') && !foods.some((food) => food.endsWith(` ${reason.text}`)) ? [reason] : []

@@ -107,6 +107,9 @@ describe('putting an unsaved change onto the household’s version', () => {
     // Shopping while someone else adds a swap: what was bought is not taken for the new product, whoever saved first.
     const buy: Change = (state) => { state.plans = setAvailability(state, 'plan', shoppingList(state, 'plan').rows[0].id, 'available').plans }
     for (const result of [saved(buy, start), saved(start, buy)]) expect(shoppingList(result.next, 'plan').rows[0].status).toBe('open')
+    const rename: Change = (state) => { state.meals[2].name = 'New soup' }
+    const swapThenBuy: Change = (state) => { start(state); buy(state) }
+    for (const result of [saved(swapThenBuy, rename), saved(rename, swapThenBuy)]) expect(shoppingList(result.next, 'plan').rows[0].status).toBe('checked')
     expect(shoppingList(saved(buy, add('flour')).next, 'plan').rows[0].status).toBe('checked')
     const { base, draft, current } = both(add('milk'), () => {})
     expect(changeRows(base, draft, current)).toContainEqual(expect.objectContaining({ field: 'Always swap', mine: 'our milk, for milk' }))

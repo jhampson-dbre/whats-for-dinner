@@ -213,6 +213,10 @@ describe('sorting with swaps', () => {
     const checked = swapInRecipe(state, 'Soup-r', '1 cup heavy cream', { use: '1 cup soy cream', checkedFor: ['Dairy'] })
     if (typeof without === 'string') throw new Error(without)
     expect(group(saveSwap(without, cream)).group).toBe('likely')
+    // Another name of that always swap is still about something nobody checked.
+    const milky = structuredClone(without)
+    milky.recipes[0].instructions = ['Pour in the heavy cream.', 'Stir in the milk.']
+    expect(group(saveSwap(milky, swap('cream, heavy cream, milk', 'oat drink'))).group).toBe('unsure')
     expect([without, unchecked, checked].map((next) => typeof next === 'string' ? next : group(next).group)).toEqual(['likely', 'unsure', 'likely'])
   })
 })

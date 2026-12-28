@@ -21,6 +21,8 @@ function GroceryRow({ state, plan, row, actions }: { state: AppStateV4; plan: Pl
   const checked = row.status === 'checked'
   const partly = row.status === 'partly-checked' || row.status === 'rest-unavailable'
   const have = row.lines.filter((line) => line.checked)
+  /** What went into a dinner that is over is not there any more. */
+  const left = have.filter((line) => { const slot = plan.slots.find((item) => item.id === line.slotId); return !slot?.dinnerReadyAt && !slot?.cookingStartedAt })
   const dinner = (slotId: string) => { const slot = plan.slots.find((item) => item.id === slotId)!; return `${dinnerName(state, slot)}, ${shortWeekday(slot.date)}` }
   const needing = plan.slots.filter((slot) => row.lines.some((line) => line.slotId === slot.id))
   const shown = (label: string) => shownGrocery(state, needing, label)
@@ -31,7 +33,7 @@ function GroceryRow({ state, plan, row, actions }: { state: AppStateV4; plan: Pl
       <span>
         <span className="item-name">{label}</span>{avoid.length > 0 && <> <span className="badge warning">Not {avoid.join(' or ')}</span></>}{isUnavailable(row) && <> <span className="badge warning">{partly ? 'Rest unavailable' : 'Unavailable'}</span></>}
         {was && <small>Instead of {was}</small>}
-        {partly && <small>Partly checked. You have {have.map((line) => shown(line.label).text).join(', ')}.</small>}
+        {partly && <small>Partly checked.{left.length > 0 && ` You have ${left.map((line) => shown(line.label).text).join(', ')}.`}</small>}
         {row.adjustByHand && <small>Adjust this amount by hand for the larger batch.</small>}
         {!canEdit && row.marked && <small>Marked unavailable, so a grown-up has to change this one.</small>}
         <small>For {row.lines.map((line) => row.lines.length > 1 ? `${dinner(line.slotId)} (${shown(line.label).text})` : dinner(line.slotId)).join('; ')}</small>

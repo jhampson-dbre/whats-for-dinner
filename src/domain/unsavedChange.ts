@@ -212,7 +212,7 @@ export function reapplyChange(base: AppStateV4, unsaved: AppStateV4, current: Ap
       outcomes: mergeList(base.outcomes, draft.outcomes, current.outcomes, mergeFields),
     }
     // Either of them may have bought something under a name that the other has changed.
-    const merged = [draft, current].reduce((state, seen) => sameValue(seen.household.swaps, state.household.swaps) ? state : reopenShopping(seen, state, today), together)
+    const merged = [draft, current].every((seen) => sameValue(seen.household.swaps, together.household.swaps)) ? together : reopenShopping([draft, current], together, today)
     checkDiners(current, merged)
     checkNames(draft, base, merged)
     let rechecks = 0

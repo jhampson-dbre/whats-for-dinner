@@ -136,11 +136,17 @@ export function swapProblem(state: AppStateV4, swap: Swap): string | undefined {
 
 /**
  * Unchecks what the list now names another product for. What was bought, or could not be found, was the one before.
- * Dinners that are over, and food that went into them, keep how they stood.
+ * Dinners that are over, and food that went into them, keep how they stood. With several earlier versions, a mark
+ * stays if one that holds it already names the same product.
  */
-export function reopenShopping(before: AppStateV4, after: AppStateV4, today: string): AppStateV4 {
+export function reopenShopping(before: AppStateV4[], after: AppStateV4, today: string): AppStateV4 {
   const isOver = (slot: AppStateV4['plans'][number]['slots'][number]) => Boolean(slot.dinnerReadyAt || slot.cookingStartedAt) || slot.date < today
-  return { ...after, plans: after.plans.map((plan) => plan.confirmed && plan.shopping ? uncheckItems(after, plan, isOver, (label, slots) => shownGrocery(before, slots, label).text !== shownGrocery(after, slots, label).text) : plan) }
+  return { ...after, plans: after.plans.map((plan) => plan.confirmed && plan.shopping ? uncheckItems(after, plan, isOver, ({ id, label, availability }, slots) => {
+    const now = shownGrocery(after, slots, label).text
+    const renamed = (state: AppStateV4) => shownGrocery(state, slots, label).text !== now
+    const holders = before.filter((state) => state.plans.find((item) => item.id === plan.id)?.shopping?.items.some((item) => item.id === id && item.availability === availability))
+    return holders.length ? holders.every(renamed) : before.some(renamed)
+  }) : plan) }
 }
 
 /** Saves the household's swaps. A meal that is now made with something else has to be checked again. */
@@ -149,7 +155,7 @@ function withSwaps(state: AppStateV4, swaps: Swap[], today: string): AppStateV4 
   if (!swaps.length) delete (household as { swaps?: Swap[] }).swaps
   const next = { ...state, household }
   const made = (from: AppStateV4, recipes: Recipe[]) => JSON.stringify(recipes.map((recipe) => usedLines(from, recipe)))
-  return reopenShopping(state, { ...next, meals: state.meals.map((meal) => {
+  return reopenShopping([state], { ...next, meals: state.meals.map((meal) => {
     const recipes = mealRecipes(state, meal)
     return made(state, recipes) !== made(next, recipes) || lostCheck(state, next, recipes) ? recheck(meal) : meal
   }) }, today)
