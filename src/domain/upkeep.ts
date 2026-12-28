@@ -194,7 +194,12 @@ export function editRecipe(state: AppStateV4, target: EditTarget, { base: first,
     if (changed.has('prep')) put('prepMinutes', prep)
     if (changed.has('cook')) put('cookMinutes', cook)
     if (changed.has('makes')) { put('yield', fields.makes.trim() || undefined); delete next.servings }
-    if (changed.has('ingredients')) put('ingredients', ingredients.length ? ingredients : undefined)
+    if (changed.has('ingredients')) {
+      put('ingredients', ingredients.length ? ingredients : undefined)
+      // A swap is about a line. It goes when that line does, or when what was left out is back.
+      const swaps = before.swaps?.filter(({ was, use }) => use === undefined ? !ingredients.includes(was) : ingredients.includes(use))
+      put('swaps', swaps?.length ? swaps : undefined)
+    }
     if (changed.has('method')) put('instructions', method.length ? method : undefined)
     if (changed.has('slowCooker')) put('handsOffSlowCooker', fields.slowCooker || undefined)
     return next
