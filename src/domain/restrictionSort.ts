@@ -1,5 +1,6 @@
 import type { AppStateV4 } from '../state/schema'
 import { readFoods, wordsOf, type Food } from './foods'
+import { idle, plainName } from './ingredientName'
 import { recipeSwaps, restrictionLabels, swapChecked, swapLine } from './swaps'
 import { mealRecipes, type Meal, type Recipe } from './upkeep'
 
@@ -85,13 +86,18 @@ export function restrictionMarks(labels: string[]): (text: string) => string {
 
 /**
  * Whether two foods could differ in something that matters to the restrictions without this being able to tell: one is
- * called something that this does not know and the other is not, or it does not know what a restriction is about.
+ * called something that this does not know, or passes over elsewhere, and the other is not. Where it does not know what
+ * a restriction is about, any other word counts. Two names for one thing never do.
  */
 export function restrictionDoubts(labels: string[]): (one: string, other: string) => boolean {
   if (!labels.length) return () => false
-  const { unclear } = avoidOf(labels)
-  const named = (text: string, unknown: boolean) => [...new Set(readFoods(claimsIn(text).words).flatMap((part) => 'food' in part ? !unknown || part.food.vague ? [part.food.phrase] : [] : unknown ? [part.word] : []))].sort().join()
-  return (one, other) => named(one, true) !== named(other, true) || unclear.length > 0 && named(one, false) !== named(other, false)
+  const every = avoidOf(labels).unclear.length > 0
+  const said = (name: string) => {
+    const words = every ? wordsOf(plainName(name)) : claimsIn(plainName(name)).words
+    const known = every ? [] : readFoods(words).flatMap((part) => 'food' in part && !part.food.vague ? words.slice(part.at, part.at + part.words).map((_, offset) => part.at + offset) : [])
+    return [...new Set(words.filter((word, at) => !known.includes(at) && (every || !idle.has(word))))].sort().join()
+  }
+  return (one, other) => said(one) !== said(other)
 }
 
 function readLine(said: string, avoid: Avoid, state: AppStateV4) {

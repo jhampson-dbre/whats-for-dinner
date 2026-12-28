@@ -69,7 +69,7 @@ describe('amounts', () => {
     [['2 (15 oz) cans corn', '1 (15 oz) can corn'], '3 cans (15 oz)'], [['1 bunch parsley', '1 bunch parsley'], '2 bunches'], [['1 box pasta', '1 box pasta'], '2 boxes'], [['a pinch of salt', '1 dash salt', '1 dash salt'], '1 pinch + 2 dashes'], [['2-inch piece ginger'], '2 inches'], [['1 dozen eggs', '1 dozen eggs'], '2 dozen'],
     [['1 cup cooked rice', '1 cup rice', '2 cups rice, cooked'], '3 cups (cooked) + 1 cup'],
     [['1 onion, plus 1 more for garnish'], '1, plus some more'], [['1 cup flour, 1/2 cup for dusting', '2 cups flour'], '3 cups, plus some more'], [['1 3 lb chuck roast', '2 lb chuck roast'], '1 (3 lb) + 2 lb'], [['2 cans (28 oz each) tomatoes', '1 (15 oz) can tomatoes'], '2 cans (28 oz) + 1 can (15 oz)'],
-    [['8 oz milk', '1 lb milk'], '8 oz + 1 lb'], [['8 fl oz milk', '4 fluid ounces milk'], '12 fl oz'], [['1 lb beef', '8 fl oz beef'], '1 lb + 8 fl oz'],
+    [['2 400g cans tomatoes', '1 400g can tomatoes'], '3 cans (400 g)'], [['8 oz milk', '1 lb milk'], '8 oz + 1 lb'], [['8 fl oz milk', '4 fluid ounces milk'], '12 fl oz'], [['1 lb beef', '8 fl oz beef'], '1 lb + 8 fl oz'],
     [['1 tsp salt', 'salt to taste'], '1 tsp, plus some more'], [['salt', 'salt to taste'], ''],
   ])('adds %j as %s', (lines, expected) => expect(text(...lines)).toBe(expected))
 })
@@ -109,8 +109,8 @@ describe('names the household put together', () => {
     state.household.groceryNames = [{ id: 'old', name: 'butter', as: 'vegan butter' }]
     state.household.hardRestrictions = [{ id: 'd', label: 'Dairy' }]
     expect(list(state)).toHaveLength(3)
-    const next = combine(state, 'Butter', 'Salted butter')
-    expect(next.household.groceryNames).toEqual([{ id: 'old', name: 'butter', as: 'salted butter' }])
+    const next = combineItems(state, find(state, 'Butter'), find(state, 'Salted butter'), 'new', ['Dairy'])
+    expect(next.household.groceryNames).toEqual([{ id: 'old', name: 'butter', as: 'salted butter', checkedFor: ['Dairy'] }])
     expect(list(next)).toEqual(['Salted butter: 2 cups', 'Vegan butter: 1 cup'])
   })
 
@@ -172,7 +172,7 @@ describe('restrictions', () => {
     expect(list(again)[0]).toBe('Butter: 4 tbsp')
     // Nothing is asked without a restriction, or about foods and names this knows.
     expect(combineDoubts(butter, spread, plain)).toEqual([])
-    expect(combineDoubts(state, { product: 'red onion' }, { product: 'onion' })).toEqual([])
+    expect(combineDoubts(state, { product: 'yellow onion' }, { product: 'onion' })).toEqual([])
     expect(list(restricted(week(['4 scallions'], ['1 bunch green onions']), 'Sesame'))).toHaveLength(1)
     expect(combineDoubts(restricted(butter, 'Whatever upsets Sam'), { product: 'pear' }, { product: 'apple' })).toEqual(['pear'])
   })
@@ -194,6 +194,41 @@ describe('restrictions', () => {
     const [from, into] = groups(state)
     expect(combineProblem(state, from, into)).toBeUndefined()
     expect(combineDoubts(state, from, into)).toHaveLength(1)
+  })
+
+  it.each([
+    ['Low sodium', 'chicken broth', 'low sodium chicken broth'], ['Low sodium', 'salted butter', 'unsalted butter'], ['Sugar', 'applesauce', 'unsweetened applesauce'], ['Sulfites', 'apricots', 'dried apricots'], ['Histamine', 'salmon', 'smoked salmon'], ['Whole grains', 'pasta', 'whole grain pasta'],
+    ['Egg', 'Just mayo', 'mayonnaise'], ['Egg', 'Just egg', 'eggs'],
+  ])('with %s, asks whether %s is %s, and sets an earlier match aside until then', (label, one, other) => {
+    const free = week([`1 cup ${one}`], [`1 cup ${other}`])
+    const [from, into] = groups(free)
+    expect(combineDoubts(free, from, into)).toEqual([])
+    const taught = combineItems(free, from, into, 'x')
+    expect(groups(taught)).toHaveLength(1)
+    const state = restricted(taught, label)
+    expect(groups(state)).toHaveLength(2)
+    expect(unusedNames(state)).toHaveLength(1)
+    const [again, target] = groups(state)
+    expect(combineProblem(state, again, target)).toBeUndefined()
+    expect(combineDoubts(state, again, target)).toHaveLength(1)
+    expect(groups(combineItems(state, again, target, 'x', [label]))).toHaveLength(1)
+  })
+
+  it('does not ask about names and preparations that it puts together by itself', () => {
+    for (const label of ['Low sodium', 'Sesame']) {
+      const state = restricted(butter, label)
+      for (const [one, other] of [['yellow onion', 'onion'], ['scallion', 'green onion'], ['mayo', 'mayonnaise'], ['onions', 'onion']]) expect(combineDoubts(state, { product: one }, { product: other })).toEqual([])
+    }
+  })
+
+  it('asks whether raw milk is milk where it cannot tell what a restriction is about', () => {
+    const state = restricted(week(['1 cup raw milk'], ['1 cup milk']), 'Pregnancy')
+    const [from, into] = groups(state)
+    expect(combineDoubts(state, from, into)).toHaveLength(1)
+  })
+
+  it('hears a brand in capitals on the list too', () => {
+    expect(groups(week(['1 cup chocolate chips'], ['1 cup chocolate chips (I use Simply Organic)']))).toHaveLength(2)
   })
 
   it('keeps a brand in a note, and a claim, apart from the plain food', () => {

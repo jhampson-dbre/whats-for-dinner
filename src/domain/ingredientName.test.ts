@@ -37,7 +37,7 @@ describe('what an ingredient line asks to buy', () => {
 
   it.each([
     ['2 tbsp butter', ['2 tbsp vegan butter', '1 cup butter substitute', '1 cup butter (dairy free)', '1 cup butter, or margarine', '1 cup butter (or vegan butter)', '1 cup peanut butter', '1 cup butter, plus 2 tbsp olive oil', '2 tbsp apple butter']],
-    ['1 cup milk', ['1 cup non-dairy milk', '1 cup milk, non-dairy', '1 cup lactose-free milk', '1 cup oat milk', '1 cup milk (such as almond milk)', '1 cup milk (I use oat milk)', '1 cup milk of choice', '1 cup 2% milk', '1 cup skim milk', '1 cup coconut milk', '1 cup milk chocolate']],
+    ['1 cup milk', ['1 cup raw milk', '1 cup non-dairy milk', '1 cup milk, non-dairy', '1 cup lactose-free milk', '1 cup oat milk', '1 cup milk (such as almond milk)', '1 cup milk (I use oat milk)', '1 cup milk of choice', '1 cup 2% milk', '1 cup skim milk', '1 cup coconut milk', '1 cup milk chocolate']],
     ['1 cup cheese', ['1 cup cheese (such as cashew cheese)', '1 cup cheese from cashews', '1 cup vegan cheese', '1 cup cream cheese']],
     ['2 tbsp olive oil', ['2 tbsp olive oil or avocado oil', '2 tbsp avocado oil or olive oil', '2 tbsp oil', '2 tbsp sesame oil']],
     ['1 cup corn', ['1 can corn', '1 cup frozen corn', '1 cup fresh or frozen corn', '1 cup corn chips']],
@@ -74,6 +74,14 @@ describe('what an ingredient line asks to buy', () => {
     for (const other of others) expect(product(other), other).not.toBe(product(line))
   })
 
+  it.each(['(see note: Enjoy Life)', '(note: I use Schar)', '(for example Schar)', '(for Sam use Schar)', '(as in Enjoy Life)', '(as in Sterling)', ', or more Enjoy Life', '(at least 60% Enjoy Life brand)', '(see note about potato starch)', '(see Schar)', '(about 2 slices of Schar)', 'for Sam use Schar', '(for Sam use potato starch)', '(such as Simple Truth)', '(I use Simply Organic)'])('keeps bread crumbs %s apart from any bread crumbs', (note) => {
+    expect(product(`1 cup bread crumbs ${note}`)).not.toBe(product('1 cup bread crumbs'))
+  })
+
+  it.each(['(see note 1)', '(optional garnish)', '(about 4 large or 6 small)', '(cut in bite-sized pieces)', '(room temperature)', '(or to taste)', '(plus more to thin if needed)', '(to garnish if desired)', '(stems removed)', '(see recipe below)', '(for the skillet)', ', for greasing the baking dish', 'for the salad', 'for the chicken', 'to serve', ', at room temperature', '(adjust to your spice preference)', '(for frying)', ', For Greasing The Pan', '(enough to coat the pan)', '(for the dough)', 'until golden', '(until fragrant)', '(see headnote)', '(see directions)', '(for extra crunch)', '(I usually double this)'])('hears nothing about the food in %s', (note) => {
+    expect(product(`2 cups butter ${note}`)).toBe('butter')
+  })
+
   it('remembers how the line makes it ready, apart from what to buy', () => {
     expect(readIngredient('6 cups shredded cooked chicken breast')).toEqual({ amounts: [{ from: 6, unit: 'cup (cooked)' }], name: 'cooked shredded chicken breast', product: 'chicken breast' })
     expect(readIngredient('4 scallions')).toMatchObject({ name: 'scallion', product: 'green onion' })
@@ -95,7 +103,7 @@ describe('how much a line asks for', () => {
     ['1 & 1/2 cups milk', '1.5 cup'], ['1 and 1/2 cups milk', '1.5 cup'], ['1 and a half cups milk', '1.5 cup'], ['1,000 g flour', '1000 g'], ['half a cup milk', '0.5 cup'],
     ['2 heaping cups rice', '2 cup'], ['1 scant tsp salt', '1 tsp'], ['2 firmly packed cups spinach', '2 cup'], ['2 generous tbsp oil', '2 tbsp'], ['1 level tbsp sugar', '1 tbsp'], ['1 rounded tsp sugar', '1 tsp'],
     ['1 cup to 2 cups milk', '1-2 cup'], ['1 lb - 2 lb beef', '1-2 lb'], ['1 lb or 2 lb beef', '1-2 lb'], ['1 lb, 4 oz beef', '1 lb + 4 oz'], ['2 x 1 cup milk', '2 cup'],
-    ['1 fl oz lemon juice', '1 fl oz'], ['8 fl. oz. milk', '8 fl oz'], ['8 fluid ounces milk', '8 fl oz'], ['4 T butter', '4 tbsp'], ['4 t salt', '4 tsp'], ['2 T-bone steaks', '2'], ['2 T bone steaks', '2'],
+    ['1 fl oz lemon juice', '1 fl oz'], ['8 fl. oz. milk', '8 fl oz'], ['8 fluid ounces milk', '8 fl oz'], ['4 T butter', '4 tbsp'], ['4 t salt', '4 tsp'], ['2 T-bone steaks', '2'], ['2 T bone steaks', '2'], ['2 t bone steaks', '2'], ['five spice powder', ''], ['three cheese blend', ''], ['2 400g cans tomatoes', '2 can (400 g)'], ['2 200 g steaks', '2 (200 g)'], ['1 000 g flour', '1000 g'],
     ['2 pkgs. pasta', '2 package'], ['1 carton broth', '1 carton'], ['8 oz block cream cheese', '1 block (8 oz)'], ['2 tubs hummus', '2 tub'], ['two 15-oz cans corn', '2 can (15 oz)'], ['1 14 1/2 oz can corn', '1 can (14.5 oz)'], ['1 (400g/14 oz) can corn', '1 can (400 g)'],
     ['2 cans (28 oz each) tomatoes', '2 can (28 oz)'], ['1 can corn (15 oz)', '1 can (15 oz)'], ['2 large cans corn', '2 can (large)'], ['1 2-inch piece ginger', '2 inch'], ['3 fresh thyme sprigs', '3 sprig'], ['1/2 constructor paper', '0.5'],
     ['3 garlic cloves', '3 clove'], ['3 celery stalks', '3 stalk'], ['pinch of salt', '1 pinch'], ['1 dozen eggs', '1 dozen'], ['2-inch piece ginger', '2 inch'],

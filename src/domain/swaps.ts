@@ -15,7 +15,7 @@ const namesOf = (swap: { from: string }) => swap.from.split(',').map(wordsOf).fi
 
 type Word = { word: string; start: number; end: number }
 /** Each word of a line, with where it is written. An amount written against its word is not part of it. */
-const located = (line: string): Word[] => [...line.matchAll(/[\p{L}\p{M}'’][\p{L}\p{M}\p{N}'’]*|\//gu)].flatMap((match) => wordsOf(match[0]).map((word) => ({ word, start: match.index, end: match.index + match[0].length })))
+const located = (line: string): Word[] => [...line.matchAll(/[\p{L}\p{M}'’][\p{L}\p{M}\p{N}'’]*(?:-less(?![\p{L}\p{N}]))?|\//giu)].flatMap((match) => wordsOf(match[0]).map((word) => ({ word, start: match.index, end: match.index + match[0].length })))
 
 const joins = new Set(['or', 'and', '/', 'with', 'plus'])
 /** What comes after these is about the amount, or how it is used. */
@@ -218,7 +218,7 @@ export function shownLine(state: AppStateV4, line: string, own?: RecipeSwap): Sh
 }
 
 /** `own` is set when any recipe that needs it has the line as its own version. `used` are the always swaps that it follows, and `rest` is what it says besides them. */
-export type GroceryLine = ShownLine & { used: Swap[]; rest: string }
+export type GroceryLine = ShownLine & { used: Swap[]; rest: string; /** As a recipe writes it. The list has some lines in small letters. */ said: string }
 /** A line of the shopping list. It may stand for the same line in several recipes. Without dinners, any recipe counts. */
 export function shownGrocery(state: AppStateV4, slots: { mealId?: string; recipeId?: string }[] | undefined, label: string): GroceryLine {
   const key = normalizedIngredientLine(label)
@@ -228,7 +228,7 @@ export function shownGrocery(state: AppStateV4, slots: { mealId?: string; recipe
   // Where another recipe needs the same line, the always swap still has to be followed.
   const own = owns.length > 0 && owns.every((swaps) => swaps.length > 0)
   const { text, used, rest } = swapLine(own ? [] : swapsOf(state), label)
-  return { text, ...(text !== label && { was: label }), ...(owns.flat()[0] && { own: owns.flat()[0] }), avoid: [...new Set([...owns.flat(), ...used].flatMap((swap) => swap.avoid ?? []))], used, rest }
+  return { text, ...(text !== label && { was: label }), ...(owns.flat()[0] && { own: owns.flat()[0] }), avoid: [...new Set([...owns.flat(), ...used].flatMap((swap) => swap.avoid ?? []))], used, rest, said: recipes.flatMap((recipe) => recipe.ingredients!).find(isLine) ?? label }
 }
 /** The same in one text, for a sentence. */
 export const groceryText = (state: AppStateV4, label: string) => { const { text, avoid } = shownGrocery(state, undefined, label); return avoid.length ? `${text} (not ${avoid.join(' or ')})` : text }

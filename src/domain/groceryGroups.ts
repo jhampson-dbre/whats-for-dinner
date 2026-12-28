@@ -101,7 +101,8 @@ export function groceryGroups(state: AppStateV4, plan: Plan, rows: ShoppingRow[]
   const follows = followed(state)
   const read = rows.map((row) => {
     const shown = shownGrocery(state, plan.slots.filter((slot) => row.lines.some((line) => line.slotId === slot.id)), row.label)
-    const { name, product: called, amounts } = readIngredient(row.label)
+    const { name, product: called } = readIngredient(shown.said)
+    const { amounts } = readIngredient(row.label)
     const marks = marksOf(row.label)
     const avoid = [...shown.avoid].sort()
     const swapped = Boolean(shown.own) || shown.used.length > 0

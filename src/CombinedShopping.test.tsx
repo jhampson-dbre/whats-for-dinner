@@ -178,6 +178,26 @@ describe('names the family puts right', () => {
     expect(screen.getByText('Not used now, because of your hard restrictions.')).toBeInTheDocument()
   })
 
+  it('stops following a match when a restriction it knows nothing about comes later, until someone confirms it', async () => {
+    kitchen({ Toast: ['2 cups chicken broth'], Rice: ['1 cup low sodium chicken broth'] }, [['Toast', 'Rice']])
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    await put('1 cup low sodium chicken broth', '2 cups chicken broth')
+    expect(ask).not.toHaveBeenCalled()
+    expect(list()).toHaveLength(1)
+    const state = saved()
+    state.household.hardRestrictions = [{ id: 'salt', label: 'Low sodium' }]
+    open(state)
+    expect(list()).toHaveLength(2)
+    go('Household')
+    expect(screen.getByText('Not used now, because of your hard restrictions.')).toBeInTheDocument()
+    go('Shop')
+    await put('1 cup low sodium chicken broth', '2 cups chicken broth')
+    expect(ask).toHaveBeenCalledOnce()
+    expect(list()).toHaveLength(1)
+    go('Household')
+    expect(screen.queryByText('Not used now, because of your hard restrictions.')).not.toBeInTheDocument()
+  })
+
   it('asks when it cannot tell, and follows only what was confirmed for the restrictions there are', async () => {
     kitchen({ Toast: ['2 cups zorbo flakes'], Rice: ['1 cup blick flakes'] }, [['Toast', 'Rice']], (state) => ({ ...state, household: { ...state.household, hardRestrictions: [{ id: 'dairy', label: 'Dairy' }] } }))
     const ask = vi.spyOn(window, 'confirm').mockReturnValue(false)

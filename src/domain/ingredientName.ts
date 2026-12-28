@@ -37,23 +37,28 @@ const measures = new Set(['oz', 'lb', 'fl oz', ...metric])
 const spoons = set('cup tbsp tsp')
 
 /** Sizes, small words, and what is done in the kitchen. None changes what to buy. */
-const idle = set(`a about additional adjust an approx approximately are as at beaten bite bitesize chilled chopped chunk chunky coarse coarsely cooled cored crosswise cube cubed cup cut depending deseeded desired deveined diagonally dice diced discarded divided drain drained each equal extra favorite fine finely finish firmly floz freshly from g garnish generous good gram half halved heaped heaping if in inch into is juiced julienned jumbo kg large lb leaf lengthwise less level lightly like little long loosely may medium melted mince minced ml more need needed note of on optional optionally ounce oz
+export const idle = set(`a about additional adjust an approx approximately are as at beaten bite bitesize chilled chopped chunk chunky coarse coarsely cooled cored crosswise cube cubed cup cut depending deseeded desired deveined diagonally dice diced discarded divided drain drained each equal extra favorite fine finely finish firmly floz freshly from g garnish generous good gram half halved heaped heaping if in inch into is juiced julienned jumbo kg large lb leaf lengthwise less level lightly like little long loosely may medium melted mince minced ml more need needed note of on optional optionally ounce oz
   packed patted peeled per piece pitted plus pound pounded preference preferably quality quarter quartered removed rinse rinsed ripe room rough roughly round rounded scant see seeded serve serving size sized slice sliced slightly slivered small soften softened some spiralized split sprinkle squeezed stem strip tablespoon taste tbsp teaspoon temperature thaw thawed the thick thickly thin thinly to topping torn total trimmed tsp uncooked use used using warm warmed washed wedge whisked wide with x you your`)
 /** After the name, these are also only about the kitchen. */
 const idleAfter = set('across add added around before blanched cracked crushed flat floret grain mashed matchstick moon ribbon ring separated square through very well')
 /** The same food made ready in a way that some would buy it, so the name keeps it and the product does not. */
 const readied = set('boned bone boneless cooked crumbled fresh grated precooked raw shredded skin skinless')
 /** Here such a word makes it something else to buy. */
-const wholes = set(`bone_in cube_steak cubed_steak round_steak strip_steak split_pea shredded_coconut shredded_unsweetened_coconut shredded_wheat raw_sugar fresh_mozzarella extra_firm jumbo_shell jumbo_pasta_shell butter_cup pastry_cup phyllo_cup chocolate_chunk chocolate_sprinkle pizza_bite pretzel_bite stock_cube broth_cube bouillon_cube sugar_cube ice_cube long_grain medium_grain chicken_leg_quarter leg_quarter
+const wholes = set(`bone_in cube_steak cubed_steak round_steak strip_steak split_pea shredded_coconut shredded_unsweetened_coconut shredded_wheat raw_sugar raw_milk fresh_mozzarella extra_firm jumbo_shell jumbo_pasta_shell butter_cup pastry_cup phyllo_cup chocolate_chunk chocolate_sprinkle pizza_bite pretzel_bite stock_cube broth_cube bouillon_cube sugar_cube ice_cube long_grain medium_grain chicken_leg_quarter leg_quarter
   small_shell medium_shell large_shell small_pasta_shell medium_pasta_shell large_pasta_shell lime_leaf curry_leaf grape_leaf banana_leaf fig_leaf
   minced_beef beef_mince minced_pork pork_mince minced_lamb lamb_mince minced_turkey turkey_mince minced_chicken chicken_mince minced_meat`)
 /** After these, a line says what something is for, or gives a tip. */
-const asideStart = /^\s*(?:for|to|see|note|optional|about|approx\w*|plus|i|we|you|if|as|depending|adjust|at|enough|more|or (?:more|less|to|as|so)|and more|such as|like)\b/i
+const asideStart = /^\s*(?:for|to|until|see|note|optional|about|approx\w*|plus|i|we|you|if|as|depending|adjust|at|enough|more|or (?:more|less|to|as|so)|and more|such as|like)\b/i
 /** These say what something is without, or made to replace, and are never passed over. */
 const claims = set('vegan vegetarian free non nondairy dairyless eggless meatless plant substitute alternative replacement imitation gf paleo keto aip halal kosher compliant approved whole30 celiac coeliac intolerant intolerance allergy allergic allergen')
 const isClaim = (word: string) => claims.has(word) || /^(?!bone|skin|seed|stem|un).+less$/.test(word)
 /** What people say around a tip. Any other word in one may be a brand, or a food this does not know. */
-const chatter = set('available bought buy find found get grab here kind like local love market mine note personally prefer recommend recommended scratch sold store storebought stuff whatever whichever')
+const chatter = set('available bought buy direction find first found get grab headnote here instruction kind like local love market mine note now personally prefer recommend recommended scratch sold store storebought stuff usually whatever whichever')
+/** Of these, what something is for or how long it takes. What is said there about tools, people and time names no food. */
+const purposeStart = /^\s*(?:for|to|until|at|as(?! in\b)|enough|depending|adjust)\b/i
+const exampleStart = /^\s*(?:for example|such|like|i|we|you|if)\b/i
+const kitchen = set(`adult assembly bbq bottom bowl brush bubbly casserole child coat color consistency crispness crowd crunch crust day decoration dinner dish drizzle dust dutch evening fill flavor fragrant freezer fridge golden grease griddle guest heatproof hour individual kick kid later layer leftover liking lunch marinade meal
+  morning night overnight oven people person platter presentation processor rack ramekin refrigerator richness skillet slowcooker spiciness stovetop sweetness tenderness texture thermometer thicken tin toothpick tray wok yield`)
 const joins = set('or and / with')
 
 /** Names for one thing. The first is the one shown. */
@@ -80,9 +85,9 @@ const twice = new RegExp(`(${number}[ -]?(?:${unitWords})\\.?) ?\\/ ?${number}[ 
 /** The line with one way to write each sign and amount, and with numbers that are not amounts, such as 2% milk and 90/10 beef, in words or left out. */
 const plain = (line: string) => line.replace(/[½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅛⅜⅝⅞]/g, (sign) => ` ${fractions[sign]}`).replace(/\u2044/g, '/').replace(/[–—−]/g, '-').replace(/&/g, ' and ')
   .replace(/\s+/g, ' ').replace(/^[\s*•·-]+/, '')
-  .replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/^(\d{1,3}) (?=\d{3} ?(?:g|grams?|ml)\b)/i, '$1').replace(/^(\d+),(?=\d\d? )/, '$1.').replace(/^(\w+)(?=[ -])/, (word) => String(new Map(Object.entries(count)).get(word.toLowerCase()) ?? word)).replace(/^a dozen\b/i, '1 dozen').replace(new RegExp(`^(?:a )?half (?:of )?(?:an? |(?=(?:${unitWords})\\b))`, 'i'), '1/2 ')
+  .replace(/(\d),(?=\d{3}\b)/g, '$1').replace(/^(\d{1,3}) (?=000 ?(?:g|grams?|ml)\b)/i, '$1').replace(/^(\d+),(?=\d\d? )/, '$1.').replace(/^(\w+)(?=[ -])(?![ -](?:spice|cheese|bean|grain)\b)/, (word) => String(new Map(Object.entries(count)).get(word.toLowerCase()) ?? word)).replace(/^a dozen\b/i, '1 dozen').replace(new RegExp(`^(?:a )?half (?:of )?(?:an? |(?=(?:${unitWords})\\b))`, 'i'), '1/2 ')
   .replace(/(?<![\d/.])(\d+) and (?=\d+\/\d)/gi, '$1 ').replace(/(\d) and a half\b/gi, '$1 1/2').replace(/\bfl(?:uid)?\.? ?(?:oz|ounces?)\b/gi, 'floz')
-  .replace(/(\d ?)T(?=\.? )(?!\.? bone)/g, '$1tbsp').replace(/(\d ?)t(?=\.? )/g, '$1tsp').replace(twice, '$1')
+  .replace(/(\d ?)T(?=\.? )(?!\.? bone)/g, '$1tbsp').replace(/(\d ?)t(?=\.? )(?!\.? bone)/g, '$1tsp').replace(twice, '$1')
   .replace(/\b([012])\s?%(?=[\sa-z-]*\b(?:milk|yogurt|cottage))/gi, (_, fat) => ` ${milkFat[fat]} `).replace(/\b(\d\d)\/(\d\d?)\b/g, (all, lean, fat) => +lean + +fat === 100 ? ' ' : all).replace(/\b00 flour\b/gi, 'double zero flour')
   .replace(/\b(?:pat(?:ted)?|squeezed?|wrung|blotted) dry\b/gi, ' ').replace(/\bdry\b(?! (?:(?:red|white) )?(?:wine|sherry|vermouth))/gi, 'dried').replace(/\bready[ -]to[ -][a-z]+/gi, 'ready')
   .replace(/\s+/g, ' ').trim()
@@ -191,13 +196,20 @@ function bought(words: string[]): string[] {
   return trimmed(words.filter((word, at) => means(at) || !readied.has(word) || chosen(at)))
 }
 
-/** What a tip names that `named` does not. An example, such as cheddar for cheese, only counts if it is made of something else. Words this does not know, and those written as names, may be a brand. */
-function newNames(text: string, named: string[], example = false): string[] {
+/**
+ * What a note names that `named` does not. Words this does not know, and those written as names, may be a brand. Of what
+ * something is for, only those count. An example, such as cheddar for cheese, counts if it is made of something else.
+ */
+function newNames(text: string, named: string[]): string[] {
   const words = wordsOf(text)
-  const proper = new Set((text.match(/(?<=\s)[A-Z][a-z]+/g) ?? []).flatMap(wordsOf).filter((word) => filler.has(word) && !idle.has(word)))
+  const [example, purpose] = [exampleStart.test(text), purposeStart.test(text) && !/\b(?:brand|buy|example|instead|sub|substitute|try|use)\b/i.test(text)]
+  const tip = example || /^\s*plus\b/i.test(text)
+  // Where every word is in capitals, they say nothing.
+  const proper = new Set((/(?:^|\s)[a-z]/.test(text) ? text.match(/(?<=\s)[A-Z][a-z]+/g) ?? [] : []).flatMap(wordsOf).filter((word) => filler.has(word) && !idle.has(word)))
   const has = new Set(foodsIn(named).flatMap(({ food }) => [...food.tags]))
-  const isNew = ({ phrase, tags, vague }: Food) => wordsOf(phrase).some((word) => !named.includes(word)) && (!example || vague || [...tags].some((tag) => !has.has(tag)))
-  return [...readFoods(words).flatMap((part) => 'food' in part ? isNew(part.food) ? words.slice(part.at, part.at + part.words) : [] : chatter.has(part.word) || idle.has(part.word) || named.includes(part.word) ? [] : [part.word]), ...proper]
+  const isNew = ({ phrase, tags, vague }: Food) => !purpose && (tip || !vague) && wordsOf(phrase).some((word) => !named.includes(word)) && (!example || vague || [...tags].some((tag) => !has.has(tag)))
+  const isTalk = (word: string) => chatter.has(word) || idle.has(word) || named.includes(word) || purpose && (kitchen.has(word) || /..ing$/.test(word))
+  return [...readFoods(words).flatMap((part) => 'food' in part ? isNew(part.food) ? words.slice(part.at, part.at + part.words) : [] : isTalk(part.word) ? [] : [part.word]), ...proper]
 }
 
 /** What a mix or a sauce is for says which one it is. */
@@ -210,6 +222,12 @@ function saysWhich(part: string): boolean {
 
 /** What a line says after its amount, for a line that is only the same as one in the same words. */
 export const withoutAmount = (line: string) => line.trim().replace(/\s+/g, ' ').replace(new RegExp(`^${number} ?(?:(?:${unitWords})\\b\\.? )?`, 'i'), '').trim()
+
+/** A name, or the one this shows for the same thing. */
+export function plainName(name: string): string {
+  const words = wordsOf(name).join(' ')
+  return shownAs.get(words) ?? words
+}
 
 export function readIngredient(line: string): Ingredient {
   const text = plain(line)
@@ -224,14 +242,13 @@ export function readIngredient(line: string): Ingredient {
     // What something is for says nothing about it. What it is made from does.
     const said = claimed || saysWhich(part) ? part : part.replace(/\s(?:for|to|until|at)\s.*$/i, '')
     const [head, source = ''] = claimed ? [said] : said.split(/(?:^|\s)from\s(.*)$/i)
-    if (found && !claimed && asideStart.test(part)) {
-      if (/^(?:plus|such|like|i|we|you|if)\b/i.test(part)) extra.push(...newNames(said, named, !/^plus/i.test(part)))
-      continue
-    }
+    const use = part.slice(said.length)
+    if (found && !claimed && asideStart.test(part)) { extra.push(...newNames(said, named), ...newNames(use, named)); continue }
     const words = naming(head, found)
     words.push(...newNames(source, [...named, ...words]))
     if (found) extra.push(...words)
     else { named.push(...words); found = words.some((word) => !readied.has(word) && !joins.has(word) && word !== 'in') }
+    if (use) extra.push(...newNames(use, [...named, ...words]))
   }
   if (!found) return alone(amounts)
 
