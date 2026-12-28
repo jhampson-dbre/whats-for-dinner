@@ -3,6 +3,7 @@ import { handsOnMinutes, leftoverConsumer } from '../domain/dinnerIssues'
 import { scaledIngredientLine } from '../domain/grocery'
 import { mealCompatible, mealRecipes, plannedDinners, recipeFields, type FieldProblems, type Meal, type Recipe, type RecipeFields, type EditTarget, type FormStart } from '../domain/upkeep'
 import type { AppStateV4 } from '../state/schema'
+import { restrictionsText } from './dinners'
 import { fullDate } from '../ui/dates'
 import { Icon } from '../ui/Icon'
 
@@ -75,11 +76,6 @@ function Editor({ meal, recipe, onSave, onLost, onSaved, onCancel }: { meal?: Me
     <p className="actions"><button className="primary" aria-disabled={saving}>{saving ? 'Saving…' : 'Save changes'}</button>{!saving && <button type="button" onClick={onCancel}>Cancel</button>}</p>
   </form>
 }
-
-const restrictionsText = (state: AppStateV4) => state.household.hardRestrictions.flatMap((restriction) => {
-  const diner = state.household.diners.find((item) => item.id === restriction.dinerId)
-  return diner && !diner.active ? [] : [`${restriction.label} (${diner?.name ?? 'everyone'})`]
-}).join(', ')
 
 /** The household's own assertion. The app never infers it. */
 function Compatibility({ state, meal, recipes, onReview }: { state: AppStateV4; meal: Meal; recipes: Recipe[]; onReview: MealActions['onReview'] }) {

@@ -391,8 +391,21 @@ normalized drafts before review. Malformed, unnamed, or duplicate-ID records are
 skipped with a visible count; fail when no valid candidates remain. Boundary failure
 clears transient results and leaves runtime state unchanged.
 
-Candidate review offers **Add as a new meal**, **Add as a version of an existing
-meal**, and **Save recipe only**, with contextual title suggestions. **Add as a new
+Seeding the library must not need a decision for each recipe. When the file is read,
+recipes with a dinner or main-dish course are ticked, and one press adds them as new
+familiar meals. Only the course decides this; titles and categories are not guessed
+from. A recipe whose name matches a meal or another recipe in the file is shown first
+and starts unticked. Ticking it adds it to that meal. Other courses, and recipes
+without one, are listed separately and start unticked. Imported meals have unknown
+safety unless the household says that it checked every ticked recipe, and that answer
+is withdrawn when a tick or the household changes. Meals that still wait can be
+confirmed together under **Meals to check**, where none starts ticked.
+
+A long import is saved in several writes that each hold whole meals. The screen counts
+only what the household has saved, and what did not land stays in the file's list.
+
+Each recipe can also be reviewed alone, which offers **Add as a new meal**, **Add as a
+version of an existing meal**, and **Save recipe only**, with contextual title suggestions. **Add as a new
 meal** defaults to familiar; an unchecked-by-default **New to our household** opt-in
 sets `provisional: true`. Adding a recipe version preserves the target meal's
 familiarity while still requiring safety reconfirmation when the recipe or household

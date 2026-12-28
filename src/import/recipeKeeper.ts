@@ -6,12 +6,15 @@ const MAX_ENTRIES = 1000
 const MAX_HTML_BYTES = 5 * 1024 * 1024
 const MAX_RECORDS = 1000
 const bounded = (max: number) => z.string().min(1).max(max)
-const list = z.array(bounded(2048)).max(500).superRefine((items, context) => {
+const MAX_ITEM = 2048
+const list = z.array(bounded(MAX_ITEM)).max(500).superRefine((items, context) => {
   if (items.reduce((total, item) => total + item.length, 0) > 128 * 1024) context.addIssue({ code: 'custom', message: 'too large' })
 })
 
 export const recipeKeeperCandidateSchema = z.object({
   externalId: bounded(1024), title: bounded(1024), source: bounded(1024).optional(), category: bounded(1024).optional(),
+  /** Every course the recipe is filed under, such as Main Dish. Only `category` is saved with the recipe. */
+  courses: z.array(bounded(1024)).max(100),
   prepMinutes: z.number().int().min(0).max(10_080).optional(), cookMinutes: z.number().int().min(0).max(10_080).optional(), yield: bounded(1024).optional(),
   ingredients: list.optional(), instructions: list.optional(),
 }).strict()
@@ -47,9 +50,18 @@ const value = (record: Element, selector: string) => {
   return (item?.getAttribute('content') ?? item?.textContent ?? '').trim()
 }
 const values = (record: Element, selector: string) => Array.from(record.querySelectorAll(selector)).map((item) => (item.textContent ?? '').trim()).filter(Boolean)
+/** The first of several is an element with text, and the others are `meta` elements. */
+const labels = (record: Element, selector: string) => [...new Set(Array.from(record.querySelectorAll(selector)).map((item) => (item.getAttribute('content') ?? item.textContent ?? '').trim()).filter(Boolean))]
 const duration = (raw: string) => {
   const match = /^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i.exec(raw.trim())
   return match ? Number(match[1] ?? 0) * 60 + Number(match[2] ?? 0) + Math.floor(Number(match[3] ?? 0) / 60) : /^\d+$/.test(raw.trim()) ? Number(raw) : undefined
+}
+/** A pasted method is often one long paragraph. Splits it into steps that can be saved, after a sentence where possible. */
+const steps = (paragraph: string): string[] => {
+  if (paragraph.length <= MAX_ITEM) return [paragraph]
+  const part = paragraph.slice(0, MAX_ITEM)
+  const at = [/^[^]*[.!?\n](?=\s)/, /^[^]*(?=\s)/].map((end) => end.exec(part)?.[0].length ?? 0).find((length) => length > 0) ?? MAX_ITEM - 1
+  return [part.slice(0, at).trim(), ...steps(paragraph.slice(at).trim())].filter(Boolean)
 }
 const validName = (name: string) => name.length <= 255 && !/^(?:[A-Za-z]:|\/)|\\/.test(name) && !name.split('/').some((segment) => segment === '.' || segment === '..')
 
@@ -104,8 +116,9 @@ export async function readRecipeKeeperZip(bytes: Uint8Array): Promise<{ candidat
   records.forEach((record) => {
     const externalId = value(record, '[itemprop="recipeId"], [data-recipe-id]')
     const title = value(record, '[itemprop="name"], .recipeName')
-    const category = [value(record, '[itemprop="recipeCourse"], .recipeCourse'), ...Array.from(record.querySelectorAll('[itemprop="recipeCategory"], .recipeCategory')).map((item) => (item.getAttribute('content') ?? item.textContent ?? '').trim()).filter(Boolean)].filter(Boolean).join(' / ')
-    const candidate = { externalId, title, source: value(record, '[itemprop="recipeSource"], .recipeSource') || undefined, category: category || undefined, prepMinutes: duration(value(record, '[itemprop="prepTime"], .prepTime')), cookMinutes: duration(value(record, '[itemprop="cookTime"], .cookTime')), yield: value(record, '[itemprop="recipeYield"], .recipeYield') || undefined, ingredients: values(record, '[itemprop="recipeIngredients"] p, .recipeIngredients p') || undefined, instructions: values(record, '[itemprop="recipeDirections"] p, .recipeDirections p') || undefined }
+    const courses = labels(record, '[itemprop="recipeCourse"], .recipeCourse')
+    const category = [...new Set([...courses, ...labels(record, '[itemprop="recipeCategory"], .recipeCategory')])].join(' / ')
+    const candidate = { externalId, title, source: value(record, '[itemprop="recipeSource"], .recipeSource') || undefined, category: category || undefined, courses, prepMinutes: duration(value(record, '[itemprop="prepTime"], .prepTime')), cookMinutes: duration(value(record, '[itemprop="cookTime"], .cookTime')), yield: value(record, '[itemprop="recipeYield"], .recipeYield') || undefined, ingredients: values(record, '[itemprop="recipeIngredients"] p, .recipeIngredients p') || undefined, instructions: values(record, '[itemprop="recipeDirections"] p, .recipeDirections p').flatMap(steps) }
     if (!externalId || seen.has(externalId) || !recipeKeeperCandidateSchema.safeParse(candidate).success) { skipped++; return }
     seen.add(externalId); candidates.push(candidate)
   })

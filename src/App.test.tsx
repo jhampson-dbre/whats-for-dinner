@@ -1530,6 +1530,81 @@ describe('Recipe Keeper import', () => {
     ]))
   })
 
+  const course = (id: string, title: string, courses: string, rest = '') => recipeFixture.slice(recipeFixture.indexOf('<article'), recipeFixture.indexOf('</article>') + 10)
+    .replace('rk-1', id).replace('Weeknight Soup', title).replace('<span itemprop="recipeCourse">Dinner</span>', courses ? `<span itemprop="recipeCourse">${courses}</span>${rest}` : '')
+  const file = (...recipes: string[]) => zipSync({ 'recipes.html': strToU8(`<html><body>${recipes.join('')}</body></html>`) })
+  const choose = async (bytes: Uint8Array) => {
+    go('Recipes')
+    fireEvent.change(screen.getByLabelText('Recipe Keeper ZIP'), { target: { files: [{ size: bytes.length, arrayBuffer: () => Promise.resolve(bytes.buffer) }] } })
+    await screen.findByText(/^Found /)
+  }
+  const stored = () => JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? JSON.stringify(createEmptyAppState())) as ReturnType<typeof createEmptyAppState>
+  const dinners = () => file(course('a', 'Chili', 'Main Dish'), course('b', 'Tacos', 'Brunch', '<meta itemprop="recipeCourse" content="Main Dish">'), course('c', 'Chili', 'Main Dish'), course('d', 'Brownies', 'Dessert'), course('e', 'Mystery', ''))
+
+  it('ticks the dinners, and one press adds them as meals', async () => {
+    render(<App />)
+    await choose(dinners())
+    expect(screen.getByRole('checkbox', { name: /^Tacos/ })).toBeChecked()
+    expect(screen.getAllByRole('checkbox', { name: /^Chili/ }).map((box) => (box as HTMLInputElement).checked)).toEqual([false, true])
+    expect(screen.queryByRole('checkbox', { name: /^Brownies/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add 2 recipes as meals' }))
+
+    expect(stored().meals.map((meal) => meal.name).sort()).toEqual(['Chili', 'Tacos'])
+    expect(stored().recipes).toHaveLength(2)
+    expect(screen.getByText('All 2 recipes are saved.')).toBeInTheDocument()
+    expect(screen.getByText(/^You already have Chili/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Nothing is ticked' })).toBeDisabled()
+  })
+
+  it('keeps what was unticked or found elsewhere in the file, even after a look at another screen', async () => {
+    render(<App />)
+    await choose(dinners())
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Tacos/ }))
+    fireEvent.change(screen.getByLabelText('From this file'), { target: { value: 'unmarked' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Mystery/ }))
+    go('Household'); go('Recipes')
+    fireEvent.click(screen.getByRole('button', { name: 'Add 2 recipes as meals' }))
+    expect(stored().meals.map((meal) => meal.name).sort()).toEqual(['Chili', 'Mystery'])
+  })
+
+  it('marks imported meals compatible only when told, and asks again once a tick changes', async () => {
+    const state = createEmptyAppState()
+    state.household.hardRestrictions.push({ id: 'nuts', label: 'Nuts' })
+    localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
+    render(<App />)
+    await choose(dinners())
+    const check = () => screen.getByRole('checkbox', { name: /^I have checked every ticked recipe.*Nuts \(everyone\)/ })
+    fireEvent.click(check())
+    expect(check()).toBeChecked()
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Tacos/ }))
+    expect(check()).not.toBeChecked()
+    fireEvent.click(check())
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 recipe as meals' }))
+    expect(stored().meals).toEqual([expect.objectContaining({ name: 'Chili', safetyReview: 'approved' })])
+  })
+
+  it('checks several meals together after an import, starting with none ticked', async () => {
+    const state = createEmptyAppState()
+    state.household.hardRestrictions.push({ id: 'nuts', label: 'Nuts' })
+    state.meals.push({ id: 'pie', name: 'Pie', active: true, safetyReview: 'rejected' })
+    localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
+    render(<App />)
+    await choose(dinners())
+    fireEvent.click(screen.getByRole('button', { name: 'Add 2 recipes as meals' }))
+    expect(stored().meals.filter((meal) => meal.safetyReview === 'unknown')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Check them together' }))
+    const panel = within(screen.getByRole('region', { name: 'Check meals together' }))
+    expect(panel.queryByText('Pie')).not.toBeInTheDocument()
+    expect(panel.getByRole('button', { name: 'Nothing is ticked' })).toBeDisabled()
+    fireEvent.click(panel.getByRole('button', { name: 'Tick all 2' }))
+    fireEvent.click(panel.getByLabelText(/^I have checked every ticked meal/))
+    fireEvent.click(panel.getByRole('checkbox', { name: 'Tacos' }))
+    expect(panel.getByRole('button', { name: 'Confirm 1 meal' })).toBeDisabled()
+    fireEvent.click(panel.getByLabelText(/^I have checked every ticked meal/))
+    fireEvent.click(panel.getByRole('button', { name: 'Confirm 1 meal' }))
+    expect(Object.fromEntries(stored().meals.map((meal) => [meal.name, meal.safetyReview]))).toEqual({ Pie: 'rejected', Chili: 'approved', Tacos: 'unknown' })
+  })
+
   it('does not turn an overlong imported title into an invalid new meal', async () => {
     render(<App />)
     await reviewImport(zipSync({ 'recipes.html': strToU8(recipeFixture.replace('Weeknight Soup', 'x'.repeat(161))) }), 'x'.repeat(161))

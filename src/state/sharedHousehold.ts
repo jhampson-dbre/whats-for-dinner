@@ -222,6 +222,9 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
       return accept(next, from)
     },
 
+    /** Whether the household has this record, as far as this device knows. A long change is saved in parts. */
+    isSaved: (kind: RecordKind, id: string) => records.has(recordKey({ kind, id })),
+
     /** Waits for the save that is under way, and gives how it ended. */
     settled: () => new Promise<SharedSnapshot['save']>((resolve) => {
       const check = () => { if (snapshot.save !== 'pending') { listeners.delete(check); resolve(snapshot.save) } }

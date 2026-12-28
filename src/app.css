@@ -176,8 +176,16 @@ textarea { width: 100%; padding: 10px 12px; color: var(--ink); background: var(-
 .recipe-import { display: grid; gap: 12px; margin-top: 16px; }
 .recipe-import > * { margin: 0; }
 .recipe-import > button { justify-self: start; }
-.recipe-import label { display: grid; gap: 4px; }
-.recipe-import label:has([type='radio'], [type='checkbox']) { display: flex; gap: 10px; align-items: center; min-height: 44px; font-weight: 400; }
+.tick-list { max-height: min(60vh, 34rem); margin: 0; padding: 0 12px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; list-style: none; }
+.tick-list li { display: flex; gap: 12px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
+.tick-list li:last-child { border-bottom: 0; }
+.tick-list label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tick-list .tick-note { color: var(--warning); }
+.recipe-list + .recipe-import, .recipe-import + .recipe-list { margin-top: 16px; }
+.recipe-import .library-tools { margin: 0; }
+.recipe-import .library-tools > label > * { width: 100%; min-width: 0; }
+.recipe-import label:not(.check-label) { display: grid; gap: 4px; }
+.recipe-import label:not(.check-label):has([type='radio'], [type='checkbox']) { display: flex; gap: 10px; align-items: center; min-height: 44px; font-weight: 400; }
 input[type='file'] { display: block; width: 100%; min-width: 0; max-width: 100%; margin-top: 4px; }
 
 /* Household */

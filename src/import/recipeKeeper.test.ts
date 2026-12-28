@@ -33,6 +33,23 @@ describe('Recipe Keeper ZIP boundary', () => {
     })
   })
 
+  it('reads every course, as Recipe Keeper writes them: the first as text and the others as meta elements', async () => {
+    const html = fixture.replace('<span itemprop="recipeCourse">Dinner</span>', '<div>Courses: <span itemprop="recipeCourse">Brunch</span><span>, Main Dish, Snack</span><meta content="Main Dish" itemprop="recipeCourse"><meta content="Snack" itemprop="recipeCourse"></div>')
+    await expect(readRecipeKeeperZip(zip({ 'recipes.html': html }))).resolves.toMatchObject({ candidates: [{ courses: ['Brunch', 'Main Dish', 'Snack'], category: 'Brunch / Main Dish / Snack / Soup' }] })
+    const none = fixture.replace('<span itemprop="recipeCourse">Dinner</span>', '<div>Courses: <span></span></div>')
+    await expect(readRecipeKeeperZip(zip({ 'recipes.html': none }))).resolves.toMatchObject({ candidates: [{ courses: [], category: 'Soup' }] })
+  })
+
+  it('keeps a recipe whose whole method is one long paragraph, by splitting it after sentences', async () => {
+    const sentences = Array.from({ length: 300 }, (_, index) => `Stir the pot ${index} times.`)
+    const read = async (method: string) => (await readRecipeKeeperZip(zip({ 'recipes.html': fixture.replace('Cook onion.', method) }))).candidates[0].instructions!
+    const split = await read(sentences.join(' '))
+    expect(split.length).toBeGreaterThan(4)
+    expect(split.every((step) => step.length <= 2048 && step.endsWith('.'))).toBe(true)
+    expect(split.join(' ')).toBe(`${sentences.join(' ')} Add broth.`)
+    expect((await read('x'.repeat(5000))).join('')).toBe(`${'x'.repeat(5000)}Add broth.`)
+  })
+
   it('reads ZIP64 per-entry sizes while retaining a normal archive directory', async () => {
     await expect(readRecipeKeeperZip(zip64Sizes(fixture))).resolves.toMatchObject({ candidates: [{ externalId: 'rk-1' }] })
   })

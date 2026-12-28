@@ -31,7 +31,7 @@ It is not a recipe-discovery or chat-first product. Variety and learning serve t
 ## Operating Context
 
 - Household setup records expected diners, explicit hard dietary restrictions, and household schedule exceptions. An ordinary night, a quick-cook night, and a hands-off dinner window have different capacity requirements.
-- Meal setup can use existing Recipe Keeper ZIP recipes or name-only meals. A meal is the planning concept; a recipe is one way to prepare it. Recipe association requires review rather than automatic merging.
+- Meal setup can use existing Recipe Keeper ZIP recipes or name-only meals. A meal is the planning concept; a recipe is one way to prepare it. Recipes filed under dinner or main dish are ticked when the file is read, and one press adds them all as new meals; other recipes stay out unless chosen. Associating a recipe with an existing meal requires review rather than automatic merging.
 - Weekly planning previews seven days, including intentional leftovers and explicitly chosen takeout. Familiar compatible meals can participate without prior feedback; users do not need to enter a complete recipe manually to get started.
 - Shopping is based on confirmed ingredient information and records completion or partial availability. Missing information stays visible rather than becoming invented groceries.
 - Cooking supports start-to-ready timing and recording a completed dinner without timing. Feedback is available immediately after completion, remains optional, and can be corrected later.

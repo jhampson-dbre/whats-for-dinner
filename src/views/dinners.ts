@@ -33,3 +33,9 @@ export function issueText(state: AppStateV4, slot: Slot, issue: Issue): string {
     case 'changed': return 'Something this dinner depends on has changed. Check it, then keep it or change it.'
   }
 }
+
+/** The hard restrictions that apply now. Empty when none do. */
+export const restrictionsText = (state: AppStateV4) => state.household.hardRestrictions.flatMap((restriction) => {
+  const diner = state.household.diners.find((item) => item.id === restriction.dinerId)
+  return diner && !diner.active ? [] : [`${restriction.label} (${diner?.name ?? 'everyone'})`]
+}).join(', ')

@@ -19,6 +19,7 @@ import { confirmFailedLeftover, leftoversUncovered, unresolvedFailedLeftovers } 
 import { FailedLeftoverRepair, type ReadyRepair } from './FailedLeftoverRepair'
 import { classifyRecovery, correctedOutcomes, householdAcceptance, type NeutralReason } from './domain/outcomes'
 import { addDiner, addMeal, dinerNameProblem, editRecipe, linkRecipe, mealCompatible, mealNameProblem, mealRecipes, plannedDinners, recheck, recipeMeal, removeDiner, removeRestriction, renameDiner, restoreDiner, reviewMeal, saveRestriction, setMealActive, type FormStart, type Fresh, type RecipeFields } from './domain/upkeep'
+import { addImported, importedRecipe } from './domain/recipeImport'
 import { SharedHousehold, SharedSaveStatus, type Shared } from './SharedHousehold'
 import type { CommitResult, HouseholdSession } from './state/sharedHousehold'
 import { Shell } from './ui/Shell'
@@ -28,6 +29,7 @@ import { useToday } from './ui/useToday'
 import { HouseholdView } from './views/HouseholdView'
 import { MealView, type MealActions, type Stopped } from './views/MealView'
 import { PlanView, WeekSetup } from './views/PlanView'
+import type { RecipeKeeperCandidate } from './import/recipeKeeper'
 import { RecipeImport, type ImportChoice, type ImportFile } from './views/RecipeImport'
 import { entryId, listStart } from './views/recipeEntries'
 import { RecipeList } from './views/RecipesView'
@@ -141,6 +143,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   const [message, setMessage] = useState('')
   const [recipeList, setRecipeList] = useState(listStart)
   const [importFile, setImportFile] = useState<ImportFile>()
+  const [lastImport, setLastImport] = useState<{ recipeIds: string[]; mealIds: string[] }>()
   const [planStartDate, setPlanStartDate] = useState(localToday)
   const [weeklyPreview, setWeeklyPreview] = useState<ReturnType<typeof buildWeeklyPlan>>()
   const [optionalAction, setOptionalAction] = useState<'fallback' | 'use' | 'adapt' | 'reject'>('fallback')
@@ -504,9 +507,8 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     if (saveAs === 'new' && full(state.meals.length, 500)) return refuse('Meal storage is full; save recipe only or choose an existing meal.')
     if (target && (target.recipeIds?.length ?? 0) >= 50) return refuse('That meal already has the maximum number of recipes.')
     if (saveAs === 'new' && mealNameProblem(state, candidate.title)) return refuse('You already have a meal with this name. Add the recipe as a version of it, or save the recipe only.')
-    const { source, ...details } = candidate
     const recipeId = crypto.randomUUID()
-    const withRecipe: AppStateV4 = { ...state, recipes: [...state.recipes, { id: recipeId, ...details, source: { provider: 'Recipe Keeper', ...(source && { reference: source }) } }] }
+    const withRecipe: AppStateV4 = { ...state, recipes: [...state.recipes, importedRecipe(candidate, recipeId)] }
     const newMealId = crypto.randomUUID()
     const withMeal: AppStateV4 = saveAs === 'new' ? { ...withRecipe, meals: [...state.meals, { id: newMealId, name: candidate.title, active: true, ...(unfamiliar && { provisional: true }), safetyReview: 'unknown' }] } : withRecipe
     const mealId = target?.id ?? (saveAs === 'new' ? newMealId : undefined)
@@ -514,6 +516,26 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     if (!commit(next).applied) return false
     setMessage(!mealId ? 'Recipe added without a meal.' : needsCheck(next, mealId) ? 'Recipe added. Check its compatibility before planning it.' : 'Recipe added.')
     return true
+  }
+
+  const importMany = (candidates: RecipeKeeperCandidate[], checked: boolean) => {
+    const { state: next, ...added } = addImported(state, candidates, { checked, newId: () => crypto.randomUUID() })
+    if (full(next.recipes.length - 1, 1000)) return setMessage('This device can keep 1,000 recipes. Untick some, then try again.')
+    if (full(next.meals.length - 1, 500)) return setMessage('This device can keep 500 meals. Untick some, then try again.')
+    if (!commit(next).applied) return
+    setMessage('')
+    setLastImport(added)
+    requestFocus('recipe-keeper-heading')
+  }
+  const importProgress = lastImport && {
+    saved: shared ? lastImport.recipeIds.filter((id) => shared.household.isSaved('recipe', id)).length : saveStatus === 'saved' ? lastImport.recipeIds.length : 0,
+    total: lastImport.recipeIds.length, pending: shared?.snapshot.save === 'pending', toCheck: lastImport.mealIds.filter((id) => needsCheck(state, id)).length,
+  }
+  const confirmMany = (mealIds: string[]) => {
+    const answered = new Set(mealIds)
+    if (!commit({ ...state, meals: state.meals.map((meal) => answered.has(meal.id) ? { ...meal, safetyReview: 'approved' } : meal) }).applied) return
+    setMessage(`Compatibility confirmed for ${count(mealIds.length, 'meal')}.`)
+    requestFocus('recipe-search')
   }
 
   /* Household */
@@ -693,8 +715,9 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
         }} />
         : <>
           {entry && <p className="alert">That recipe isn’t in your library now.</p>}
-          <RecipeList state={state} place={recipeList} onPlace={setRecipeList} onOpen={openEntry} onAdd={addNamedMeal} onFocus={requestFocus} />
-          <RecipeImport state={state} file={importFile} onFile={setImportFile} onMessage={setMessage} onSave={importRecipe} onFocus={requestFocus} />
+          <RecipeList state={state} place={recipeList} onPlace={setRecipeList} onOpen={openEntry} onAdd={addNamedMeal} onConfirmMany={confirmMany} onFocus={requestFocus} />
+          <RecipeImport state={state} file={importFile} progress={importProgress} onFile={(file) => { if (file?.candidates !== importFile?.candidates) setLastImport(undefined); setImportFile(file) }} onAdd={importMany}
+            onCheck={() => { setRecipeList({ ...listStart, filter: 'check' }); requestFocus('check-together-heading') }} onMessage={setMessage} onSave={importRecipe} onFocus={requestFocus} />
         </>)}
       {destination === 'Household' && <HouseholdView state={state} access={access}
         actions={{
