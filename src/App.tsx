@@ -516,7 +516,9 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   }
   const importProgress = lastImport && {
     saved: shared ? lastImport.recipeIds.filter((id) => shared.household.isSaved('recipe', id)).length : saveStatus === 'saved' ? lastImport.recipeIds.length : 0,
-    total: lastImport.recipeIds.length, saving: shared?.snapshot.save === 'pending',
+    total: lastImport.recipeIds.length,
+    // After the rest of an import is dropped, a later save is not that import.
+    saving: shared?.snapshot.save === 'pending' && lastImport.recipeIds.every((id) => state.recipes.some((recipe) => recipe.id === id)),
     // The answer that a meal is not compatible stands. It is not waiting for one.
     toCheck: lastImport.mealIds.filter((id) => needsCheck(state, id) && state.meals.find((meal) => meal.id === id)?.safetyReview !== 'rejected').length,
   }
