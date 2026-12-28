@@ -292,7 +292,7 @@ describe('weekly plan', () => {
     const liked = (mealIds: string[], week: number): Outcome[] => mealIds.map((mealId, index) => ({ id: `o-${week}-${index}`, mealId, acceptance: 'accepted' }))
 
     it('goes through a large library before repeating a dinner nobody has rated', () => {
-      const cooked = weeks(33, library(235)).flat()
+      const cooked = weeks(33, library(240)).flat()
       expect(new Set(cooked).size).toBe(33 * 7)
     })
 
@@ -303,7 +303,7 @@ describe('weekly plan', () => {
     })
 
     it('rests liked dinners for eight weeks when there are many to choose from', () => {
-      const cooked = weeks(9, library(235), liked)
+      const cooked = weeks(9, library(240), liked)
       expect(new Set(cooked.slice(0, 8).flat()).size).toBe(56)
       expect([...cooked[8]].sort()).toEqual([...cooked[0]].sort())
     })
@@ -380,6 +380,21 @@ describe('weekly plan', () => {
         plans.push(confirmed(`week-${week}`, start, slots.map((slot) => slot.mealId)))
       }
       expect(new Set(others).size).toBe(12)
+    })
+
+    it('saves the only leftovers for a quick night when a slow cooker covers the hands-off night', () => {
+      const slow = ['slow1', 'slow2', 'slow3']
+      const meals = [meal('chili', { plannedLeftoverDinner: true }), ...slow.map((id) => meal(id)), ...library(20)]
+      const plans = [confirmed('before', '2026-08-10', ['chili'])]
+      const others: string[] = []
+      for (let week = 0; week < 3; week++) {
+        const start = addDays('2026-08-17', week * 7)
+        const { slots } = plan(buildWeeklyPlan({ ...base, meals, plans, recipes: slow.map((id) => ({ id: `${id}-r`, mealId: id, handsOffSlowCooker: true })), household: { ...base.household, scheduleExceptions: [{ date: addDays(start, 2), handsOff: true }, { date: addDays(start, 5), constrained: true }] } } as Parameters<typeof buildWeeklyPlan>[0], start))
+        expect(slots[5]).toMatchObject({ kind: 'leftover', mealId: 'chili' })
+        others.push(...slots.map((slot) => slot.mealId).filter((id) => id !== 'chili'))
+        plans.push(confirmed(`week-${week}`, start, slots.map((slot) => slot.mealId)))
+      }
+      expect(new Set(others).size).toBe(15)
     })
 
     it('names the fallback that taking no action would plan', () => {

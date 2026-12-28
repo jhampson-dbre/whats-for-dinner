@@ -91,7 +91,7 @@ function daysFromOtherWeeks(state: PlannerState, startDate: string): (mealId: st
   return (mealId, date) => Math.min(...(dates.get(mealId) ?? []).map((other) => Math.abs(Date.parse(date) - other) / 86_400_000), Infinity)
 }
 
-function initialPlan(state: PlannerState, startDate: string, optionalAction: OptionalAction = 'fallback', takeoutDates: string[] = [], rest = true, needLeftovers: string[] = []): WeeklyPlan {
+function initialPlan(state: PlannerState, startDate: string, optionalAction: OptionalAction = 'fallback', takeoutDates: string[] = [], rest = true, needLeftovers: string[] = [], anyLeftovers = false): WeeklyPlan {
   const outcomes = correctedOutcomes(state.outcomes)
   const excluded: Excluded[] = state.meals.flatMap((meal) => {
     if (!meal.active) return [{ mealId: meal.id, reason: 'Meal is inactive.' }]
@@ -172,15 +172,18 @@ function initialPlan(state: PlannerState, startDate: string, optionalAction: Opt
         `${learning.confidence}: ${learning.confidence === 'Estimated' ? 'no household outcomes yet.' : learning.confidence === 'Learning' ? 'one or two household outcomes.' : 'three or more household outcomes.'}`,
       ] }]
     })
-    // A rested dinner may have taken the place of one whose leftovers would cover this night, so plan for those first. Failing that, ignore rest.
-    if (!ranked.length && rest) return needLeftovers.includes(date) ? initialPlan(state, startDate, optionalAction, takeoutDates, false) : initialPlan(state, startDate, optionalAction, takeoutDates, true, [...needLeftovers, date])
+    // A rested dinner may have taken the place of one whose leftovers would cover this night, so plan for that first.
+    // Then try any planned leftovers, since a hands-off night may have to be covered before this one. Failing that, ignore rest.
+    if (!ranked.length && rest) {
+      const again = (keepRest: boolean, needed: string[], any: boolean) => initialPlan(state, startDate, optionalAction, takeoutDates, keepRest, needed, any)
+      return !needLeftovers.includes(date) ? again(true, [...needLeftovers, date], anyLeftovers) : again(!anyLeftovers, anyLeftovers ? [] : needLeftovers, !anyLeftovers)
+    }
     if (!ranked.length) return { kind: 'no-eligible', excluded, nextStep: 'Add or confirm a meal that fits every constrained or hands-off night.', blockedDates: [{ date, capacity }] }
     const leastUsed = Math.min(...ranked.map((item) => item.used))
     const pool = ranked.filter((item) => item.used === leastUsed)
     const lastCooking = [...slots].reverse().find((slot) => slot.leftoverFrom === undefined)?.mealId
-    // Leftovers go to hands-off nights before quick ones, so any planned leftovers help until every night that needs them has some.
-    const stillNeeded = needLeftovers.some((needed) => needed > date && ![...reservations.keys()].some((reserved) => dateAfter(startDate, reserved) === needed))
-    const covers = (item: typeof pool[number]) => stillNeeded && item.leftoverDay !== undefined
+    const uncovered = needLeftovers.filter((needed) => needed > date && ![...reservations.keys()].some((reserved) => dateAfter(startDate, reserved) === needed))
+    const covers = (item: typeof pool[number]) => uncovered.length > 0 && item.leftoverDay !== undefined && (anyLeftovers || uncovered.includes(dateAfter(startDate, item.leftoverDay)))
     const byScore = (a: typeof pool[number], b: typeof pool[number]) => b.score - a.score
     // Liked dinners outscore untried ones, so rest comes before score. Resting never helps a disliked dinner.
     const best = (items: typeof pool) => [...items].sort((a, b) => {
