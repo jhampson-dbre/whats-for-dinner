@@ -12,9 +12,7 @@ const unmarked: Mark = { availability: 'skipped', perishable: false }
 const markOf = ({ availability, perishable }: Mark): Mark => ({ availability, perishable })
 const itemsOf = (plan?: Plan) => plan?.shopping?.items ?? []
 const linesOf = (item: Item) => item.sourceLines.map((line, index) => JSON.stringify([item.sourceSlotIds?.[index] ?? item.mealIds, line]))
-const share = (a: string[], b: string[]) => a.some((value) => b.includes(value))
 const ingredients = (item: Item) => item.sourceLines.map(normalizedIngredientLine)
-const isUnavailable = ({ before, item }: Edit) => before.availability === 'unavailable' || item.availability === 'unavailable'
 
 function editsOf(before: Plan | undefined, after: Plan | undefined): Edit[] {
   const prior = new Map(itemsOf(before).map((item) => [item.id, item]))
@@ -22,17 +20,16 @@ function editsOf(before: Plan | undefined, after: Plan | undefined): Edit[] {
 }
 const changesMark = ({ item, before }: Edit) => !sameValue(before, markOf(item))
 
-/** Two marks that cannot both stand: the same need, or one ingredient that someone marked unavailable. */
-function disagree(mine: Edit, theirs: Edit): boolean {
-  if (sameValue(markOf(mine.item), markOf(theirs.item))) return false
-  if (mine.item.id === theirs.item.id || share(linesOf(mine.item), linesOf(theirs.item))) return true
-  return (isUnavailable(mine) || isUnavailable(theirs)) && mine.item.availability !== theirs.item.availability && share(ingredients(mine.item), ingredients(theirs.item))
-}
+/** Two marks that say different things about one ingredient. One line of the list can hold it for several dinners. */
+const disagree = ({ item: mine }: Edit, { item: theirs }: Edit) => mine.availability !== theirs.availability && ingredients(mine).some((name) => ingredients(theirs).includes(name))
 
-/** Whether what this item was marked for still reads as it did: the same dinner, made from the same recipe. */
+/**
+ * Whether what this item was marked for still reads as it did: the same dinners, made from the same recipes.
+ * Food follows its meal to another date, so every dinner of its meals counts.
+ */
 function sameNeed(base: AppStateV4, current: AppStateV4, planId: string, item: Item): boolean {
   const needed = (state: AppStateV4) => state.plans.find((plan) => plan.id === planId)?.slots
-    .filter((slot) => item.sourceSlotIds ? item.sourceSlotIds.includes(slot.id) : slot.mealId && item.mealIds.includes(slot.mealId))
+    .filter((slot) => item.sourceSlotIds?.includes(slot.id) || (slot.mealId && item.mealIds.includes(slot.mealId)))
     .map(({ id, mealId, recipeId, leftoverFromSlotId, leftoverLotIds }) => [id, mealId, recipeId, leftoverFromSlotId, leftoverLotIds, state.recipes.filter((recipe) => recipe.id === recipeId || (mealId && recipe.mealId === mealId))])
   return sameValue(needed(base), needed(current))
 }
@@ -48,7 +45,7 @@ export function onlyMarksShopping(base: AppStateV4, draft: AppStateV4): boolean 
 
 /**
  * Puts the shopping marks made in `draft` since `base` onto `current`, for two people shopping from one list.
- * Undefined when a person has to decide: both marked the same thing differently, what an item is for has changed,
+ * Undefined when a person has to decide: both marked one ingredient differently, what an item is for has changed,
  * or the draft holds anything besides marks.
  */
 export function mergeShoppingMarks(base: AppStateV4, draft: AppStateV4, current: AppStateV4): AppStateV4 | undefined {
@@ -67,7 +64,10 @@ export function mergeShoppingMarks(base: AppStateV4, draft: AppStateV4, current:
       const twin = edit.isNew ? others.find((other) => other.isNew && sameValue(linesOf(other.item), linesOf(edit.item)))?.item.id : edit.item.id
       const index = twin === undefined ? -1 : items.findIndex((item) => item.id === twin)
       if (index < 0) items.push(edit.item)
-      else if (changesMark(edit)) items[index] = { ...items[index], ...markOf(edit.item) }
+      else {
+        const { item, before: { availability, perishable } } = edit
+        items[index] = { ...items[index], ...(item.availability !== availability && { availability: item.availability }), ...(item.perishable !== perishable && { perishable: item.perishable }) }
+      }
     }
     plans.push({ ...theirs, shopping: { ...(theirs.shopping ?? mine!.shopping!), items } })
   }

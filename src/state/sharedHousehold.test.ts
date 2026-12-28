@@ -494,6 +494,8 @@ describe('two people shopping from one list', () => {
     recipes: [{ id: 'chili-recipe', title: 'Chili', mealId: 'chili', ingredients: ['1 cup beans', '1 onion'] }, { id: 'soup-recipe', title: 'Soup', mealId: 'soup', ingredients: ['1 cup lentils', '1 onion'] }],
     plans: [{ id: 'plan', confirmed: true, slots: [{ id: 'one', date: '2026-08-17', mealId: 'chili', recipeId: 'chili-recipe' }, { id: 'two', date: '2026-08-18', mealId: 'soup', recipeId: 'soup-recipe' }] }],
   })
+  const swapDays = (state: AppStateV4): AppStateV4 => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, slots: plan.slots.map((slot) => slot.id === 'one' ? { ...slot, mealId: 'soup', recipeId: 'soup-recipe' } : { ...slot, mealId: 'chili', recipeId: 'chili-recipe' }) })) })
+  const spoils = (label: string) => (state: AppStateV4) => setPerishable(state, 'plan', row(state, label).id, true)
   /** Mine is made on a screen that has not seen theirs. */
   async function both(before: Array<(state: AppStateV4) => AppStateV4>, theirs: (state: AppStateV4) => AppStateV4, mine: (state: AppStateV4) => AppStateV4, shoppingOnly = false) {
     const server = fakeServer(before.reduce((state, change) => change(state), week()))
@@ -525,6 +527,15 @@ describe('two people shopping from one list', () => {
     expect(server.state().plans[0].shopping?.trips).toHaveLength(1)
   })
 
+  it.each<[string, Array<(state: AppStateV4) => AppStateV4>, (state: AppStateV4) => AppStateV4, (state: AppStateV4) => AppStateV4]>([
+    ['they also said it spoils soon', [], (state) => spoils('1 cup beans')(mark('1 cup beans', 'available')(state)), mark('1 cup beans', 'available')],
+    ['I also said it spoils soon', [], mark('1 cup beans', 'available'), (state) => spoils('1 cup beans')(mark('1 cup beans', 'available')(state))],
+  ])('keeps an item that both checked when %s', async (_case, before, theirs, mine) => {
+    const { server, store } = await both(before, theirs, mine)
+    expect(store.getSnapshot().save).toBe('saved')
+    expect(server.state().plans[0].shopping?.items).toEqual([expect.objectContaining({ availability: 'available', perishable: true })])
+  })
+
   it('goes on past unrelated changes to the household', async () => {
     const { server, store } = await both([], (state) => withMeal(state, 'stew'), mark('1 cup lentils', 'unavailable'))
     expect(store.getSnapshot().save).toBe('saved')
@@ -538,6 +549,9 @@ describe('two people shopping from one list', () => {
     ['one unchecks what the other says spoils soon', [mark('1 cup beans', 'available')], (state) => setPerishable(state, 'plan', row(state, '1 cup beans').id, true), mark('1 cup beans', 'skipped')],
     ['the recipe now needs something else', [], (state) => ({ ...state, recipes: state.recipes.map((recipe) => recipe.id === 'chili-recipe' ? { ...recipe, ingredients: ['3 cups beans'] } : recipe) }), mark('1 cup beans', 'available')],
     ['the dinner was changed', [], (state) => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, slots: plan.slots.map((slot) => slot.id === 'one' ? { id: 'one', date: slot.date } : slot) })) }), mark('1 cup beans', 'available')],
+    ['they unchecked one dinner’s part of the line', [(state) => setAvailability(state, 'plan', 'one:1', 'available')], (state) => setAvailability(state, 'plan', 'one:1', 'skipped'), (state) => setAvailability(state, 'plan', 'two:1', 'available')],
+    ['the dinner that the food moved to was changed', [mark('1 cup beans', 'available'), mark('1 cup beans', 'skipped'), swapDays], (state) => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, slots: plan.slots.map((slot) => slot.id === 'two' ? { id: 'two', date: slot.date } : slot) })) }), mark('1 cup beans', 'available')],
+    ['a swap was added', [], (state) => ({ ...state, household: { ...state.household, swaps: [{ id: 'swap', from: 'beans', use: 'white beans' }] } }), mark('1 cup beans', 'available')],
     ['a household rule changed', [], (state) => ({ ...state, household: { ...state.household, hardRestrictions: [{ id: 'nuts', label: 'Nuts' }] } }), mark('1 cup beans', 'available')],
     ['a trip was recorded without what the list now says', [], mark('1 cup beans', 'available'), trip],
   ])('still asks when %s', async (_case, before, theirs, mine) => {
@@ -579,6 +593,24 @@ describe('two people shopping from one list', () => {
     await store.retry()
     expect(store.getSnapshot()).toMatchObject({ save: 'saved', state: server.state() })
     expect(statuses(server.state())).toMatchObject({ '1 cup beans': 'checked', '1 cup lentils': 'checked' })
+  })
+
+  it('keeps going through a long run of checks when every other save comes second', async () => {
+    const server = fakeServer(week())
+    let posts = 0
+    const store = createSharedHousehold(session, (async (input, init) => {
+      if (init?.method === 'POST') {
+        posts += 1
+        if (posts % 2) server.write((state) => withMeal(state, 'stew', `Stew ${posts}`))
+        else if (posts < 16) edit(store, mark('1 cup beans', posts % 4 ? 'available' : 'skipped'))
+      }
+      return server.fetch(input, init)
+    }) as typeof fetch)
+    await store.refresh()
+    edit(store, mark('1 cup lentils', 'available'))
+    await settled(store)
+    expect(posts).toBeGreaterThan(10)
+    expect(store.getSnapshot().save).toBe('saved')
   })
 
   it('stops after a few tries when someone always saves first, and keeps the check', async () => {

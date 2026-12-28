@@ -180,6 +180,7 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
       if (body) {
         for (const row of inFlight.changes) records.set(recordKey(row), row)
         inFlight = undefined
+        catchUps = 0
         publish({ revision: body.revision as number })
       } else if (status === 403) revoke()
       else if (status === 409) { inFlight = undefined; catchUps += 1; if (!await catchUp(catchUps < maxCatchUps)) return }

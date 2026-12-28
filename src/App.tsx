@@ -13,6 +13,7 @@ import { buildWeeklyPlan } from './domain/weeklyPlan'
 import { currentWeek } from './domain/currentWeek'
 import { currentReviewSlots, dinnerIssues, leftoverConsumer } from './domain/dinnerIssues'
 import { confirmTrip, setAvailability, setPerishable } from './domain/shoppingList'
+import { onlyMarksShopping } from './domain/sharedShopping'
 import { repairWastesFood } from './domain/dinnerChange'
 import { adaptSharedMeal, previewRepair, type RepairChoice, type RepairPreview } from './domain/repair'
 import { confirmFailedLeftover, unresolvedFailedLeftovers } from './domain/failedLeftovers'
@@ -155,6 +156,8 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   const state = shared?.snapshot.state ?? browserState
   const [saveStatus, setSaveStatus] = useState<'saved' | 'unsaved'>(initialUnsaved ? 'unsaved' : 'saved')
   const [message, setMessage] = useState('')
+  /** A newer version reset something left open in Plan while another screen was showing. */
+  const [planReset, setPlanReset] = useState(false)
   const [recipeList, setRecipeList] = useState(listStart)
   const [ingredientAnswers, setIngredientAnswers] = useState<{ restrictions: string; answers: Answers }>()
   const [importFile, setImportFile] = useState<ImportFile>()
@@ -219,13 +222,15 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
       setRepairPreview(undefined)
       setPerishableAcknowledged(false)
       if (feedbackTarget && (!unchanged(feedbackTarget.planId, feedbackTarget.slotId) || feedbackBasis(shown.state) !== feedbackBasis(state))) { setFeedbackTarget(undefined); setFeedbackCorrectionId(undefined) }
-      // As after a reload: whatever still needs review is worked out from the new version.
-      setReviewNeeded(new Set())
+      // As after a reload: whatever still needs review is worked out from the new version. Marks on a shopping list settle none of it.
+      if (!onlyMarksShopping(shown.state, state)) setReviewNeeded(new Set())
       const repairing = repairOpen && unchanged(repairPlanId, repairSlotId) && !failedLeftovers.some((item) => item.planId === repairPlanId && item.dependentSlotId === repairSlotId)
       const failure = openFailure ?? (repairing ? undefined : failed)
       setFailedRepair((current) => failure && { planId: failure.planId, dependentSlotId: failure.dependentSlotId, opened: (current?.opened ?? 0) + 1, focus: false })
       if (!repairing && (failure || (repairSlotId && !unchanged(repairPlanId, repairSlotId)))) { setRepairPlanId(''); setRepairSlotId(undefined); setRepairOpen(false) }
       if (!following) setMessage(householdChanged)
+      // What was left open in Plan is gone, so say so there.
+      else if (weeklyPreview || repairPreview || (canEdit && openFailure)) setPlanReset(true)
     }
   }
 
@@ -616,7 +621,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     const issues: Issue[] = [...(failedLeftovers.some((item) => item.dependentSlotId === slot.id) ? ['failed-leftovers' as const, ...dinnerIssues(state, plan, slot).filter((issue) => issue !== 'leftovers')] : dinnerIssues(state, plan, slot))]
     return issues.length || slot.dinnerReadyAt || !reviewNeeded.has(`${plan.id}:${slot.id}`) ? issues : ['changed']
   }
-  const navigate = (next: Destination) => { setMessage(''); setDestination(next) }
+  const navigate = (next: Destination) => { setMessage(next === 'Plan' && planReset ? householdChanged : ''); if (next === 'Plan') setPlanReset(false); setDestination(next) }
   const openDinner = (planId: string, slotId: string) => { setMessage(''); setDestination('Today', { opened: { planId, slotId } }) }
   /** One dinner is changed at a time. A shortfall has its own review. */
   const openRepair = (planId: string, slotId: string) => {

@@ -383,6 +383,42 @@ describe('shared household app', () => {
       expect(hidden.gets).toBe(0)
     })
 
+    it('says in Plan that a preview left there was reset by a change Shop picked up', async () => {
+      const server = serve(planned())
+      render(<App household={household} />)
+      await ready()
+      await openRepair()
+      go('Shop')
+      await pass(100)
+      server.write(check('one:0'))
+      await pass(15_000)
+      expect(screen.queryByText(/Your household changed/)).not.toBeInTheDocument()
+      go('Plan')
+      expect(screen.getByText(/Your household changed/)).toBeInTheDocument()
+      expect(screen.queryByText('What will change')).not.toBeInTheDocument()
+      go('Shop')
+      go('Plan')
+      expect(screen.queryByText(/Your household changed/)).not.toBeInTheDocument()
+    })
+
+    it('follows on Today, except while a dinner is being given feedback', async () => {
+      const state = planned()
+      const date = new Intl.DateTimeFormat('en-CA').format(new Date())
+      state.plans[0].slots[0] = { ...state.plans[0].slots[0], date, dinnerReadyAt: new Date().toISOString() }
+      const server = serve(state)
+      render(<App household={household} />)
+      await ready()
+      go('Today')
+      await pass(100)
+      server.write(rename('tacos', 'Fish tacos'))
+      await pass(15_000)
+      expect(screen.getAllByText(/Fish tacos/).length).toBeGreaterThan(0)
+      fireEvent.click(screen.getByRole('button', { name: /^Add feedback/ }))
+      const open = counted(server)
+      await pass(60_000)
+      expect(open.gets).toBe(0)
+    })
+
     it('leaves a week that is being planned alone', async () => {
       const server = serve(library())
       render(<App household={household} />)
