@@ -58,11 +58,34 @@ function avoidOf(labels: string[]): Avoid {
 const includes = (words: string[], phrase: string[]) => words.some((_, at) => phrase.every((word, offset) => words[at + offset] === word))
 const optional = new Set(['optional', 'omit', 'optionally'])
 
-function readLine(said: string, avoid: Avoid, state: AppStateV4) {
-  const { rest: line, used } = swapLine(state.household.swaps ?? [], said)
+/** What a line says a food is without, or made to replace, and its other words. */
+function claimsIn(line: string): { claimed: string[]; words: string[] } {
   let words = wordsOf(line.replace(/\b(?:sugar|fat|salt|cage)[ -]free\b|\bfree[ -]range\b/gi, ' '))
   const claimed: string[] = []
-  for (const claim of claims) for (let at = words.length - claim.length; at >= 0; at--) if (claim.every((word, offset) => words[at + offset] === word)) { words = [...words.slice(0, at), ...words.slice(at + claim.length)]; if (!claimed.length) claimed.push(claim.join(' ')) }
+  for (const claim of claims) for (let at = words.length - claim.length; at >= 0; at--) if (claim.every((word, offset) => words[at + offset] === word)) { words = [...words.slice(0, at), ...words.slice(at + claim.length)]; claimed.push(claim.join(' ')) }
+  return { claimed, words }
+}
+
+/**
+ * Gives, for some text, all in it that could matter to the restrictions. Two foods are only the same to the household
+ * where this is the same. It says nothing about whether either one is fine.
+ */
+export function restrictionMarks(labels: string[]): (text: string) => string {
+  if (!labels.length) return () => ''
+  const avoid = avoidOf(labels)
+  const every = avoid.unclear.length > 0 || avoid.words.length > 0
+  const matters = (tag: string) => { const name = tag.replace('~', ''); return every || tag === '~all' || avoid.tags.has(name) || avoid.near.has(name) }
+  return (text) => {
+    const { claimed, words } = claimsIn(text)
+    const foods = readFoods(words).flatMap((part) => 'food' in part ? [part.food] : [])
+    return JSON.stringify([claimed, foods.flatMap(({ tags }) => [...tags].filter(matters)), foods.flatMap(({ phrase }) => avoid.words.some((name) => includes(wordsOf(phrase), name)) ? [phrase] : []), avoid.words.length > 0 && foods.some((food) => food.made)]
+      .map((marks) => Array.isArray(marks) ? [...new Set(marks)].sort() : marks))
+  }
+}
+
+function readLine(said: string, avoid: Avoid, state: AppStateV4) {
+  const { rest: line, used } = swapLine(state.household.swaps ?? [], said)
+  const { claimed, words } = claimsIn(line)
   const choiceOf = (at: number) => words.slice(0, at).filter((word) => word === 'or' || word === '/').length
   const parts = readFoods(words)
   const isAvoided = ({ tags, phrase }: Food) => avoid.words.some((name) => includes(wordsOf(phrase), name)) || [...tags].some((tag) => avoid.tags.has(tag))

@@ -273,7 +273,11 @@ describe('record API', () => {
   it.each([
     [{ swaps: [{ id: 'swap1', from: 'cream', use: 'oat cream', avoid: 'Acme', checkedFor: ['Dairy'] }] }, 200],
     [{ swaps: [{ id: 'swap1', from: 'cream' }] }, 400],
-  ])('accepts the household swaps only when they are complete', async (more, status) => {
+    [{ groceryNames: [{ id: 'name1', name: 'scallion', as: 'leek' }] }, 200],
+    [{ groceryNames: [{ id: 'name1', name: 'scallion' }] }, 400],
+    [{ groceryNames: [{ id: 'name1', name: 'scallion', as: 'leek', note: 'x' }] }, 400],
+    [{ groceryNames: [{ id: 'name1', name: 'scallion', as: 'leek' }, { id: 'name1', name: 'yam', as: 'potato' }] }, 400],
+  ])('accepts the household swaps and shopping list names only when they are complete: %j', async (more, status) => {
     mockAffected([{ seq: 1, kind: 'settings', id: 'settings', value: { diners: [], hardRestrictions: [], scheduleExceptions: [] } }])
     const response = await handler.fetch(new Request('https://dinner.example/api/records', { method: 'POST', headers, body: JSON.stringify({
       householdId, expectedRevision: 0, idempotencyKey: 'new-swap', changes: [{ kind: 'settings', id: 'settings', value: { diners: [], hardRestrictions: [], scheduleExceptions: [], ...more } }],

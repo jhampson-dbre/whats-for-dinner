@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { dinnerIssues, leftoverConsumer } from '../domain/dinnerIssues'
+import { nameSentence, type GroceryName } from '../domain/groceryGroups'
 import { recipesUsing, swapChecked, type Swap } from '../domain/swaps'
 import type { AppStateV4 } from '../state/schema'
 import { useCanEdit } from '../ui/canEdit'
@@ -22,6 +23,7 @@ export type HouseholdActions = {
   /** Without an id it is a new swap. */
   onSaveSwap: (swap: SwapDraft) => boolean
   onRemoveSwap: (swap: Swap) => void
+  onRemoveName: (entry: GroceryName) => void
   onReviewMeal: (mealId: string) => void
   onPlan: () => void
   onFocus: (id: string) => void
@@ -61,7 +63,7 @@ export function HouseholdView({ state, access, data, actions }: {
 }) {
   const canEdit = useCanEdit()
   const [editing, setEditing] = useState<string>()
-  const { diners, hardRestrictions, swaps = [] } = state.household
+  const { diners, hardRestrictions, swaps = [], groceryNames = [] } = state.household
   const present = diners.filter((diner) => diner.active)
   const removed = diners.filter((diner) => !diner.active)
   const checks = state.plans.filter((plan) => plan.confirmed).flatMap((plan) => plan.slots.filter((slot) => dinnerIssues(state, plan, slot).includes('compatibility')))
@@ -114,6 +116,11 @@ export function HouseholdView({ state, access, data, actions }: {
         : row(swap.id, swap.use, [`Instead of ${swap.from}`, ...(swap.avoid ? [`not ${swap.avoid}`] : []), count(recipesUsing(state, swap).length, 'recipe'), ...(swapChecked(state, swap) ? [] : ['not checked for your hard restrictions yet'])].join(' · '), 'Edit', () => actions.onRemoveSwap(swap), `Remove swap ${swap.use}`)}</li>)}</ul>}
       {canEdit && <details><summary>Add a swap</summary><SwapForm state={state} onSave={actions.onSaveSwap} /></details>}
     </section>
+    {(canEdit || groceryNames.length > 0) && <section className="surface swaps" aria-labelledby="grocery-names-heading">
+      <h2 id="grocery-names-heading" tabIndex={-1}>Shopping list names</h2>
+      <p className="small muted">Recipes can use different words for one thing to buy.{canEdit && ' When the shopping list has something twice, or puts two things together that are not the same, change it there. What you change is kept here.'}</p>
+      {groceryNames.length > 0 && <ul className="action-list">{groceryNames.map((entry) => <li key={entry.id}><span>{nameSentence(entry)}</span>{canEdit && <button className="text-button" aria-label={`Remove ${nameSentence(entry)}`} onClick={() => actions.onRemoveName(entry)}>Remove</button>}</li>)}</ul>}
+    </section>}
     {access}
     <section className="surface" aria-labelledby="data-heading"><h2 id="data-heading">Copies of your data</h2>{data}</section>
   </>

@@ -35,6 +35,7 @@ const checkedFor = z.array(shortText).max(50).optional()
 /** `use` is one of the recipe's ingredient lines. Without it, the line that `was` there is left out. */
 const recipeSwapSchema = z.object({ was: importedItem, use: importedItem.optional(), avoid: shortText.optional(), checkedFor }).strict()
 const swapSchema = z.object({ id, from: shortText, use: shortText, avoid: shortText.optional(), checkedFor }).strict()
+const groceryNameSchema = z.object({ id, name: shortText, as: shortText }).strict()
 const v4RecipeSchema = v3RecipeSchema.extend({ handsOffSlowCooker: z.literal(true).optional(), swaps: z.array(recipeSwapSchema).max(100).optional() })
 const planSlotSchema = z.object({
   id, date, mealId: id.optional(), recipeId: id.optional(), leftoverLotIds: z.array(id).max(50).optional(), leftoverDependencyIds: z.array(id).max(50).optional(), leftoverFromSlotId: id.optional(),
@@ -77,15 +78,16 @@ function duplicateIds(ctx: z.RefinementCtx, values: { id: string; path: (string 
   })
 }
 
-const appStateSchema = <P extends typeof planSchema | typeof v4PlanSchema = typeof planSchema>(schemaVersion: 1 | 2 | 3 | 4, recipe = recipeSchema, plan: P = planSchema as P, outcome = outcomeSchema, scheduleException = scheduleExceptionSchema, swaps: { swaps?: z.ZodOptional<z.ZodArray<typeof swapSchema>> } = {}) => z.object({
+const appStateSchema = <P extends typeof planSchema | typeof v4PlanSchema = typeof planSchema>(schemaVersion: 1 | 2 | 3 | 4, recipe = recipeSchema, plan: P = planSchema as P, outcome = outcomeSchema, scheduleException = scheduleExceptionSchema, more: { swaps?: z.ZodOptional<z.ZodArray<typeof swapSchema>>; groceryNames?: z.ZodOptional<z.ZodArray<typeof groceryNameSchema>> } = {}) => z.object({
   schemaVersion: z.literal(schemaVersion),
-  household: z.object({ diners: z.array(dinerSchema).max(20), hardRestrictions: z.array(restrictionSchema).max(50), scheduleExceptions: z.array(scheduleException).max(100), ...swaps }).strict(),
+  household: z.object({ diners: z.array(dinerSchema).max(20), hardRestrictions: z.array(restrictionSchema).max(50), scheduleExceptions: z.array(scheduleException).max(100), ...more }).strict(),
   meals: z.array(mealSchema).max(500), recipes: z.array(recipe).max(1_000), plans: z.array(plan).max(100), leftoverLots: z.array(leftoverLotSchema).max(500), outcomes: z.array(outcome).max(2_000),
 }).strict().superRefine((state, ctx) => {
   duplicateIds(ctx, state.household.diners.map((value, index) => ({ id: value.id, path: ['household', 'diners', index] })))
   duplicateIds(ctx, state.household.hardRestrictions.map((value, index) => ({ id: value.id, path: ['household', 'hardRestrictions', index] })))
   duplicateIds(ctx, state.household.scheduleExceptions.map((value, index) => ({ id: value.id, path: ['household', 'scheduleExceptions', index] })))
   duplicateIds(ctx, ((state.household as { swaps?: { id: string }[] }).swaps ?? []).map((value, index) => ({ id: value.id, path: ['household', 'swaps', index] })))
+  duplicateIds(ctx, ((state.household as { groceryNames?: { id: string }[] }).groceryNames ?? []).map((value, index) => ({ id: value.id, path: ['household', 'groceryNames', index] })))
   duplicateIds(ctx, state.meals.map((value, index) => ({ id: value.id, path: ['meals', index] })))
   duplicateIds(ctx, state.recipes.map((value, index) => ({ id: value.id, path: ['recipes', index] })))
   duplicateIds(ctx, state.plans.map((value, index) => ({ id: value.id, path: ['plans', index] })))
@@ -196,6 +198,6 @@ export const appStateV2Schema = appStateSchema(2)
 export type AppStateV2 = z.infer<typeof appStateV2Schema>
 export const appStateV3Schema = appStateSchema(3, v3RecipeSchema, v3PlanSchema, v3OutcomeSchema)
 export type AppStateV3 = z.infer<typeof appStateV3Schema>
-export const appStateV4Schema = appStateSchema(4, v4RecipeSchema, v4PlanSchema, v3OutcomeSchema, v4ScheduleExceptionSchema, { swaps: z.array(swapSchema).max(100).optional() })
+export const appStateV4Schema = appStateSchema(4, v4RecipeSchema, v4PlanSchema, v3OutcomeSchema, v4ScheduleExceptionSchema, { swaps: z.array(swapSchema).max(100).optional(), groceryNames: z.array(groceryNameSchema).max(200).optional() })
 type PlanV4 = Omit<AppStateV3['plans'][number], 'shopping'> & { shopping?: z.infer<typeof v4ShoppingSchema> }
-export type AppStateV4 = Omit<AppStateV3, 'schemaVersion' | 'household' | 'recipes' | 'plans'> & { schemaVersion: 4; plans: PlanV4[]; household: Omit<AppStateV3['household'], 'scheduleExceptions'> & { scheduleExceptions: Array<AppStateV3['household']['scheduleExceptions'][number] & { handsOff?: true }>; swaps?: z.infer<typeof swapSchema>[] }; recipes: Array<AppStateV3['recipes'][number] & { leftoverQuantityMultiplier?: 1.5 | 2; handsOffSlowCooker?: true; swaps?: z.infer<typeof recipeSwapSchema>[] }> }
+export type AppStateV4 = Omit<AppStateV3, 'schemaVersion' | 'household' | 'recipes' | 'plans'> & { schemaVersion: 4; plans: PlanV4[]; household: Omit<AppStateV3['household'], 'scheduleExceptions'> & { scheduleExceptions: Array<AppStateV3['household']['scheduleExceptions'][number] & { handsOff?: true }>; swaps?: z.infer<typeof swapSchema>[]; groceryNames?: z.infer<typeof groceryNameSchema>[] }; recipes: Array<AppStateV3['recipes'][number] & { leftoverQuantityMultiplier?: 1.5 | 2; handsOffSlowCooker?: true; swaps?: z.infer<typeof recipeSwapSchema>[] }> }

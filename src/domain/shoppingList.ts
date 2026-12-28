@@ -66,7 +66,7 @@ function needs(state: AppStateV4, plan: Plan, mayTake: (slotId: string, item: It
   return all
 }
 
-function statusOf(lines: Array<{ checked: boolean; unavailable: boolean }>): RowStatus {
+export function statusOf(lines: Array<{ checked: boolean; unavailable: boolean }>): RowStatus {
   const checked = lines.filter((line) => line.checked).length
   if (checked === lines.length) return 'checked'
   if (lines.some((line) => line.unavailable)) return checked ? 'rest-unavailable' : 'unavailable'

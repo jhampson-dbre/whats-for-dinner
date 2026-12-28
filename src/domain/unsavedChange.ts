@@ -1,6 +1,7 @@
 import { sameValue, validSharedState } from '../state/records'
 import type { AppStateV4 } from '../state/schema'
 import { dinnerIssues } from './dinnerIssues'
+import { namesClash, type GroceryName } from './groceryGroups'
 import { wastesFreshFood } from './shoppingList'
 import { lostCheck, reopenShopping, sharedName, usedLines } from './swaps'
 import { mealRecipes, recheck } from './upkeep'
@@ -54,6 +55,21 @@ function mergeList<T extends { id?: string }>(base: T[] = [], draft: T[] = [], c
 
 const mergeFields = <T extends object>(before: T, mine: T, theirs: T): T => take(mine, theirs, changedKeys(before, mine))
 
+function mergeNames(base: GroceryName[] = [], draft: GroceryName[] = [], current: GroceryName[] = []): GroceryName[] {
+  const redo = ({ name }: GroceryName) => new Redo(`How ${name} is listed was changed in the meantime. Look at the shopping list again before you change it.`)
+  const removed = base.find((item) => !byId(draft).has(item.id) && byId(current).has(item.id) && !sameValue(byId(current).get(item.id), item))
+  if (removed) throw redo(removed)
+  // Two people who put the same items together have said one thing.
+  const said = draft.filter((item) => byId(base).has(item.id) || !current.some((other) => other.name === item.name && other.as === item.as))
+  const names = mergeList(base, said, current, (before, mine, theirs) => {
+    if (!sameValue(before, theirs) && !sameValue(mine, theirs)) throw redo(before)
+    return mine
+  })
+  const clash = sameValue(base, draft) || namesClash(draft) || namesClash(current) ? undefined : namesClash(names)
+  if (clash) throw redo(clash)
+  return names
+}
+
 function mergeHousehold(base: Household, draft: Household, current: Household): Household {
   const nights = (household: Household, date: string) => household.scheduleExceptions.filter((item) => item.date === date)
   const dates = [...new Set([...base.scheduleExceptions, ...draft.scheduleExceptions].map((item) => item.date))].filter((date) => !sameValue(nights(base, date), nights(draft, date)))
@@ -68,8 +84,9 @@ function mergeHousehold(base: Household, draft: Household, current: Household): 
   })
   const clash = !sameValue(base.swaps, draft.swaps) && sharedName(swaps)
   if (clash) throw new Redo(`${clash[0].use} and ${clash[1].use} are both for ${clash[1].from}. Look at the swaps again before you add yours.`)
+  const groceryNames = mergeNames(base.groceryNames, draft.groceryNames, current.groceryNames)
   return {
-    ...(swaps.length && { swaps }),
+    ...(swaps.length && { swaps }), ...(groceryNames.length && { groceryNames }),
     diners: mergeList(base.diners, draft.diners, current.diners, mergeFields),
     hardRestrictions: mergeList(base.hardRestrictions, draft.hardRestrictions, current.hardRestrictions, (before, mine, theirs) => {
       if (!sameValue(before, theirs) && !sameValue(mine, theirs)) throw new Redo(`${before.label} was changed in the meantime. Look at the restriction again before you change it.`)
@@ -153,7 +170,7 @@ function checkNames(draft: AppStateV4, base: AppStateV4, next: AppStateV4) {
 /** Whether anything they changed since `base` is missing from `next`. */
 function replacesTheirs(base: AppStateV4, current: AppStateV4, next: AppStateV4): boolean {
   const records = ({ household, meals, recipes, plans, leftoverLots, outcomes }: AppStateV4) => new Map<string, object>([
-    ...household.diners.map((item) => [`diner ${item.id}`, item] as const), ...household.hardRestrictions.map((item) => [`restriction ${item.id}`, item] as const), ...(household.swaps ?? []).map((item) => [`swap ${item.id}`, item] as const),
+    ...household.diners.map((item) => [`diner ${item.id}`, item] as const), ...household.hardRestrictions.map((item) => [`restriction ${item.id}`, item] as const), ...(household.swaps ?? []).map((item) => [`swap ${item.id}`, item] as const), ...(household.groceryNames ?? []).map((item) => [`grocery name ${item.id}`, item] as const),
     ...household.scheduleExceptions.map((item) => [`night ${item.date}`, { ...item, id: undefined }] as const),
     ...meals.map((item) => [`meal ${item.id}`, item] as const), ...recipes.map((item) => [`recipe ${item.id}`, item] as const),
     ...plans.flatMap((plan) => [...plan.slots.map((item) => [`slot ${item.id}`, item] as const), ...(plan.shopping?.items ?? []).map((item) => [`item ${plan.id} ${item.id}`, item] as const)]),

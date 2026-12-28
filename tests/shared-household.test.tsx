@@ -255,6 +255,26 @@ describe('shared household across the app, API, and database', () => {
     expect(after.meals.find((meal) => meal.id === 'pasta')).not.toHaveProperty('recipeIds')
   }, 90_000)
 
+  it('shares what the shopping list combines, for one to teach and the other to take back', async () => {
+    const member = await join()
+    await edit(member, week)
+    expect(await edit(member, (state) => ({ ...state, household: { ...state.household, groceryNames: [{ id: 'taught', name: 'soup base', as: 'pasta base' }] } }))).toBe('saved')
+    render(<App household={as('creator')} />)
+    await saved()
+    go('Shop')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Pasta base, 2 cups' }))
+    await saved()
+    await member.refresh()
+    const { household, plans } = member.getSnapshot().state!
+    expect(household.groceryNames).toEqual([{ id: 'taught', name: 'soup base', as: 'pasta base' }])
+    expect(plans[0].shopping!.items.map(({ sourceLines, availability }) => [sourceLines[0], availability]).sort()).toEqual([['1 cup pasta base', 'available'], ['1 cup soup base', 'available']])
+    go('Household')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove soup base is listed as pasta base' }))
+    await saved()
+    await member.refresh()
+    expect(member.getSnapshot().state!.household).not.toHaveProperty('groceryNames')
+  }, 90_000)
+
   it('stops the second of two simultaneous edits, then removes content once access is revoked', async () => {
     const member = await join()
     await edit(member, library)

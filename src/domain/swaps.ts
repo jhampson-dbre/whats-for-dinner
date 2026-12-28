@@ -217,16 +217,18 @@ export function shownLine(state: AppStateV4, line: string, own?: RecipeSwap): Sh
   return { text, ...((own || text !== line) && { was: own?.was ?? line }), avoid: [...new Set([own, ...used].flatMap((swap) => swap?.avoid ?? []))], ...(own && { own }) }
 }
 
+/** `used` are the always swaps that it follows, and `rest` is what it says besides them. */
+export type GroceryLine = ShownLine & { used: Swap[]; rest: string }
 /** A line of the shopping list. It may stand for the same line in several recipes. Without dinners, any recipe counts. */
-export function shownGrocery(state: AppStateV4, slots: { mealId?: string; recipeId?: string }[] | undefined, label: string): ShownLine {
+export function shownGrocery(state: AppStateV4, slots: { mealId?: string; recipeId?: string }[] | undefined, label: string): GroceryLine {
   const key = normalizedIngredientLine(label)
   const isLine = (line?: string) => line !== undefined && normalizedIngredientLine(line) === key
   const recipes = (slots ? slots.flatMap((slot) => state.recipes.find((recipe) => recipe.id === slot.recipeId) ?? state.recipes.find((recipe) => recipe.mealId === slot.mealId) ?? []) : state.recipes).filter((recipe) => recipe.ingredients?.some(isLine))
   const owns = recipes.map((recipe) => recipeSwaps(recipe).filter((swap) => isLine(swap.use)))
   // Where another recipe needs the same line, the always swap still has to be followed.
   const own = owns.length > 0 && owns.every((swaps) => swaps.length > 0)
-  const { text, used } = swapLine(own ? [] : swapsOf(state), label)
-  return { text, ...(text !== label && { was: label }), avoid: [...new Set([...owns.flat(), ...used].flatMap((swap) => swap.avoid ?? []))] }
+  const { text, used, rest } = swapLine(own ? [] : swapsOf(state), label)
+  return { text, ...(text !== label && { was: label }), avoid: [...new Set([...owns.flat(), ...used].flatMap((swap) => swap.avoid ?? []))], used, rest }
 }
 /** The same in one text, for a sentence. */
 export const groceryText = (state: AppStateV4, label: string) => { const { text, avoid } = shownGrocery(state, undefined, label); return avoid.length ? `${text} (not ${avoid.join(' or ')})` : text }

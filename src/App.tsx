@@ -12,6 +12,7 @@ import { appStateV4Schema, type AppStateV4 } from './state/schema'
 import { buildWeeklyPlan } from './domain/weeklyPlan'
 import { currentWeek } from './domain/currentWeek'
 import { currentReviewSlots, dinnerIssues, leftoverConsumer } from './domain/dinnerIssues'
+import { combineItems, combineProblem, listSeparately, namesProblem, nameSentence, nameText, removeGroceryName } from './domain/groceryGroups'
 import { confirmTrip, setAvailability, setPerishable } from './domain/shoppingList'
 import { repairWastesFood } from './domain/dinnerChange'
 import { adaptSharedMeal, previewRepair, type RepairChoice, type RepairPreview } from './domain/repair'
@@ -565,6 +566,14 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     return saveHousehold(next, `${swap.use === undefined ? 'Left out of' : 'Swapped in'} ${recipe.title}.${lostChecks(next)}`)
   }
   const undoSwap: MealActions['onUndoSwap'] = (recipe, swap) => { const next = undoRecipeSwap(state, recipe.id, swap); return saveHousehold(next, `${recipe.title} is back to ${swap.was}.${lostChecks(next)}`) }
+  /* Shopping list names. They only change how the list is shown, so nothing that was checked is opened again. */
+  const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
+  const undoNote = 'from now on, in every week. You can undo this in Household.'
+  const nameItem = (next: AppStateV4, done: string): boolean => {
+    if (refused(namesProblem(next)) || !saveHousehold(next, done, false)) return false
+    requestFocus('grocery-heading')
+    return true
+  }
   const takeAway = (diner: { id: string; name: string }) => {
     if (refused(state.household.diners.filter((item) => item.active).length < 2 ? 'A household needs at least one diner. Add someone else first.' : undefined)) return
     const theirs = state.household.hardRestrictions.filter((item) => item.dinerId === diner.id).map((item) => item.label)
@@ -732,8 +741,13 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
         onReplace={({ plan, slot }) => openRepair(plan.id, slot.id)} actions={{ onOpen: (slotId) => openDinner(week!.id, slotId), onChange: (slotId) => openRepair(week!.id, slotId), onStopChanging: () => editing?.close(), onKeep: (slotId) => keepDinner(week!.id, slotId), onReviewMeal: openMeal, onCapacity: setCapacity }} />}
       {destination === 'Shop' && <ShopView state={state} plans={weeks} plan={week} onChoose={setWeekId} onPlan={() => navigate('Plan')}
         actions={{
-          onMark: (id, availability) => { commit(setAvailability(state, week!.id, id, availability), false) },
-          onPerishable: (id, perishable) => { commit(setPerishable(state, week!.id, id, perishable), false) },
+          onMark: (ids, availability) => { commit(ids.reduce((next, id) => setAvailability(next, week!.id, id, availability), state), false) },
+          onPerishable: (ids, perishable) => { commit(ids.reduce((next, id) => setPerishable(next, week!.id, id, perishable), state), false) },
+          onCombine: (from, into) => !refused(combineProblem(state, from, into)) && nameItem(combineItems(state, from, into, crypto.randomUUID()), `${sentence(nameSentence({ name: from.product, as: into.product }))} ${undoNote}`),
+          onListSeparately: ({ name, product }, group) => {
+            const next = listSeparately(state, name, product, crypto.randomUUID())
+            nameItem(next, next.household.groceryNames?.some((entry) => entry.name === name) ? `${sentence(nameText(name))} is listed separately ${undoNote}` : `${sentence(nameText(name))} is no longer listed as ${nameText(group.product)}.`)
+          },
           onConfirm: () => confirmCurrent('shopping'),
           onChange: (slotId) => { setDestination('Plan'); openRepair(week!.id, slotId) },
         }} />}
@@ -779,6 +793,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
             if (!window.confirm(`Stop using ${swap.use} for ${swap.from}?\n\nRecipes and the shopping list go back to what each recipe says.${lostChecks(next)}`)) return
             if (saveHousehold(next, `Swap removed.${lostChecks(next)}${reopened(next)}`)) requestFocus('swaps-heading')
           },
+          onRemoveName: (entry) => { if (saveHousehold(removeGroceryName(state, entry.id), `Removed. The shopping list goes by the recipes’ own words for ${nameText(entry.name)} again.`, false)) requestFocus('grocery-names-heading') },
           onReviewMeal: openMeal, onPlan: () => navigate('Plan'), onFocus: requestFocus,
         }}
         data={<>
