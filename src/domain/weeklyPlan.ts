@@ -178,7 +178,9 @@ function initialPlan(state: PlannerState, startDate: string, optionalAction: Opt
     const leastUsed = Math.min(...ranked.map((item) => item.used))
     const pool = ranked.filter((item) => item.used === leastUsed)
     const lastCooking = [...slots].reverse().find((slot) => slot.leftoverFrom === undefined)?.mealId
-    const covers = (item: typeof pool[number]) => item.leftoverDay !== undefined && needLeftovers.includes(dateAfter(startDate, item.leftoverDay))
+    // Leftovers go to hands-off nights before quick ones, so any planned leftovers help until every night that needs them has some.
+    const stillNeeded = needLeftovers.some((needed) => needed > date && ![...reservations.keys()].some((reserved) => dateAfter(startDate, reserved) === needed))
+    const covers = (item: typeof pool[number]) => stillNeeded && item.leftoverDay !== undefined
     const byScore = (a: typeof pool[number], b: typeof pool[number]) => b.score - a.score
     // Liked dinners outscore untried ones, so rest comes before score. Resting never helps a disliked dinner.
     const best = (items: typeof pool) => [...items].sort((a, b) => {
@@ -197,6 +199,11 @@ function initialPlan(state: PlannerState, startDate: string, optionalAction: Opt
     counts.set(selected.meal.id, selected.used + 1)
     if (selected.leftoverDay !== undefined) reservations.set(selected.leftoverDay, slots.length - 1)
     day++
+  }
+  // Name the dinner that taking no action really plans, which can need different leftovers.
+  if (optionalSelection && fallbackMealId) {
+    const noAction = initialPlan(state, startDate, 'fallback', takeoutDates)
+    if (noAction.kind === 'plan') fallbackMealId = noAction.slots[0].mealId
   }
   return { kind: 'plan', slots, excluded, ...(optionalMeal && fallbackMealId && { optional: { mealId: optionalMeal.id, fallbackMealId } }) }
 }

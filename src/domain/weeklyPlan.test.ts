@@ -369,6 +369,28 @@ describe('weekly plan', () => {
       expect(new Set(others).size).toBe(30)
     })
 
+    it('varies the other nights when a quick night and a hands-off night both need leftovers', () => {
+      const meals = [meal('chili', { plannedLeftoverDinner: true }), meal('stew', { plannedLeftoverDinner: true }), ...library(40)]
+      const plans: ReturnType<typeof confirmed>[] = []
+      const others: string[] = []
+      for (let week = 0; week < 4; week++) {
+        const start = addDays('2026-08-17', week * 7)
+        const { slots } = plan(buildWeeklyPlan({ ...base, meals, plans, household: { ...base.household, scheduleExceptions: [{ date: addDays(start, 2), constrained: true }, { date: addDays(start, 4), handsOff: true }] } } as Parameters<typeof buildWeeklyPlan>[0], start))
+        others.push(...slots.map((slot) => slot.mealId).filter((id) => id.startsWith('m')))
+        plans.push(confirmed(`week-${week}`, start, slots.map((slot) => slot.mealId)))
+      }
+      expect(new Set(others).size).toBe(12)
+    })
+
+    it('names the fallback that taking no action would plan', () => {
+      const state = { ...base, household: { ...base.household, scheduleExceptions: [{ date: '2026-08-19', handsOff: true }, { date: '2026-08-23', handsOff: true }] }, meals: [meal('m0', { plannedLeftoverDinner: true }), meal('m1'), meal('m2', { provisional: true })] }
+      for (const plans of [[], [confirmed('last', '2026-08-10', ['m0'])], [confirmed('last', '2026-08-10', ['m1'])]]) {
+        const used = plan(buildWeeklyPlan({ ...state, plans } as Parameters<typeof buildWeeklyPlan>[0], '2026-08-17', 'use'))
+        const noAction = plan(buildWeeklyPlan({ ...state, plans } as Parameters<typeof buildWeeklyPlan>[0], '2026-08-17'))
+        expect(used.optional?.fallbackMealId).toBe(noAction.slots[0].mealId)
+      }
+    })
+
     it('does not repeat last night to avoid the next confirmed night', () => {
       const state = { ...base, meals: [meal('strong'), meal('weak')], plans: [confirmed('last', '2026-08-16', ['strong']), confirmed('next', '2026-08-24', ['weak'])] }
       const ids = plan(buildWeeklyPlan(state, '2026-08-17')).slots.map((slot) => slot.mealId)
