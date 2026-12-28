@@ -384,7 +384,7 @@ fixture-proven Recipe Keeper fields for external recipe ID, title, source metada
 course/category, prep and cook duration, yield, ingredients, and instructions. Never
 render imported HTML or fetch source or image links. Bound title, source, category, and
 yield to 1 KiB each; ingredients and instructions to 500 items, 2 KiB per item, and
-128 KiB aggregate per field.
+128 KiB aggregate per field. A longer method paragraph is split into steps.
 
 ZIP bytes, HTML, images, and normalized candidates remain transient. Zod validates
 normalized drafts before review. Malformed, unnamed, or duplicate-ID records are
@@ -394,15 +394,17 @@ clears transient results and leaves runtime state unchanged.
 Seeding the library must not need a decision for each recipe. When the file is read,
 recipes with a dinner or main-dish course are ticked, and one press adds them as new
 familiar meals. Only the course decides this; titles and categories are not guessed
-from. A recipe whose name matches a meal or another recipe in the file is shown first
-and starts unticked. Ticking it adds it to that meal. Other courses, and recipes
+from. A recipe whose name matches a meal, or an earlier recipe in the file, is shown
+first with the reason and starts unticked. Ticking it adds it to that meal, unless the
+meal was removed or is full. A recipe too long for one record cannot be ticked. Other courses, and recipes
 without one, are listed separately and start unticked. Imported meals have unknown
 safety unless the household says that it checked every ticked recipe, and that answer
 is withdrawn when a tick or the household changes. Meals that still wait can be
 confirmed together under **Meals to check**, where none starts ticked.
 
 A long import is saved in several writes that each hold whole meals. The screen counts
-only what the household has saved, and what did not land stays in the file's list.
+only what the household has saved. If the rest is dropped, or someone else saves first,
+what did not land is in the file's list again.
 
 Each recipe can also be reviewed alone, which offers **Add as a new meal**, **Add as a
 version of an existing meal**, and **Save recipe only**, with contextual title suggestions. **Add as a new

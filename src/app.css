@@ -174,9 +174,12 @@ textarea { width: 100%; padding: 10px 12px; color: var(--ink); background: var(-
 .recipe-import > * { margin: 0; }
 .recipe-import > button { justify-self: start; }
 .tick-list { max-height: min(60vh, 34rem); margin: 0; padding: 0 12px; overflow-y: auto; border: 1px solid var(--line); border-radius: 6px; list-style: none; }
-.tick-list li { display: flex; gap: 12px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
-.tick-list li:last-child { border-bottom: 0; }
+.tick-list > li { display: flex; gap: 12px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
+.tick-list > li:last-child { border-bottom: 0; }
 .tick-list label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.tick-list > li:has(> details) { flex-wrap: wrap; }
+.tick-list details { font-size: .875rem; overflow-wrap: anywhere; }
+.tick-list details[open] { flex-basis: 100%; }
 .tick-list .tick-note { color: var(--warning); }
 .recipe-list + .recipe-import, .recipe-import + .recipe-list { margin-top: 16px; }
 .recipe-import .library-tools { margin: 0; }

@@ -413,6 +413,19 @@ describe('shared household state', () => {
     expect(store.getSnapshot().state?.meals).toHaveLength(101)
   })
 
+  it('saves edits made while a long, already checked import is still going out', async () => {
+    const server = fakeServer()
+    const store = await open(server)
+    const checked = (state: AppStateV4): AppStateV4 => ({ ...state, meals: state.meals.map((meal) => ({ ...meal, safetyReview: 'approved' })) })
+    edit(store, (state) => checked(library(state, 240)))
+    expect(edit(store, (state) => ({ ...state, recipes: state.recipes.map((recipe) => recipe.id === 'recipe0' ? { ...recipe, prepMinutes: 5 } : recipe) }))).toEqual({ accepted: true })
+    expect(edit(store, (state) => ({ ...state, household: { ...state.household, diners: [{ id: 'ava', name: 'Ava', active: true }], scheduleExceptions: [{ id: 'late', date: '2026-12-30', constrained: true }] } }))).toEqual({ accepted: true })
+    await settled(store)
+    expect(store.getSnapshot().save).toBe('saved')
+    expect(server.state().recipes.find((recipe) => recipe.id === 'recipe0')?.prepMinutes).toBe(5)
+    expect(server.state().meals.filter((meal) => meal.safetyReview === 'approved')).toHaveLength(240)
+  })
+
   it('never saves a compatibility answer ahead of the restriction it was given beside', async () => {
     const server = fakeServer(library(createEmptyAppState(), 150))
     const store = await open(server)

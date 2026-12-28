@@ -224,7 +224,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
       if (unmarksPlannedLeftovers(state, next)) return refuse('This meal still covers a planned leftover dinner. Finish that dinner and its feedback, or change it, first.')
       const result = shared.household.commit(next, state)
       if (!result.accepted) {
-        if (result.reason !== 'blocked') return refuse(refusals[result.reason])
+        if (result.reason !== 'blocked') return refuse(result.reason === 'too-large' && shared.snapshot.save === 'pending' ? 'Your last change is still being saved, so nothing else was changed. Try again when it is done.' : refusals[result.reason])
         setBlocked((count) => count + 1)
         return { saved: false, applied: false }
       }
@@ -516,7 +516,9 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   }
   const importProgress = lastImport && {
     saved: shared ? lastImport.recipeIds.filter((id) => shared.household.isSaved('recipe', id)).length : saveStatus === 'saved' ? lastImport.recipeIds.length : 0,
-    total: lastImport.recipeIds.length, pending: shared?.snapshot.save === 'pending', toCheck: lastImport.mealIds.filter((id) => needsCheck(state, id)).length,
+    total: lastImport.recipeIds.length, saving: shared?.snapshot.save === 'pending',
+    // The answer that a meal is not compatible stands. It is not waiting for one.
+    toCheck: lastImport.mealIds.filter((id) => needsCheck(state, id) && state.meals.find((meal) => meal.id === id)?.safetyReview !== 'rejected').length,
   }
   const confirmMany = (mealIds: string[]) => {
     const answered = new Set(mealIds)

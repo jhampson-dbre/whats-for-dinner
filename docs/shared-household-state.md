@@ -17,7 +17,7 @@
 
 ## What the store guarantees
 
-`createSharedHousehold(session)` exposes `getSnapshot`, `subscribe`, `refresh`, `commit`, `reapply`, `retry`, `settled`, `discardDraft`, and `renew` (which supplies a newer token source). Later screens should use these and not add their own persistence.
+`createSharedHousehold(session)` exposes `getSnapshot`, `subscribe`, `refresh`, `commit`, `reapply`, `retry`, `settled`, `isSaved`, `discardDraft`, and `renew` (which supplies a newer token source). Later screens should use these and not add their own persistence.
 
 - **One revision.** Loading pins every page to one household revision and starts again if it changes midway.
 - **Changed records only.** `commit(next, from)` compares `next` with the last saved records. `from` must be the `state` object that `next` was worked out from; if the state has moved on, the commit is refused as `stale`. Carry it, with the plan and slot ids, through any preview or confirmation.

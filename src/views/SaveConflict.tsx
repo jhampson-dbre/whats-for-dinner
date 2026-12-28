@@ -38,7 +38,7 @@ export function SaveConflict({ who, base, draft, current, reapplied, refused, on
   const replaces = reapplied.kind === 'ready' && reapplied.replaces
   return <>
     <h2>{who.charAt(0).toUpperCase() + who.slice(1)} changed your household first</h2>
-    <p>The household’s version is saved. Your change isn’t.</p>
+    <p>The household’s version is saved. What you changed below isn’t.</p>
     {current !== first && <p><strong>The household changed again since this opened. This shows its latest version.</strong></p>}
     {mine.length > 0 ? <ol className="compare">{mine.filter((row) => !folded.includes(row)).map((row) => <Compared key={row.key} row={row} who={who} />)}</ol> : <p>Your change was a small one that has nothing to compare.</p>}
     {folded.length > 0 && <details><summary>{count(folded.length, 'more unsaved change')} of yours</summary><ul>{folded.map((row) => <li key={row.key} className="compared-value">{row.title} · {row.field}: {row.mine}</li>)}</ul></details>}

@@ -334,7 +334,7 @@ describe('shared household across the app, API, and database', () => {
     fireEvent.click(await screen.findByRole('button', { name: answer }, { timeout: 30_000 }))
     if (answer === 'Save my change too') await screen.findByText(/^All 240 recipes are saved\. 240 meals wait/, undefined, { timeout: 30_000 })
     else {
-      await screen.findByText('100 of 240 recipes are saved. The rest are not.', undefined, slow)
+      await screen.findByText('Saved so far: 100 of 240 recipes. The rest are not saved.', undefined, slow)
       fireEvent.click(screen.getByRole('button', { name: 'Add 140 recipes as meals' }))
       await screen.findByText(/^All 140 recipes are saved\. 140 meals wait/, undefined, { timeout: 30_000 })
     }

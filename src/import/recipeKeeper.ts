@@ -61,7 +61,8 @@ const steps = (paragraph: string): string[] => {
   if (paragraph.length <= MAX_ITEM) return [paragraph]
   const part = paragraph.slice(0, MAX_ITEM)
   const at = [/^[^]*[.!?\n](?=\s)/, /^[^]*(?=\s)/].map((end) => end.exec(part)?.[0].length ?? 0).find((length) => length > 0) ?? MAX_ITEM - 1
-  return [part.slice(0, at).trim(), ...steps(paragraph.slice(at).trim())].filter(Boolean)
+  const cut = /[\uD800-\uDBFF]/.test(part[at - 1]) ? at - 1 : at
+  return [part.slice(0, cut).trim(), ...steps(paragraph.slice(cut).trim())].filter(Boolean)
 }
 const validName = (name: string) => name.length <= 255 && !/^(?:[A-Za-z]:|\/)|\\/.test(name) && !name.split('/').some((segment) => segment === '.' || segment === '..')
 

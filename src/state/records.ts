@@ -114,7 +114,14 @@ function libraryGroups(before: Map<string, RecordChange>, changes: RecordChange[
   const byMeal = new Map<string | undefined, RecordChange[]>()
   for (const row of changes.filter(added)) { const { mealId } = row.value as { mealId?: string }; byMeal.set(mealId, [...byMeal.get(mealId) ?? [], row]) }
   // An answer given beside a changed restriction or recipe was about that change, so it must not be saved without it.
-  const settled = !changes.some((row) => row.kind === 'settings' || (row.kind === 'recipe' && !added(row)))
+  type Settings = { diners: { id: string; active: boolean }[]; hardRestrictions: unknown[] }
+  const askedAbout = ({ diners, hardRestrictions }: Settings) => ({ hardRestrictions, away: diners.filter((diner) => !diner.active).map((diner) => diner.id) })
+  const settings = changes.find((row) => row.kind === 'settings')
+  const sameQuestion = !settings || sameValue(askedAbout((before.get(recordKey(settings))?.value ?? emptySettings) as Settings), askedAbout(settings.value as Settings))
+  const edited = changes.filter((row) => row.kind === 'recipe' && !added(row))
+  const recipeOf = new Set(edited.flatMap((row) => [row.value, before.get(recordKey(row))?.value].map((value) => (value as { mealId?: string }).mealId)))
+  const editedIds = new Set(edited.map((row) => row.id))
+  const settled = (meal: MealValue) => sameQuestion && !recipeOf.has(meal.id) && !meal.recipeIds?.some((id) => editedIds.has(id))
   const others = (meal: MealValue) => ({ ...meal, recipeIds: undefined, safetyReview: undefined })
   return [...(byMeal.get(undefined) ?? []).map((row) => [row]), ...changes.filter((row) => row.kind === 'meal').flatMap((row) => {
     const meal = row.value as MealValue
@@ -123,7 +130,7 @@ function libraryGroups(before: Map<string, RecordChange>, changes: RecordChange[
     const known = new Set([...prior?.recipeIds ?? [], ...recipes.map((recipe) => recipe.id)])
     const onlyAdds = (prior ? sameValue(others(prior), others(meal)) : !meal.adaptations && !meal.recoveryMealIds)
       && (prior?.recipeIds ?? []).every((id) => meal.recipeIds?.includes(id)) && (meal.recipeIds ?? []).every((id) => known.has(id))
-    return onlyAdds && (settled || meal.safetyReview !== 'approved') ? [[row, ...recipes]] : []
+    return onlyAdds && (settled(meal) || meal.safetyReview !== 'approved') ? [[row, ...recipes]] : []
   })]
 }
 

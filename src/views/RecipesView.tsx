@@ -98,7 +98,7 @@ export function RecipeList({ state, place, onPlace, onOpen, onAdd, onConfirmMany
         </select></label>
       </div>
       <p className="small muted" role="status">{!matches.length ? wanted.length ? 'Nothing here matches.' : 'Nothing in this list.' : page.length < matches.length ? `Showing ${page.length} of ${matches.length}.` : count(matches.length, 'result')}</p>
-      {toCheck.length > 1 && <CheckTogether state={state} meals={toCheck} onConfirm={onConfirmMany} />}
+      {toCheck.length > 0 && <CheckTogether state={state} meals={toCheck} onConfirm={onConfirmMany} />}
       {page.length > 0 && <ul className="recipe-list">{page.map((entry) => <li key={entryId(entry.open)}>
         <span className="recipe-mark"><Icon name={entry.slowCooker ? 'clock' : 'Recipes'} /></span>
         <div>

@@ -8,7 +8,7 @@ import { count, restrictionsText } from './dinners'
 export type ImportFile = { candidates: RecipeKeeperCandidate[]; skipped: number; ticks?: Record<string, boolean> }
 export type ImportChoice = { candidate: RecipeKeeperCandidate; destination: 'new' | 'existing' | 'recipe'; mealId: string; unfamiliar: boolean }
 /** How the last long import stands. `saved` counts what the household really has, not what is on its way. */
-export type ImportProgress = { saved: number; total: number; pending: boolean; toCheck: number }
+export type ImportProgress = { saved: number; total: number; saving: boolean; toCheck: number }
 
 const notes: Record<ImportNote['kind'], (name: string) => string> = {
   'same-meal': (name) => `You already have ${name}. Tick to add this recipe to it.`,
@@ -69,6 +69,8 @@ export function RecipeImport({ state, file, progress, onFile, onMessage, onAdd, 
   const already = (candidates?.length ?? 0) - rows.length
   const restrictions = restrictionsText(state)
   const checked = checkedFor === state
+  const unfinished = progress !== undefined && progress.saved < progress.total
+  const saving = unfinished && progress.saving
 
   const chosen = rows.find(({ candidate }) => candidate.externalId === chosenId)?.candidate
   const sameName = (name: string) => name.toLowerCase() === chosen?.title.toLowerCase()
@@ -80,19 +82,19 @@ export function RecipeImport({ state, file, progress, onFile, onMessage, onAdd, 
     <h2 id="recipe-keeper-heading" tabIndex={-1}>Bring your Recipe Keeper dinners</h2>
     <p>Choose the file you exported. Your dinners and main dishes are ticked for you, and everything else stays out. Nothing is saved until you add them.</p>
     <label>Recipe Keeper ZIP<input type="file" accept="application/zip,.zip" onChange={read} /></label>
-    <div role="status">{progress && <p>{progress.pending ? `Saving your recipes: ${progress.saved} of ${progress.total} so far. Keep this page open.`
-      : progress.saved < progress.total ? `${progress.saved} of ${count(progress.total, 'recipe')} ${progress.saved === 1 ? 'is' : 'are'} saved. The rest ${progress.total - progress.saved === 1 ? 'is' : 'are'} not.`
+    <div role="status">{progress && <p>{saving ? `Saving your recipes: ${progress.saved} of ${progress.total} so far. Keep this page open.`
+      : unfinished ? `Saved so far: ${progress.saved} of ${count(progress.total, 'recipe')}. The rest ${progress.total - progress.saved === 1 ? 'is' : 'are'} not saved.`
       : `${progress.total === 1 ? 'The recipe is' : `All ${progress.total} recipes are`} saved.${progress.toCheck ? ` ${count(progress.toCheck, 'meal waits', 'meals wait')} for a compatibility check before you can plan ${progress.toCheck === 1 ? 'it' : 'them'}.` : ''}`}</p>}</div>
-    {progress && !progress.pending && progress.saved === progress.total && progress.toCheck > 0 && <p><button onClick={onCheck}>Check them together</button></p>}
+    {progress && !unfinished && progress.toCheck > 0 && <p><button onClick={onCheck}>Check them together</button></p>}
     {file && !chosen && <div className="recipe-import">
       {rows.length ? <>
-        <h3>{dinners.length ? `${dinners.filter(ticked).length} of ${count(dinners.length, 'dinner')} ticked` : 'No dinners to add'}</h3>
-        <p>{dinners.length ? `${!leftOut ? 'Untick any you don’t want.' : `${count(leftOut, 'recipe')} at the top of the list ${leftOut === 1 ? 'is' : 'are'} not ticked, because of ${leftOut === 1 ? 'its name or length' : 'their names or length'}.${leftOut < dinners.length ? ' Untick any others you don’t want.' : ''}`}` : 'No recipe left in this file is filed under dinner or main dish. Tick any you want from the list.'}{already > 0 && ` ${count(already, 'recipe')} from this file ${already === 1 ? 'is' : 'are'} already saved.`}{file.skipped > 0 && ` ${count(file.skipped, 'recipe')} could not be read.`}</p>
+        <h3>{dinners.length ? `From your file: ${dinners.filter(ticked).length} of ${count(dinners.length, 'dinner')} ticked` : 'No dinners to add'}</h3>
+        <p>{dinners.length ? `${!leftOut ? 'Untick any you don’t want.' : `${count(leftOut, 'recipe')} at the top of the list ${leftOut === 1 ? 'is' : 'are'} not ticked, because of ${leftOut === 1 ? 'its name or length' : 'their names or length'}.${leftOut < dinners.length ? ' Untick any others you don’t want.' : ''}`}` : 'No recipe left in this file is filed under dinner or main dish. Tick any you want from the list.'}{already > 0 && !unfinished && ` ${count(already, 'recipe')} from this file ${already === 1 ? 'is' : 'are'} already saved.`}{file.skipped > 0 && ` ${count(file.skipped, 'recipe')} could not be read.`}</p>
         {restrictions && adding.length > 0 && <div>
           <label className="check-label"><input type="checkbox" checked={checked} onChange={(event) => setCheckedFor(event.target.checked ? state : undefined)} /><span>I have checked every ticked recipe, and it works for everyone in our household: {restrictions}.</span></label>
           <p className="small muted">This is your own check. The app does not certify allergy safety. If you leave it, the meals are still added, and you can check them together afterwards.</p>
         </div>}
-        <button className="primary" disabled={!adding.length || progress?.pending} onClick={() => { onAdd(adding.map((row) => row.candidate), checked); setCheckedFor(undefined) }}>{adding.length ? `Add ${count(adding.length, 'recipe')} as meals` : 'Nothing is ticked'}</button>
+        <button className="primary" disabled={!adding.length || saving} onClick={() => { onAdd(adding.map((row) => row.candidate), checked); setCheckedFor(undefined) }}>{adding.length ? `Add ${count(adding.length, 'recipe')} as ${adding.length === 1 ? 'a meal' : 'meals'}` : 'Nothing is ticked'}</button>
         <div className="library-tools">
           <label>Search this file<input type="search" value={query} onChange={(event) => setQuery(event.target.value)} /></label>
           <label>From this file<select value={shownGroup} onChange={(event) => setGroup(event.target.value as ImportRow['group'])}>{groups.map((name) => <option key={name} value={name}>{groupNames[name]} ({rows.filter((row) => row.group === name).length})</option>)}</select></label>
@@ -100,11 +102,11 @@ export function RecipeImport({ state, file, progress, onFile, onMessage, onAdd, 
         {matches.length ? <ul className="tick-list" tabIndex={0} aria-label={groupNames[shownGroup]}>{matches.map((row) => {
           const { externalId, title, category } = row.candidate
           return <li key={externalId}>
-            <label className="check-label"><input type="checkbox" disabled={!row.canAdd} checked={ticked(row)} onChange={(event) => tick(externalId, event.target.checked)} /><span>{title}{category && <small className="muted">{category}</small>}{row.note && <small className="tick-note">{notes[row.note.kind](row.note.name)}</small>}</span></label>
+            <label className="check-label"><input type="checkbox" disabled={!row.canAdd} checked={ticked(row)} onChange={(event) => tick(externalId, event.target.checked)} /><span>{title}{category && <small className="muted">{category}</small>}{row.note && <small className="tick-note">{notes[row.note.kind](row.note.name)}{row.note.kind === 'same-meal' && restrictions && ' The meal will need a new compatibility check.'}</small>}</span></label>
             <button className="text-button" aria-label={`Review ${title}`} onClick={() => choose(externalId)}>Review</button>
           </li>
         })}</ul> : <p className="small muted">No recipe here matches.</p>}
-      </> : <p>Every recipe in this file is saved.</p>}
+      </> : !unfinished && <p>Every recipe in this file is saved.</p>}
     </div>}
     {chosen && <div className="recipe-import">
       <h3 id="import-recipe" tabIndex={-1}>{chosen.title}</h3>
