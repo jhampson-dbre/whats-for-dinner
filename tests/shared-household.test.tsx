@@ -304,6 +304,32 @@ describe('shared household across the app, API, and database', () => {
     expect(first).toMatchObject({ confirmedAt: older.confirmedAt, rows: [{ label: '1 cup chili base', status: 'checked' }] })
   }, 90_000)
 
+  it('lets two people shop from one list, and asks only when they mark the same thing differently', async () => {
+    const member = await join()
+    await edit(member, week)
+    render(<App household={as('creator')} />)
+    await saved()
+    go('Shop')
+    const mark = (label: string, availability: 'available' | 'unavailable') => (state: AppStateV4) => setAvailability(state, 'plan', shoppingList(state, 'plan').rows.find((item) => item.label === label)!.id, availability)
+    // Each check starts from a version that the other has already moved on from.
+    for (const [theirs, mine] of [['1 cup chili base', 'chili garnish'], ['1 cup soup base', 'soup garnish']]) {
+      await member.refresh()
+      expect(await edit(member, mark(theirs, 'available'))).toBe('saved')
+      fireEvent.click(screen.getByLabelText(mine))
+      await saved()
+      await waitFor(() => { expect(screen.getByLabelText(theirs)).toBeChecked(); expect(screen.getByLabelText(mine)).toBeChecked() }, slow)
+    }
+    expect(await edit(member, mark('1 cup pasta base', 'available'))).toBe('saved')
+    await member.refresh()
+    expect(shoppingList(member.getSnapshot().state!, 'plan').rows.filter((item) => item.status === 'checked')).toHaveLength(5)
+
+    await edit(member, mark('pasta garnish', 'unavailable'))
+    fireEvent.click(screen.getByLabelText('pasta garnish'))
+    const alert = await screen.findByRole('alert', undefined, slow)
+    expect(alert).toHaveTextContent('Member@example.com changed your household first')
+    expect(alert).toHaveTextContent('Your change, not saved')
+  }, 90_000)
+
   it('returns a repair’s reason exactly as it was saved', async () => {
     const member = await join()
     await edit(member, week)

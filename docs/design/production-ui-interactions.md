@@ -87,7 +87,7 @@ Recipe editing covers name, times, servings, ingredients, method, and the slow-c
 
 ## Shared-state and difficult states
 
-The production integration must keep loading, pending, saved, failed, conflict, and revoked access explicit. Failure preserves the draft and offers retry. Conflict shows the household's saved version and the retained draft side by side by date and field (stacked on phone), and names who changed it. If the week is edited again while the conflict is open, it shows the current saved value and says it changed again, without naming anyone. The person keeps the household's version or reapplies their change through a fresh review; cancelling that review keeps the draft. Revocation removes household content from the screen and explains the route back to authorized access. No automatic merge, offline editing, or persisted current-plan pointer is authorized.
+The production integration must keep loading, pending, saved, failed, conflict, and revoked access explicit. Failure preserves the draft and offers retry. Conflict shows the household's saved version and the retained draft side by side by date and field (stacked on phone), and names who changed it. If the week is edited again while the conflict is open, it shows the current saved value and says it changed again, without naming anyone. The person keeps the household's version or reapplies their change through a fresh review; cancelling that review keeps the draft. Revocation removes household content from the screen and explains the route back to authorized access. Shopping marks that do not clash with the household's version are put together without asking. No other automatic merge, offline editing, or persisted current-plan pointer is authorized.
 
 ### Known limits
 
