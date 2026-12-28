@@ -101,7 +101,7 @@ const made: Entry[] = [
   [`pork ${packaged} ~honey ~nut ~beef ~meat`, 'bacon, bacon bit, canadian bacon, chorizo, ham, mortadella, pancetta, pepperoni, pork rind, pork sausage, prosciutto, salami'],
   [`beef ${packaged} ~meat ~poultry`, 'au jus, beef bouillon, beef broth, beef stock, corned beef, pastrami, roast beef'],
   [`poultry ${packaged} ~meat ~beef`, 'chicken bouillon, chicken broth, chicken stock, turkey broth'],
-  [`poultry ~egg ~pork ~honey ~meat ${packaged}`, 'chicken nugget, chicken tender, chicken sausage, deli turkey, rotisserie chicken, turkey bacon, turkey sausage'],
+  [`poultry ~egg ~pork ~honey ~meat ${packaged}`, 'chicken nugget, chicken tender, chicken strip, chicken finger, chicken patty, chicken sausage, deli turkey, rotisserie chicken, turkey bacon, turkey sausage'],
   [`meat ~egg ~beef ~pork ~poultry ${packaged}`, 'bone broth, bratwurst, frank, frankfurter, hot dog, italian sausage, kielbasa, sausage'],
   ['meat ~pork ~beef ~fish', 'collagen, gelatin'],
   ['corn', 'corn syrup'],

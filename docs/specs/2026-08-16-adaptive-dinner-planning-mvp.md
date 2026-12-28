@@ -86,7 +86,7 @@ compatibility. Compatibility is never saved from parsed ingredients or a meal na
 app may sort waiting meals by their words into likely fine, not sure, and likely not
 compatible, to show a person where to look. A meal is likely fine only when every
 ingredient is recognized, every restriction is understood, and nothing in it is, or often
-contains, what is avoided. Its packaged foods are named, since only a label is certain. Sorting changes nothing
+contains, what is avoided, unless the household said that product is fine. Its packaged foods are named, since only a label is certain. Sorting changes nothing
 that is saved: only a person's answer does.
 The product is a review aid and must not claim to certify allergy safety.
 
