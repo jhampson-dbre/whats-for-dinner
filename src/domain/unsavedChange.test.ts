@@ -110,6 +110,8 @@ describe('putting an unsaved change onto the household’s version', () => {
       expect(result).toMatchObject({ kind: 'ready', replaces: true })
       expect(changeRows(base, draft, current)).toEqual([expect.objectContaining({ field: 'Dinner', before: 'tacos', household, mine: own })])
     }
+    const quick = (id: string): Change => (state) => { state.household.scheduleExceptions.push({ id, date: '2026-08-18', constrained: true }) }
+    expect(saved(quick('a'), quick('b')).replaces).toBe(false)
     expect(saved(mild, meal('soup', { name: 'Lentil soup' }), recipes).replaces).toBe(false)
   })
 

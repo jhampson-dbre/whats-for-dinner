@@ -70,7 +70,7 @@ export function DinnerRepair({ state, plan, slot, today, preview, acknowledged, 
       {capacity !== 'normal' && <p className="small">{day} is a {capacity === 'hands-off' ? 'hands-off night, so only slow-cooker meals are offered' : 'quick night, so only meals with 30 minutes or less hands-on are offered'}, along with any leftovers you have.</p>}
       {nothingFits && <p>None of your meals fit {day}. Choose takeout, or add and check meals under Recipes first.</p>}
     </>}
-    {recorded && !preview && <p><button onClick={() => onPick(takeout(undefined))}>Show what will change</button></p>}
+    {recorded && !preview && <p><button onClick={() => { onPick(takeout(undefined)); document.getElementById('repair-heading')?.focus() }}>Show what will change</button></p>}
     {preview?.choice.kind === 'takeout' && !future && <p><label>What led to takeout? (optional)<select value={preview.choice.takeoutContext ?? ''} onChange={(event) => onPick(takeout(event.target.value as TakeoutContext || undefined))}>
       <option value="">Not sure</option>
       <option value="planned">We planned it</option>

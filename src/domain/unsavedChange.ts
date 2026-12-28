@@ -143,7 +143,7 @@ function checkNames(draft: AppStateV4, base: AppStateV4, next: AppStateV4) {
 function replacesTheirs(base: AppStateV4, current: AppStateV4, next: AppStateV4): boolean {
   const records = ({ household, meals, recipes, plans, leftoverLots, outcomes }: AppStateV4) => new Map<string, object>([
     ...household.diners.map((item) => [`diner ${item.id}`, item] as const), ...household.hardRestrictions.map((item) => [`restriction ${item.id}`, item] as const),
-    ...household.scheduleExceptions.map((item) => [`night ${item.date}`, item] as const),
+    ...household.scheduleExceptions.map((item) => [`night ${item.date}`, { ...item, id: undefined }] as const),
     ...meals.map((item) => [`meal ${item.id}`, item] as const), ...recipes.map((item) => [`recipe ${item.id}`, item] as const),
     ...plans.flatMap((plan) => [...plan.slots.map((item) => [`slot ${item.id}`, item] as const), ...(plan.shopping?.items ?? []).map((item) => [`item ${plan.id} ${item.id}`, item] as const)]),
     ...leftoverLots.map((item) => [`lot ${item.id}`, item] as const), ...outcomes.map((item) => [`outcome ${item.id}`, item] as const),

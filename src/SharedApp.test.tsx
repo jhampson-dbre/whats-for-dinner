@@ -414,6 +414,7 @@ describe('shared household app', () => {
     saveDinner()
     expect(await screen.findByText(/Your household changed/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Show what will change' }))
+    expect(screen.getByRole('heading', { name: 'Correct dinner for Monday, August 17' })).toHaveFocus()
     saveDinner()
     expect(await screen.findByText('Dinner changed.')).toBeInTheDocument()
     expect(server.state().plans[0].slots[0].mealId).toBeUndefined()
