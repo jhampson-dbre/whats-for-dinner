@@ -297,9 +297,20 @@ describe('weekly plan', () => {
     })
 
     it('rests liked dinners for two weeks, then brings them back', () => {
-      const [first, second, third] = weeks(3, library(235), liked)
+      const [first, second, third] = weeks(3, library(20), liked)
       expect(second.filter((id) => first.includes(id))).toEqual([])
       expect([...third].sort()).toEqual([...first].sort())
+    })
+
+    it('rests liked dinners for eight weeks when there are many to choose from', () => {
+      const cooked = weeks(9, library(235), liked)
+      expect(new Set(cooked.slice(0, 8).flat()).size).toBe(56)
+      expect([...cooked[8]].sort()).toEqual([...cooked[0]].sort())
+    })
+
+    it('does not bring the same few liked dinners back every week in a small library', () => {
+      const cooked = weeks(6, library(10), (ids, week) => liked(ids, week).filter(({ mealId }) => ['m005', 'm006'].includes(mealId))).flat()
+      cooked.forEach((id, index) => expect(cooked.slice(index + 1, index + 7)).not.toContain(id))
     })
 
     it('repeats only what a small library makes necessary', () => {
@@ -337,6 +348,26 @@ describe('weekly plan', () => {
       expect(first([confirmed('same', '2026-08-17', ['m000'])])).toBe('m000')
     })
 
+    it('still covers a hands-off night with leftovers from a dinner that has not rested', () => {
+      const state = { ...base, household: { ...base.household, scheduleExceptions: [{ date: '2026-08-20', handsOff: true }] }, meals: [meal('chili', { plannedLeftoverDinner: true }), ...library(9)], plans: [confirmed('last', '2026-08-10', ['chili'])] }
+      expect(plan(buildWeeklyPlan(state, '2026-08-17')).slots[3]).toMatchObject({ kind: 'leftover', mealId: 'chili' })
+    })
+
+    it('keeps the chosen unfamiliar meal and its fallback whatever was planned the night before', () => {
+      const meals = [meal('f'), meal('g'), meal('new', { provisional: true })]
+      const only = { ...base, household: { ...base.household, scheduleExceptions: [{ date: '2026-08-17', handsOff: true }] }, meals, recipes: ['f', 'new'].map((id) => ({ id: `${id}-r`, mealId: id, handsOffSlowCooker: true })), plans: [confirmed('last', '2026-08-16', ['f'])] }
+      expect(plan(buildWeeklyPlan(only, '2026-08-17', 'use'))).toMatchObject({ optional: { mealId: 'new', fallbackMealId: 'f' }, slots: expect.arrayContaining([expect.objectContaining({ date: '2026-08-17', mealId: 'new' })]) })
+      const again = { ...base, meals, plans: [confirmed('last', '2026-08-16', ['new'])] }
+      const { slots } = plan(buildWeeklyPlan(again, '2026-08-17', 'use'))
+      expect(slots[0].mealId).toBe('new')
+      expect(slots[0].reasons.join(' ')).not.toContain('sooner than usual')
+    })
+
+    it('ends the week with something other than the next confirmed night', () => {
+      const state = { ...base, meals: [meal('a'), meal('b'), meal('c')], plans: [confirmed('next', '2026-08-24', ['a'])] }
+      expect(plan(buildWeeklyPlan(state, '2026-08-17')).slots[6].mealId).not.toBe('a')
+    })
+
     it('offers a different unfamiliar meal after one was just planned', () => {
       const state = { ...base, meals: [meal('a'), meal('b'), meal('new-a', { provisional: true }), meal('new-b', { provisional: true })], plans: [confirmed('last', '2026-08-10', ['new-a'])] }
       expect(plan(buildWeeklyPlan(state, '2026-08-17')).optional?.mealId).toBe('new-b')
@@ -346,8 +377,8 @@ describe('weekly plan', () => {
       const state = { ...base, household: { ...base.household, scheduleExceptions: [{ date: '2026-08-17', handsOff: true }] }, meals: library(9), recipes: [{ id: 'slow', mealId: 'm000', handsOffSlowCooker: true }], plans: [confirmed('last', '2026-08-10', ['m000'])] }
       const { slots } = plan(buildWeeklyPlan(state, '2026-08-17'))
       expect(slots[0].mealId).toBe('m000')
-      expect(slots[0].reasons).toContain('Repeats within two weeks, because nothing better suited was available.')
-      expect(slots[1].reasons).not.toContain('Repeats within two weeks, because nothing better suited was available.')
+      expect(slots[0].reasons).toContain('Comes back sooner than usual, because nothing better suited was available.')
+      expect(slots[1].reasons).not.toContain('Comes back sooner than usual, because nothing better suited was available.')
     })
   })
 

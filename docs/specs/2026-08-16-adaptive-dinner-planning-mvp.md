@@ -129,15 +129,19 @@ most one and adjacent duplicates are avoided whenever another least-used meal fi
 date. An explicitly planned leftover slot is the only planned duplicate exception and
 does not increment the cooking-selection count.
 
-Weeks vary too. Inside that pool, dinners rest for 14 days: one that is confirmed fewer
-than 14 days before or after the date, including as leftovers, is chosen only when no
-rested dinner fits. Rest comes before score, because liked dinners outscore untried
-ones and would otherwise return every week. A dinner with more rejected than accepted
-outcomes gets no preference for having rested. Equal scores go to the dinner that has
-rested longest, then to stable ID, and the first night avoids the dinner from the night
-before. Drafts, takeout, and unfinished dinners in the week being planned do not count.
-Rest is a preference, never a reason to leave a night without a plan, and it adds no
-points to the score.
+Weeks vary too. A dinner rests for half as many days as there are eligible familiar
+dinners, but at least 14 and at most 56. Inside that pool, one that is confirmed closer
+to the date than that, before or after it and including as leftovers, is chosen only
+when no rested dinner fits, and then the one furthest away goes first. Rest comes before
+score, because liked dinners outscore untried ones and would otherwise return every
+week. Among rested dinners, score decides, then the longest rest, then stable ID. A
+dinner with more rejected than accepted outcomes comes after the others, rested or not.
+A dinner confirmed for the night before or after is avoided when another least-used one
+fits. Drafts, takeout, and unfinished dinners in the week being planned do not count.
+
+Rest is a preference and adds no points to the score. It never overrides **Use this
+meal** or **Make it work for us**, and when resting would leave a night that nothing
+fits, the week is planned without it.
 
 Constrained-night fit measures hands-on effort rather than total elapsed cooking time.
 Use the unrounded average of defined `activeEffortMinutes` from corrected outcomes when
