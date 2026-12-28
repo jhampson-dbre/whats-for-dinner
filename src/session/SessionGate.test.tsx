@@ -182,7 +182,8 @@ describe('keeping the session', () => {
       await pass(100)
       expect(screen.getByRole('heading', { name: 'Can’t connect yet' })).toBeInTheDocument()
       expect(screen.getByRole('status')).toHaveTextContent('Still trying')
-      expect(screen.getByText(/This device is still signed in/)).toBeInTheDocument()
+      expect(screen.getByRole('status')).toHaveTextContent('Waiting won’t sign this device out')
+      expect(screen.queryByText(/still signed in/)).not.toBeInTheDocument()
       expect(screen.queryByLabelText('Code')).not.toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
       expect(reload).toHaveBeenCalledOnce()
@@ -198,12 +199,30 @@ describe('keeping the session', () => {
     it('stops saying it is still trying once the check fails', async () => {
       open()
       await pass(5_000)
+      const status = screen.getByRole('status')
       answer({ data: { session: null }, error: offline })
       await pass(0)
+      expect(screen.getByRole('status')).toBe(status)
+      expect(status).toHaveTextContent('This device is still signed in')
       expect(screen.getByRole('heading', { name: 'Can’t connect' })).toBeInTheDocument()
       expect(screen.queryByText(/Still trying/)).not.toBeInTheDocument()
       expect(auth.signOut).not.toHaveBeenCalled()
     })
+  })
+
+  it('asks to sign in again when a slow check ends in a rejection', async () => {
+    vi.useFakeTimers()
+    try {
+      let reject = () => {}
+      auth.getSession.mockReturnValue(new Promise((resolve) => { reject = () => resolve({ data: { session: null }, error: rejected }) }))
+      open()
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      reject()
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expect(screen.getByText('You’ve been signed out.')).toBeInTheDocument()
+      expect(screen.getByLabelText('Code')).toBeInTheDocument()
+      expect(screen.queryByText(/Can’t connect/)).not.toBeInTheDocument()
+    } finally { vi.useRealTimers() }
   })
 
   it('says so when the stored session was rejected', async () => {

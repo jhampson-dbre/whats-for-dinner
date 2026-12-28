@@ -14,7 +14,7 @@ const ended = 'You’ve been signed out.'
 // Auth returns a failed emailed link here with the reason in the URL fragment.
 const deadLink = () => new URLSearchParams(window.location.hash.slice(1)).has('error') ? 'That sign-in link has expired or was already used. Send a new one.' : undefined
 const unreachable = 'Can’t connect. Check the internet connection and try again.'
-/** Longer than a normal start. auth-js retries an expired session for up to 30 seconds before it reports a failure. */
+/** Longer than a normal start. auth-js keeps retrying an expired session for about half a minute before it reports a failure. */
 const slowAfterMs = 5_000
 
 /** `access` shows who can sign in, for the app to place. */
@@ -101,8 +101,7 @@ function Gate({ auth, children }: { auth: NonNullable<typeof supabase>['auth']; 
   </Fragment>
 
   return <main className="shell">
-    {state.status === 'loading' ? <Connecting /> : <h1>{state.status === 'offline' ? 'Can’t connect' : 'What’s for dinner?'}</h1>}
-    {state.status === 'offline' && <ConnectionHelp />}
+    {state.status === 'loading' || state.status === 'offline' ? <Connecting failed={state.status === 'offline'} /> : <h1>What’s for dinner?</h1>}
     {state.status === 'no-household' && <p>This account or tablet isn’t connected to a household. Ask the person who set up the household for a code.</p>}
     {state.notice && <p role="alert">{state.notice}</p>}
     {lostNotice}
@@ -112,25 +111,20 @@ function Gate({ auth, children }: { auth: NonNullable<typeof supabase>['auth']; 
   </main>
 }
 
-/** Only changes what is shown: the check goes on, and still opens the app if it succeeds late. */
-function Connecting() {
+/** Only changes what is shown: a slow check goes on, and still opens the app if it succeeds late. */
+function Connecting({ failed }: { failed: boolean }) {
   const [slow, setSlow] = useState(false)
   useEffect(() => {
     const timer = setTimeout(() => setSlow(true), slowAfterMs)
     return () => clearTimeout(timer)
   }, [])
+  // Until the check ends, it is not known whether this device is signed in.
   return <>
-    <h1>{slow ? 'Can’t connect yet' : 'What’s for dinner?'}</h1>
-    <p role="status">{slow ? 'Still trying. The app opens by itself once it connects.' : 'Connecting…'}</p>
-    {slow && <ConnectionHelp />}
-  </>
-}
-
-function ConnectionHelp() {
-  return <>
-    <p>Check the internet connection. This device is still signed in.</p>
+    <h1>{failed ? 'Can’t connect' : slow ? 'Can’t connect yet' : 'What’s for dinner?'}</h1>
+    <p role="status">{failed ? 'Check the internet connection. This device is still signed in.'
+      : slow ? 'Check the internet connection. Still trying: the app opens by itself once it connects. Waiting won’t sign this device out.' : 'Connecting…'}</p>
     {/* auth-js caches a failed refresh for a minute; a reload clears it. */}
-    <button type="button" onClick={() => window.location.reload()}>Try again</button>
+    {(failed || slow) && <button type="button" onClick={() => window.location.reload()}>Try again</button>}
   </>
 }
 
