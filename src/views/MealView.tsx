@@ -2,7 +2,10 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { handsOnMinutes, leftoverConsumer } from '../domain/dinnerIssues'
 import { scaledIngredientLine } from '../domain/grocery'
 import { mealCompatible, mealRecipes, plannedDinners, recipeFields, type FieldProblems, type Meal, type Recipe, type RecipeFields, type EditTarget, type FormStart } from '../domain/upkeep'
+import { nameToSwap, recipeSwaps, shownLine, usedLines, type LineSwap, type RecipeSwap } from '../domain/swaps'
 import type { AppStateV4 } from '../state/schema'
+import { restrictionsText } from './dinners'
+import { IngredientText, LineForm, SwapForm, type SwapDraft } from './Swaps'
 import { useCanEdit } from '../ui/canEdit'
 import { fullDate } from '../ui/dates'
 import { Icon } from '../ui/Icon'
@@ -21,6 +24,10 @@ export type MealActions = {
   /** The form was left before its save was refused. */
   onEditLost: (name: string, stopped: Stopped) => void
   onReview: (review: 'approved' | 'rejected') => void
+  /** Each of these returns whether it was saved. */
+  onSwapLine: (recipe: Recipe, line: string, swap: LineSwap) => boolean
+  onUndoSwap: (recipe: Recipe, swap: RecipeSwap) => boolean
+  onAlwaysSwap: (swap: SwapDraft) => boolean
   onActive: (active: boolean) => void
   /** Moves a recipe to a meal, or to none. */
   onLink: (recipe: Recipe, mealId?: string) => void
@@ -77,11 +84,6 @@ function Editor({ meal, recipe, onSave, onLost, onSaved, onCancel }: { meal?: Me
   </form>
 }
 
-const restrictionsText = (state: AppStateV4) => state.household.hardRestrictions.flatMap((restriction) => {
-  const diner = state.household.diners.find((item) => item.id === restriction.dinerId)
-  return diner && !diner.active ? [] : [`${restriction.label} (${diner?.name ?? 'everyone'})`]
-}).join(', ')
-
 /** The household's own assertion. The app never infers it. */
 function Compatibility({ state, meal, recipes, onReview }: { state: AppStateV4; meal: Meal; recipes: Recipe[]; onReview: MealActions['onReview'] }) {
   const canEdit = useCanEdit()
@@ -122,16 +124,43 @@ function MealSelect({ label, action, meals, placeholder, onChoose }: { label: st
 
 const minutesText = (value?: number) => value === undefined ? 'Unknown' : `${Math.round(value)} min`
 
-function RecipeText({ recipe }: { recipe: Recipe }) {
+/** Where a swap counts: in this recipe, or in every recipe that names the same thing. */
+function SwapLine({ state, recipe, line, own, actions, onDone }: { state: AppStateV4; recipe: Recipe; line: string; own?: RecipeSwap; actions: MealActions; onDone: () => void }) {
+  const [always, setAlways] = useState(false)
+  const done = (saved: boolean) => { if (saved) onDone(); return saved }
+  return <div className="swap-line">
+    <fieldset><legend>Swap {line}</legend>
+      <label className="check-label"><input type="radio" name="swap-where" checked={!always} onChange={() => setAlways(false)} /><span>Only in this recipe</span></label>
+      <label className="check-label"><input type="radio" name="swap-where" checked={always} onChange={() => setAlways(true)} /><span>In every recipe</span></label>
+    </fieldset>
+    {always ? <SwapForm state={state} start={{ from: nameToSwap(line) }} onSave={(swap) => done(actions.onAlwaysSwap(swap))} onCancel={onDone} /> : <LineForm state={state} line={line} start={own} onSave={(swap) => done(actions.onSwapLine(recipe, line, swap))} onCancel={onDone} />}
+  </div>
+}
+
+function RecipeText({ state, recipe, actions }: { state: AppStateV4; recipe: Recipe; actions: MealActions }) {
+  const canEdit = useCanEdit()
+  const [swapping, setSwapping] = useState(false)
+  const [open, setOpen] = useState<string>()
+  const swaps = recipeSwaps(recipe)
+  const omitted = swaps.filter((swap) => swap.use === undefined)
+  const done = () => { setOpen(undefined); actions.onFocus('swap-ingredient') }
+  const undo = (swap: RecipeSwap) => <button className="text-button" aria-label={`Go back to ${swap.was}`} onClick={() => { if (actions.onUndoSwap(recipe, swap)) done() }}>Undo</button>
   const batch = recipe.leftoverQuantityMultiplier
   return <section aria-label={`Recipe: ${recipe.title}`}>
     <h2>Ingredients</h2>
     {batch && <p className="small">Amounts are for {batch}× the recipe, so there is enough for an extra dinner.</p>}
     {recipe.ingredients?.length ? <ul className="ingredients">{recipe.ingredients.map((line, index) => {
       const scaled = batch ? scaledIngredientLine(line, batch) : line
-      return <li key={index}>{scaled ?? line}{!scaled && <small className="muted"> · adjust by hand</small>}</li>
-    })}</ul> : <p className="muted">No ingredient list, so shopping can’t include this recipe.</p>}
+      const own = swaps.find((swap) => swap.use === line)
+      return <li key={index}>
+        <div className="ingredient-line"><span><IngredientText line={shownLine(state, scaled ?? line, own)} />{!scaled && <small className="muted"> · adjust by hand</small>}</span>
+          {swapping && open !== line && <span className="row-actions">{own && undo(own)}<button className="text-button" aria-label={`Swap ${line}`} onClick={() => setOpen(line)}>Swap</button></span>}</div>
+        {swapping && open === line && <SwapLine state={state} recipe={recipe} line={line} own={own} actions={actions} onDone={done} />}
+      </li>
+    })}{omitted.map((swap) => <li key={`without ${swap.was}`}><div className="ingredient-line"><span className="muted">Left out: {swap.was}</span>{swapping && <span className="row-actions">{undo(swap)}</span>}</div></li>)}</ul> : <p className="muted">No ingredient list, so shopping can’t include this recipe.</p>}
+    {canEdit && Boolean(recipe.ingredients?.length) && <p><button id="swap-ingredient" aria-expanded={swapping} onClick={() => { setSwapping(!swapping); setOpen(undefined) }}>{swapping ? 'Done swapping' : 'Swap an ingredient'}</button></p>}
     <h2>Method</h2>
+    {(swaps.length > 0 || usedLines(state, recipe).join() !== recipe.ingredients?.join()) && Boolean(recipe.instructions?.length) && <p className="small muted">The method is as it was written, so it may still name what you swapped.</p>}
     {recipe.instructions?.length ? <ol className="steps">{recipe.instructions.map((step, index) => <li key={index}>{step}</li>)}</ol> : <p className="muted">No method has been added.</p>}
     {recipe.source?.reference && <p className="small muted">Source: {recipe.source.reference}</p>}
   </section>
@@ -163,7 +192,7 @@ export function MealView({ state, meal, recipeId, actions }: { state: AppStateV4
     <p className="actions">{edit}</p>
     <Facts recipe={recipe} minutes={recipe.prepMinutes} />
     <div className="recipe-body">
-      <RecipeText recipe={recipe} />
+      <RecipeText key={recipe.id} state={state} recipe={recipe} actions={actions} />
       <aside aria-label="Meal"><section className="surface">
         <h2>Not part of a meal yet</h2>
         <p>Only meals can be planned.{canEdit && ' Make this recipe a meal, or add it to one you have.'}</p>
@@ -182,12 +211,12 @@ export function MealView({ state, meal, recipeId, actions }: { state: AppStateV4
     <h2>This meal has no recipe</h2>
     <p>It can still be planned on a night with time to cook.{canEdit && ' Add a recipe for shopping, quick nights and hands-off nights.'}</p>
   </section>
-  if (recipe) body = <><Facts recipe={recipe} minutes={minutes} recorded={recorded} /><RecipeText recipe={recipe} /></>
+  if (recipe) body = <><Facts recipe={recipe} minutes={minutes} recorded={recorded} /><RecipeText key={recipe.id} state={state} recipe={recipe} actions={actions} /></>
   return <>
     {back}
     {!meal.active && <section className="alert"><h2>Removed from your meals</h2><p>It isn’t planned any more. Its recipes and history are kept.</p>{canEdit && <button onClick={() => actions.onActive(true)}>Put this meal back</button>}</section>}
     {/* A change to what is being confirmed clears the tick. */}
-    {unchecked && <Compatibility key={JSON.stringify([restrictionsText(state), meal.safetyReview, recipes.map((item) => [item.id, item.ingredients])])} state={state} meal={meal} recipes={recipes} onReview={actions.onReview} />}
+    {unchecked && <Compatibility key={JSON.stringify([restrictionsText(state), meal.safetyReview, recipes.map((item) => [item.id, usedLines(state, item), item.swaps])])} state={state} meal={meal} recipes={recipes} onReview={actions.onReview} />}
     <p className="actions">{edit}{!unchecked && meal.safetyReview === 'approved' && <span className="badge success">Your household confirmed it is compatible</span>}</p>
     <div className="recipe-body">
       <div>

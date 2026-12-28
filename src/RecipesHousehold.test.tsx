@@ -239,3 +239,64 @@ describe('household', () => {
     expect(saved().meals[0].safetyReview).toBe('approved')
   })
 })
+
+describe('swaps', () => {
+  const kitchen = () => start((state) => {
+    state.household.diners.push({ id: 'ava', name: 'Ava', active: true })
+    state.household.hardRestrictions.push({ id: 'dairy', label: 'Dairy' })
+    for (const [id, ...ingredients] of [['Burgers', '8 burger buns', '1 cup heavy cream'], ['Rice', '1 cup rice']]) {
+      state.meals.push({ id, name: id, active: true, safetyReview: 'approved' })
+      state.recipes.push({ id: `${id}-r`, mealId: id, title: id, ingredients })
+    }
+    state.plans.push({ id: 'week', confirmed: true, slots: [{ id: 'mon', date: '2099-08-17', mealId: 'Burgers', recipeId: 'Burgers-r' }] })
+  })
+
+  it('follows a swap from Household through the recipe, the shopping list and the check', () => {
+    kitchen()
+    go('Household')
+    type('When a recipe says', 'burger buns'); type('We always use', 'Acme Bakery buns')
+    fireEvent.change(screen.getByLabelText(/^Don’t buy/), { target: { value: 'Golden Oven' } })
+    fireEvent.click(screen.getByLabelText(/^I have checked that this is fine/))
+    click('Add swap')
+    expect(screen.getByText('Swap added. 1 recipe uses it. 1 meal needs a new compatibility check.')).toBeInTheDocument()
+    expect(saved().household.swaps).toEqual([expect.objectContaining({ from: 'burger buns', use: 'Acme Bakery buns', avoid: 'Golden Oven', checkedFor: ['Dairy'] })])
+    expect(saved().meals.map((meal) => meal.safetyReview)).toEqual(['unknown', 'approved'])
+
+    go('Shop')
+    expect(screen.getByText('8 Acme Bakery buns')).toBeInTheDocument()
+    expect(screen.getByText('Not Golden Oven')).toBeInTheDocument()
+    fireEvent.click(screen.getByLabelText('8 Acme Bakery buns, not Golden Oven'))
+    // What was bought is saved under the recipe's own words, so it is still found if the swap changes.
+    expect(saved().plans[0].shopping!.items[0]).toMatchObject({ sourceLines: ['8 burger buns'], availability: 'available' })
+
+    go('Recipes'); click('Burgers')
+    expect(screen.getByText('The recipe says 8 burger buns')).toBeInTheDocument()
+    click('Swap an ingredient'); click('Swap 1 cup heavy cream')
+    type('We use, with the amount', '1 cup oat cream')
+    fireEvent.click(screen.getByLabelText(/^I have checked that this is fine/))
+    type('We use, with the amount', '1 cup oat drink')
+    expect(screen.getByLabelText(/^I have checked that this is fine/)).not.toBeChecked()
+    fireEvent.click(screen.getByLabelText(/^I have checked that this is fine/))
+    click('Save for this recipe')
+    expect(saved().recipes[0]).toMatchObject({ ingredients: ['8 burger buns', '1 cup oat drink'], swaps: [{ was: '1 cup heavy cream', use: '1 cup oat drink' }] })
+
+    go('Recipes'); fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'check' } })
+    const likely = within(screen.getByRole('region', { name: 'Likely fine (1)' }))
+    expect(likely.getByText('Our swaps: uses Acme Bakery buns, uses 1 cup oat drink')).toBeInTheDocument()
+    expect(saved().meals[0].safetyReview).toBe('unknown')
+    fireEvent.click(likely.getByLabelText(/^I have looked over/)); fireEvent.click(likely.getByRole('button', { name: 'Confirm 1 meal' }))
+    expect(saved().meals[0].safetyReview).toBe('approved')
+  })
+
+  it('starts an always swap from a recipe, and can undo what one recipe changed', () => {
+    kitchen()
+    go('Recipes'); click('Burgers'); click('Swap an ingredient'); click('Swap 1 cup heavy cream')
+    fireEvent.click(screen.getByLabelText('In every recipe'))
+    expect(screen.getByLabelText(/^When a recipe says/)).toHaveValue('heavy cream')
+    click('Cancel')
+    click('Swap 8 burger buns'); click('Leave it out')
+    expect(screen.getByText('Left out: 8 burger buns')).toBeInTheDocument()
+    click('Go back to 8 burger buns')
+    expect(saved().recipes[0]).toEqual({ id: 'Burgers-r', mealId: 'Burgers', title: 'Burgers', ingredients: ['1 cup heavy cream', '8 burger buns'] })
+  })
+})

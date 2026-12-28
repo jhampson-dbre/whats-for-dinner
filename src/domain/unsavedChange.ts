@@ -2,6 +2,7 @@ import { sameValue, validSharedState } from '../state/records'
 import type { AppStateV4 } from '../state/schema'
 import { dinnerIssues } from './dinnerIssues'
 import { wastesFreshFood } from './shoppingList'
+import { lostCheck, reopenShopping, sharedName, usedLines } from './swaps'
 import { mealRecipes, recheck } from './upkeep'
 import type { Meal } from './upkeep'
 
@@ -59,7 +60,16 @@ function mergeHousehold(base: Household, draft: Household, current: Household): 
   // What a restriction says and who it is for are one statement. Half of each would be one that nobody made.
   const removed = base.hardRestrictions.find((item) => !byId(draft.hardRestrictions).has(item.id) && byId(current.hardRestrictions).has(item.id) && !sameValue(byId(current.hardRestrictions).get(item.id), item))
   if (removed) throw new Redo(`${removed.label} was changed in the meantime. Look at the restriction again before you remove it.`)
+  const removedSwap = base.swaps?.find((item) => !byId(draft.swaps).has(item.id) && byId(current.swaps).has(item.id) && !sameValue(byId(current.swaps).get(item.id), item))
+  if (removedSwap) throw new Redo(`${removedSwap.use} was changed in the meantime. Look at the swap again before you remove it.`)
+  const swaps = mergeList(base.swaps, draft.swaps, current.swaps, (before, mine, theirs) => {
+    if (!sameValue(before, theirs) && !sameValue(mine, theirs)) throw new Redo(`${before.use} was changed in the meantime. Look at the swap again before you change it.`)
+    return mine
+  })
+  const clash = !sameValue(base.swaps, draft.swaps) && sharedName(swaps)
+  if (clash) throw new Redo(`${clash[0].use} and ${clash[1].use} are both for ${clash[1].from}. Look at the swaps again before you add yours.`)
   return {
+    ...(swaps.length && { swaps }),
     diners: mergeList(base.diners, draft.diners, current.diners, mergeFields),
     hardRestrictions: mergeList(base.hardRestrictions, draft.hardRestrictions, current.hardRestrictions, (before, mine, theirs) => {
       if (!sameValue(before, theirs) && !sameValue(mine, theirs)) throw new Redo(`${before.label} was changed in the meantime. Look at the restriction again before you change it.`)
@@ -119,8 +129,9 @@ function stillConfirmed(reviewed: AppStateV4, next: AppStateV4, id: string): boo
   const meal = reviewed.meals.find((item) => item.id === id)
   if (meal?.safetyReview !== 'approved') return false
   const restrictions = (state: AppStateV4) => state.household.hardRestrictions.filter((item) => !item.dinerId || state.household.diners.some((diner) => diner.id === item.dinerId && diner.active))
-  const cooked = (state: AppStateV4) => mealRecipes(state, state.meals.find((item) => item.id === id)!).map((recipe) => [recipe.id, recipe.ingredients ?? []])
+  const cooked = (state: AppStateV4) => mealRecipes(state, state.meals.find((item) => item.id === id)!).map((recipe) => [recipe.id, usedLines(state, recipe)])
   return restrictions(next).every((item) => restrictions(reviewed).some((other) => sameValue(other, item))) && sameValue(cooked(reviewed), cooked(next))
+    && !lostCheck(reviewed, next, mealRecipes(next, next.meals.find((item) => item.id === id)!))
 }
 
 function checkDiners(current: AppStateV4, next: AppStateV4) {
@@ -142,7 +153,7 @@ function checkNames(draft: AppStateV4, base: AppStateV4, next: AppStateV4) {
 /** Whether anything they changed since `base` is missing from `next`. */
 function replacesTheirs(base: AppStateV4, current: AppStateV4, next: AppStateV4): boolean {
   const records = ({ household, meals, recipes, plans, leftoverLots, outcomes }: AppStateV4) => new Map<string, object>([
-    ...household.diners.map((item) => [`diner ${item.id}`, item] as const), ...household.hardRestrictions.map((item) => [`restriction ${item.id}`, item] as const),
+    ...household.diners.map((item) => [`diner ${item.id}`, item] as const), ...household.hardRestrictions.map((item) => [`restriction ${item.id}`, item] as const), ...(household.swaps ?? []).map((item) => [`swap ${item.id}`, item] as const),
     ...household.scheduleExceptions.map((item) => [`night ${item.date}`, { ...item, id: undefined }] as const),
     ...meals.map((item) => [`meal ${item.id}`, item] as const), ...recipes.map((item) => [`recipe ${item.id}`, item] as const),
     ...plans.flatMap((plan) => [...plan.slots.map((item) => [`slot ${item.id}`, item] as const), ...(plan.shopping?.items ?? []).map((item) => [`item ${plan.id} ${item.id}`, item] as const)]),
@@ -184,14 +195,14 @@ function checkDinners(base: AppStateV4, draft: AppStateV4, current: AppStateV4, 
  * Where both changed the same thing, theirs wins only because they are shown both and choose it.
  * Anything that would guess at safety, or at a dinner's history, has to be made again instead.
  */
-export function reapplyChange(base: AppStateV4, unsaved: AppStateV4, current: AppStateV4): Reapplied {
+export function reapplyChange(base: AppStateV4, unsaved: AppStateV4, current: AppStateV4, today: string): Reapplied {
   // The screens clear a value by setting it to undefined. Saved records leave it out.
   const draft = JSON.parse(JSON.stringify(unsaved)) as AppStateV4
   try {
     const answered = (state: AppStateV4) => new Set(state.outcomes.filter((item) => !base.outcomes.some((other) => other.id === item.id)).map((item) => item.planSlotId))
     const [mine, theirs] = [answered(draft), answered(current)]
     if ([...mine].some((slotId) => theirs.has(slotId))) throw new Redo('Feedback for that dinner was saved in the meantime. Look at it, then correct it if you need to.')
-    const merged: AppStateV4 = {
+    const together: AppStateV4 = {
       ...current,
       household: mergeHousehold(base.household, draft.household, current.household),
       meals: mergeList(base.meals, draft.meals, current.meals, mergeMeal),
@@ -200,6 +211,8 @@ export function reapplyChange(base: AppStateV4, unsaved: AppStateV4, current: Ap
       leftoverLots: mergeList(base.leftoverLots, draft.leftoverLots, current.leftoverLots, mergeFields),
       outcomes: mergeList(base.outcomes, draft.outcomes, current.outcomes, mergeFields),
     }
+    // Either of them may have bought something under a name that the other has changed.
+    const merged = [draft, current].every((seen) => sameValue(seen.household.swaps, together.household.swaps)) ? together : reopenShopping([draft, current], together, today)
     checkDiners(current, merged)
     checkNames(draft, base, merged)
     let rechecks = 0

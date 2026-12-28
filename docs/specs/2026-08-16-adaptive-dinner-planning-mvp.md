@@ -82,7 +82,20 @@ A meal is the planning concept. A recipe is one way to prepare it.
 Hard dietary restrictions are explicit, non-negotiable planning constraints. They are
 never inferred or relaxed. When a household has a relevant hard restriction, unknown
 or ambiguous recipe safety blocks planning until the user explicitly confirms
-compatibility. Compatibility is never inferred from parsed ingredients or a meal name.
+compatibility. Compatibility is never saved from parsed ingredients or a meal name. The
+app may sort waiting meals by their words into likely fine, not sure, and likely not
+compatible, to show a person where to look. A meal is likely fine only when every
+ingredient is recognized, every restriction is understood, and nothing in it is, or often
+contains, what is avoided, unless the household said that product is fine. Its packaged foods are named, since only a label is certain. Sorting changes nothing
+that is saved: only a person's answer does.
+
+A household may save swaps. An always swap says what it uses instead of an ingredient in
+every recipe, optionally as an exact product and with a brand not to buy. "Our version"
+changes or leaves out one line of one recipe and remembers what the recipe said. A swap
+settles its ingredient in sorting only once a person says they checked that product
+against every restriction that applies now; until then the meal is not sure. Adding,
+changing, or removing a swap, or taking back that check, sends each confirmed meal it
+affects back for a check. No swap confirms a meal.
 The product is a review aid and must not claim to certify allergy safety.
 
 ### Planner
@@ -275,6 +288,12 @@ through reason-aware recovery.
 
 ### Shopping and leftovers
 
+The list, recipes, and Today show what the household uses, with what the recipe says and
+any brand not to buy beside it. A recipe's own version of a line wins over an always swap.
+When an always swap changes which product an item names, that item is unchecked, because
+what was bought may be the product to avoid. Dinners already cooked and the shopping
+history stay as recorded.
+
 **Shopping done** confirms either all planned items or identifies unavailable/skipped
 items. Before confirmation, purchased-food preservation is provisional. Afterward,
 confirmed perishables receive stronger protection during repair.
@@ -384,15 +403,35 @@ fixture-proven Recipe Keeper fields for external recipe ID, title, source metada
 course/category, prep and cook duration, yield, ingredients, and instructions. Never
 render imported HTML or fetch source or image links. Bound title, source, category, and
 yield to 1 KiB each; ingredients and instructions to 500 items, 2 KiB per item, and
-128 KiB aggregate per field.
+128 KiB aggregate per field. A longer method paragraph is split into steps.
 
 ZIP bytes, HTML, images, and normalized candidates remain transient. Zod validates
 normalized drafts before review. Malformed, unnamed, or duplicate-ID records are
 skipped with a visible count; fail when no valid candidates remain. Boundary failure
 clears transient results and leaves runtime state unchanged.
 
-Candidate review offers **Add as a new meal**, **Add as a version of an existing
-meal**, and **Save recipe only**, with contextual title suggestions. **Add as a new
+Seeding the library must not need a decision for each recipe. When the file is read,
+recipes with a dinner or main-dish course are ticked, and one press adds them as new
+familiar meals. Only the course decides this; titles and categories are not guessed
+from. A recipe whose name matches a meal, or an earlier recipe in the file, is shown
+first with the reason and starts unticked. Ticking it adds it to that meal, unless the
+meal was removed or is full. A recipe too long for one record cannot be ticked. Other courses, and recipes
+without one, are listed separately and start unticked. Imported meals have unknown
+safety unless the household says that it checked every ticked recipe, and that answer
+is withdrawn when a tick or the household changes. Meals that still wait can be
+answered together under **Meals to check**. They are sorted as described under Safety,
+with the reason for each. Likely fine meals start ticked to confirm, and likely not
+compatible ones to refuse; the rest start unticked. Confirming needs the household to
+say that it looked over the ticked meals, and that is withdrawn when a tick, the list,
+or the household changes. Saying that one packaged food is fine, or avoided, sorts every
+meal that uses it. Those answers last until the app is closed and are not saved.
+
+A long import is saved in several writes that each hold whole meals. The screen counts
+only what the household has saved. If the rest is dropped, or someone else saves first,
+what did not land is in the file's list again.
+
+Each recipe can also be reviewed alone, which offers **Add as a new meal**, **Add as a
+version of an existing meal**, and **Save recipe only**, with contextual title suggestions. **Add as a new
 meal** defaults to familiar; an unchecked-by-default **New to our household** opt-in
 sets `provisional: true`. Adding a recipe version preserves the target meal's
 familiarity while still requiring safety reconfirmation when the recipe or household
@@ -422,11 +461,12 @@ semantics were its only schema-version changes:
 - Calendar dates use `YYYY-MM-DD`, timestamps use UTC ISO 8601 strings, and durations
   use non-negative integer minutes.
 
-- `household`: diners, hard restrictions, and household schedule exceptions.
+- `household`: diners, hard restrictions, household schedule exceptions, and optional
+  always swaps (V4 only).
 - `meals`: active state, provisional attributes, safety-review state, recipe references,
   adaptations, and linked recovery meals.
 - `recipes`: source metadata, optional meal association, ingredients, method, serving
-  data, and preparation-specific attributes.
+  data, preparation-specific attributes, and optional swaps of single lines (V4 only).
 - `plans`: confirmed slots, variants, score reasons, leftover dependencies, and repair
   revisions.
 - `leftoverLots`: plan-derived dinner coverage only, not pantry inventory.

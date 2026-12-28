@@ -5,6 +5,8 @@ import type { AppStateV4 } from '../state/schema'
 import { useCanEdit } from '../ui/canEdit'
 import { Icon } from '../ui/Icon'
 import type { OpenEntry } from '../ui/useDestination'
+import type { Answers } from '../domain/restrictionSort'
+import { CheckTogether, type BulkReview } from './CheckTogether'
 import { count } from './dinners'
 import { entryId, listStart, pageSize, type ListPlace } from './recipeEntries'
 
@@ -47,13 +49,17 @@ const shown: Record<string, (state: AppStateV4, entry: Entry) => boolean> = {
 }
 
 /** Every meal and saved recipe, a page at a time. The details open one by one. */
-export function RecipeList({ state, place, onPlace, onOpen, onAdd, onFocus }: {
+export function RecipeList({ state, place, onPlace, onOpen, onAdd, answers, onAnswers, onReviewMany, onFocus }: {
   state: AppStateV4
   place: ListPlace
   onPlace: (place: ListPlace) => void
   onOpen: (entry: OpenEntry) => void
   /** Returns whether the meal was added. */
   onAdd: (name: string) => boolean
+  answers: Answers
+  onAnswers: (answers: Answers) => void
+  /** `more` says whether other meals still wait. */
+  onReviewMany: (mealIds: string[], review: BulkReview, more: boolean) => void
   onFocus: (id: string) => void
 }) {
   const canEdit = useCanEdit()
@@ -70,6 +76,7 @@ export function RecipeList({ state, place, onPlace, onOpen, onAdd, onFocus }: {
   const category = filter.startsWith('category:') ? filter.slice('category:'.length) : undefined
   const matches = found.filter((entry) => category !== undefined ? entry.categories.includes(category) && entry.meal?.active !== false : (shown[filter] ?? shown.meals)(state, entry))
   const page = matches.slice(0, limit)
+  const toCheck = filter === 'check' ? matches.flatMap(({ meal }) => meal && meal.safetyReview !== 'rejected' ? [meal] : []) : []
   const elsewhere = wanted.length || !matches.length ? found.length - matches.length : 0
   const active = state.meals.filter((meal) => meal.active).length
   const set = (change: Partial<ListPlace>) => onPlace({ ...place, limit: pageSize, ...change })
@@ -98,6 +105,7 @@ export function RecipeList({ state, place, onPlace, onOpen, onAdd, onFocus }: {
         </select></label>
       </div>
       <p className="small muted" role="status">{!matches.length ? wanted.length ? 'Nothing here matches.' : 'Nothing in this list.' : page.length < matches.length ? `Showing ${page.length} of ${matches.length}.` : count(matches.length, 'result')}</p>
+      {canEdit && toCheck.length > 0 && <CheckTogether state={state} meals={toCheck} answers={answers} onAnswers={onAnswers} onReview={onReviewMany} />}
       {page.length > 0 && <ul className="recipe-list">{page.map((entry) => <li key={entryId(entry.open)}>
         <span className="recipe-mark"><Icon name={entry.slowCooker ? 'clock' : 'Recipes'} /></span>
         <div>

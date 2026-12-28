@@ -31,8 +31,9 @@ It is not a recipe-discovery or chat-first product. Variety and learning serve t
 ## Operating Context
 
 - Household setup records expected diners, explicit hard dietary restrictions, and household schedule exceptions. An ordinary night, a quick-cook night, and a hands-off dinner window have different capacity requirements.
-- Meal setup can use existing Recipe Keeper ZIP recipes or name-only meals. A meal is the planning concept; a recipe is one way to prepare it. Recipe association requires review rather than automatic merging.
+- Meal setup can use existing Recipe Keeper ZIP recipes or name-only meals. A meal is the planning concept; a recipe is one way to prepare it. Recipes filed under dinner or main dish are ticked when the file is read, and one press adds them all as new meals; other recipes stay out unless chosen. Associating a recipe with an existing meal requires review rather than automatic merging.
 - Weekly planning previews seven days, including intentional leftovers and explicitly chosen takeout. Familiar compatible meals can participate without prior feedback; users do not need to enter a complete recipe manually to get started.
+- A household can save what it always uses instead of an ingredient, down to the product to buy and the one to avoid, or change one line of one recipe. Recipes, shopping, and meal sorting follow it. A change to a swap asks for a new compatibility check of the meals it affects, and never confirms one.
 - Shopping is based on confirmed ingredient information and records completion or partial availability. Missing information stays visible rather than becoming invented groceries.
 - Cooking supports start-to-ready timing and recording a completed dinner without timing. Feedback is available immediately after completion, remains optional, and can be corrected later.
 - When plans change, users can choose useful recovery options without a mandatory diagnosis step. Ask for a reason only when it changes the alternatives, outcome classification, or learning.
@@ -51,7 +52,7 @@ Production data uses bounded records and paginated reads rather than one ever-gr
 
 ### Rules future interfaces must preserve
 
-- Hard dietary restrictions are explicit and never inferred or relaxed. Unknown or ambiguous compatibility blocks planning until the household explicitly confirms it. The app is a review aid, not an allergy-safety certification.
+- Hard dietary restrictions are explicit and never inferred or relaxed. Unknown or ambiguous compatibility blocks planning until the household explicitly confirms it. The app can sort waiting meals by the words in their recipes to show where to look, but that never counts as an answer. The app is a review aid, not an allergy-safety certification.
 - Adaptations preserve one coordinated cooking session and solve the actual acceptance or capacity problem. If none work, change the whole household's dinner rather than creating a separate entree.
 - Takeout is an explicit user choice, never an automatic planner fallback. Unknown ingredients, effort, or timing remain unknown.
 - Repairs show all affected dinners, leftover links, and grocery effects before confirmation. Preserve completed dinners and existing shopping, cooking, outcome, leftover, and repair history; corrections must remain auditable.
