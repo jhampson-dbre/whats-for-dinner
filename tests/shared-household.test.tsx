@@ -39,6 +39,7 @@ describe('shared household across the app, API, and database', () => {
     }
     createClient.mockReturnValue({
       auth: { getUser: async (token: keyof typeof users) => ({ data: { user: { id: users[token], email: `${token}@example.com`, email_confirmed_at: '2026-01-01T00:00:00Z' } }, error: null }) },
+      from: () => { const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: { member_name: null }, error: null }) }; return query },
       rpc: async (name: string, args: Record<string, unknown>) => {
         const entries = Object.entries(args)
         const parameters = entries.map(([key], index) => `${key} => $${index + 1}::${casts[key] ?? 'text'}`).join(', ')

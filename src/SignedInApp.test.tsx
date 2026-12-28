@@ -35,7 +35,7 @@ function serve() {
     const token = new Headers(init.headers).get('authorization')!.replace('Bearer ', '')
     if (url.pathname === '/api/households' && server.down) return Response.json({}, { status: 500 })
     if (url.pathname === '/api/households') return Response.json(url.search
-      ? { members: ['sam', 'alex'].map((id) => ({ user_id: id, email: `${id}@tablet.invalid`, role: 'member', member_name: id })) }
+      ? { members: ['sam', 'alex'].map((id) => ({ user_id: id, email: `${id}@example.com`, role: 'member', member_name: null })) }
       : { households: server.member ? [{ household_id: home, role: 'member' }] : [] })
     if (!server.member) return Response.json({}, { status: 403 })
     if (init.method === 'POST') {
@@ -191,7 +191,8 @@ describe('unsaved changes when a sign-in ends', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Try saving again' }))
     await screen.findByText('Saved for your household.')
     fireEvent.click(screen.getByRole('button', { name: 'Sign out' }))
-    expect(confirm).toHaveBeenLastCalledWith(expect.not.stringContaining('not saved yet'))
+    await waitFor(() => expect(auth.signOut).toHaveBeenCalled())
+    expect(confirm).toHaveBeenCalledTimes(1)
   })
 })
 

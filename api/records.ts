@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { appStateV4Schema } from '../src/state/schema.js'
 import { mealEligibility } from '../src/domain/mealEligibility.js'
 import { normalizedIngredientLine } from '../src/domain/grocery.js'
+import { onlyChecksShopping } from '../src/domain/shoppingOnly.js'
 
 const uuid = z.string().uuid()
 const recordId = z.string().regex(/^[A-Za-z0-9_-]{1,128}$/)
@@ -266,6 +267,11 @@ export default {
     if (changes.some((row) => !validChange(row))) return fail(400)
     if (new Set(changes.map((row) => `${row.kind}:${row.id}`)).size !== changes.length) return fail(400)
 
+    // Someone who joined with a tablet code may only check off shopping. A membership keeps its member_name for good.
+    const { data: member, error: memberError } = await db.from('household_memberships').select('member_name').eq('household_id', householdId).eq('user_id', user.id).maybeSingle()
+    if (memberError) return fail(500)
+    const shoppingOnly = Boolean(member?.member_name)
+
     const digest = createHash('sha256').update(JSON.stringify({ expectedRevision, changes })).digest('hex')
     const writeParams = { p_household_id: householdId, p_user_id: user.id, p_expected_revision: expectedRevision, p_key: idempotencyKey, p_digest: digest, p_changes: changes, p_refs: changes.flatMap(refs) }
     const loaded = new Map<string, Row>()
@@ -356,6 +362,8 @@ export default {
       if (status !== 200) return fail(status)
     }
 
+    // Not 403, which tells the app that access has ended.
+    if (shoppingOnly && !onlyChecksShopping(changes, (key) => loaded.get(key)?.value)) return fail(400)
     if (changes.some((row) => !historyAllowed(loaded.get(keyOf(row)), row, changes, loaded))) return fail(400)
 
     const rows = [...loaded.values()]

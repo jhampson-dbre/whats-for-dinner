@@ -1,5 +1,6 @@
 import { effectiveCapacity } from '../domain/weeklyPlan'
 import type { AppStateV4 } from '../state/schema'
+import { useCanEdit } from '../ui/canEdit'
 import { fullDate } from '../ui/dates'
 import { planDates, type Capacity, type Plan } from './dinners'
 
@@ -19,7 +20,8 @@ export function WeekChoice({ plans, plan, onChoose }: { plans: Plan[]; plan?: Pl
 
 /** How much cooking one date allows. The words are short so that a phone shows them whole. */
 export function CapacitySelect({ state, date, disabled, onChange }: { state: AppStateV4; date: string; disabled?: boolean; onChange: (date: string, capacity: Capacity) => void }) {
-  return <select className="capacity-select" aria-label={`Cooking availability for ${fullDate(date)}`} disabled={disabled} value={effectiveCapacity(state, date)} onChange={(event) => onChange(date, event.target.value as Capacity)}>
+  const canEdit = useCanEdit()
+  return <select className="capacity-select" aria-label={`Cooking availability for ${fullDate(date)}`} disabled={disabled || !canEdit} value={effectiveCapacity(state, date)} onChange={(event) => onChange(date, event.target.value as Capacity)}>
     <option value="normal">Hands-on</option>
     <option value="constrained">Quick, 30 min</option>
     <option value="hands-off">Hands-off</option>

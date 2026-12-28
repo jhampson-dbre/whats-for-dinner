@@ -12,7 +12,7 @@ Responsive web app, with phone use primary and desktop use supported. No native 
 
 The primary audience is a small invited cohort of households. Household members coordinate one shared dinner for everyone expected to eat, including planning, shopping, preparation, and recovery when the day changes.
 
-The release supports a household creator and invited members. All current members can edit household data; creator-only responsibilities include inviting and revoking members. An operator issues creator invitations and handles production backup and recovery.
+The release supports a household creator and invited members. The creator and members invited by email can edit household data. Members who join with a tablet code, such as children, can look at everything and check off shopping, but change nothing else. Creator-only responsibilities include inviting and revoking members. An operator issues creator invitations and handles production backup and recovery.
 
 ## Product Purpose
 

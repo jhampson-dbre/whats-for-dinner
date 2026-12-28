@@ -8,6 +8,9 @@ export const supabase = url && key ? createClient(url, key) : undefined
 export type Member = { user_id: string; email: string; role: 'creator' | 'member'; member_name: string | null }
 export type Household = { id: string; userId: string; role: Member['role']; members: Member[] }
 
+/** People who join with a tablet code can look at everything, but only check off shopping. */
+export const usesTabletCode = ({ members, userId }: Household) => members.some((member) => member.user_id === userId && member.member_name)
+
 export class SessionError extends Error {
   readonly kind: 'signed-out' | 'forbidden' | 'invalid' | 'unreachable'
   /** True when there had been a session and Auth rejected it. */

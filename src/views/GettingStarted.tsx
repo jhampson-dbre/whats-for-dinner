@@ -1,10 +1,13 @@
 import type { AppStateV4 } from '../state/schema'
+import { useCanEdit } from '../ui/canEdit'
 import { Icon } from '../ui/Icon'
 import { firstWeekSteps, nextStep, type StepId } from './firstWeek'
 
 /** Leads a new household to its first week. */
 export function GettingStarted({ state, onStep }: { state: AppStateV4; onStep: (step: StepId) => void }) {
+  const canEdit = useCanEdit()
   const next = nextStep(state)
+  if (!canEdit) return <section className="empty-state"><h2>No week is planned yet</h2><p>Once one is confirmed, its dinners show here.</p></section>
   return <section className="surface getting-started" aria-labelledby="getting-started-heading">
     <h2 id="getting-started-heading" tabIndex={-1}>Plan your first week</h2>
     <ol>{firstWeekSteps(state).map((step) => <li key={step.id} className={step.done ? 'done' : undefined} aria-current={step.id === next.id ? 'step' : undefined}>

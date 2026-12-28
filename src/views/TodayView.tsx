@@ -3,6 +3,7 @@ import { dinnerRecipe, handsOnMinutes, leftoverConsumer } from '../domain/dinner
 import { correctedOutcomes } from '../domain/outcomes'
 import { effectiveCapacity } from '../domain/weeklyPlan'
 import type { AppStateV4 } from '../state/schema'
+import { useCanEdit } from '../ui/canEdit'
 import { Icon } from '../ui/Icon'
 import { fullDate, weekday } from '../ui/dates'
 import { dinnerName, dinnerTitle, feedbackText, issueText, planDates, type Dinner, type Issue } from './dinners'
@@ -45,14 +46,15 @@ export function TodayView({ state, today, first, upcoming, dinners, dinner, issu
   feedback?: ReactNode
   actions: TodayActions
 }) {
+  const canEdit = useCanEdit()
   if (!dinner) return <><LeftoverAlerts failed={failed} onChange={actions.onChange} />{dinners.length > 1 ? <section className="empty-state">
     <h2>Choose today’s dinner</h2>
     <p>More than one confirmed week includes today.</p>
     <ul className="action-list">{dinners.map((item) => <li key={item.slot.id}><span><strong>{dinnerTitle(state, item.slot)}</strong><small>Week of {planDates(item.plan)}</small></span><button aria-label={`Use ${dinnerTitle(state, item.slot)}, week of ${planDates(item.plan)}`} onClick={() => actions.onChoose(item)}>Use this dinner</button></li>)}</ul>
   </section> : <section className="empty-state">
     <h2>{first ? 'Today’s dinner will show here' : 'No confirmed dinner for today'}</h2>
-    <p>{first ? 'Plan your first week, and each day opens on what to cook.' : upcoming ? `Next is ${dinnerTitle(state, upcoming.slot)} on ${fullDate(upcoming.slot.date)}.` : 'Plan a week, or open a dinner from a confirmed one.'}</p>
-    <button className="primary" onClick={actions.onPlan}>{first ? 'Plan your first week' : 'Go to Plan'}</button>
+    <p>{first ? canEdit ? 'Plan your first week, and each day opens on what to cook.' : 'Once a week is planned, each day opens on what to cook.' : upcoming ? `Next is ${dinnerTitle(state, upcoming.slot)} on ${fullDate(upcoming.slot.date)}.` : canEdit ? 'Plan a week, or open a dinner from a confirmed one.' : 'You can open a dinner from a confirmed week.'}</p>
+    <button className="primary" onClick={actions.onPlan}>{first && canEdit ? 'Plan your first week' : 'Go to Plan'}</button>
   </section>}</>
 
   const { plan, slot } = dinner
@@ -80,17 +82,17 @@ export function TodayView({ state, today, first, upcoming, dinners, dinner, issu
         {diners.length > 0 && <p className="muted">At dinner: {diners.map((diner) => diner.name).join(', ')}</p>}
         {blocked && <div className="row-issue">
           {issues.map((issue) => <p key={issue}>{issueText(state, slot, issue)}</p>)}
-          {issues.includes('compatibility') && <button className="text-button" onClick={() => actions.onReviewMeal(slot.mealId!)}>Review this meal</button>}
-          {issues.length === 1 && issues[0] === 'changed' && <button className="text-button" onClick={() => actions.onKeep(dinner)}>Keep it</button>}
+          {canEdit && issues.includes('compatibility') && <button className="text-button" onClick={() => actions.onReviewMeal(slot.mealId!)}>Review this meal</button>}
+          {canEdit && issues.length === 1 && issues[0] === 'changed' && <button className="text-button" onClick={() => actions.onKeep(dinner)}>Keep it</button>}
         </div>}
         {slot.dinnerReadyAt ? <>
           <p className="recorded"><Icon name="check" />Dinner recorded{elapsed !== undefined ? ` · ${elapsed < 1 ? 'less than a minute' : `${elapsed} min`} from start to ready` : cooks ? ' · cooking time unknown' : ''}</p>
           {outcome && !feedback && <Feedback state={state} outcome={outcome} />}
-          <div className="actions">
+          {canEdit && <div className="actions">
             {!feedback && <button className={outcome ? undefined : 'primary'} onClick={() => actions.onFeedback(dinner, outcome?.id)}>{outcome ? 'Correct feedback' : 'Add feedback'}</button>}
             {slot.mealId && !repair && <button id={`change-${slot.id}`} onClick={() => actions.onChange(dinner)}>We had takeout instead</button>}
-          </div>
-        </> : <>
+          </div>}
+        </> : canEdit && <>
           <div className="actions main-actions">
             {cooks && <button className={slot.cookingStartedAt ? undefined : 'primary'} disabled={blocked || Boolean(slot.cookingStartedAt)} aria-label={slot.cookingStartedAt ? undefined : `Start cooking ${name}`} onClick={() => actions.onStart(dinner)}>{slot.cookingStartedAt ? 'Cooking started' : 'Start cooking'}</button>}
             <button className={!cooks || slot.cookingStartedAt ? 'primary' : undefined} disabled={blocked || sourcePending || (cooks && !slot.cookingStartedAt)} aria-label={`Dinner’s ready ${name}`} onClick={() => actions.onReady(dinner)}>Dinner’s ready</button>

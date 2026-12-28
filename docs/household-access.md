@@ -31,7 +31,9 @@ Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` at build time to tur
 
 On an iPad, add the app to the Home Screen before entering the code, open it from there, and set a screen lock: anyone holding an unlocked, connected tablet can use the household. An emailed link opens in the browser, not in the Home Screen app.
 
-A named member is a normal membership with a `member_name`, held by a confirmed Auth account whose `tablet-<uuid>@tablet.invalid` address cannot receive mail. This is the one exception to email-bound invitations: whoever types a live code gets that member's session. The creator-only actions are `{"action":"add-member","householdId":"<uuid>","name":"Sam"}` and `{"action":"create-tablet-code","householdId":"<uuid>","userId":"<uuid>"}`. `{"action":"redeem-tablet-code","code":"ABCD-2345"}` is the only request accepted without an access token. Codes are stored only as hashes; do not log codes or sign-in token hashes.
+Someone who joins with a tablet code can look at everything and check off shopping, and nothing else. `/api/records` enforces this from their `member_name`; the screens leave out the controls it would refuse. The creator, and members invited by email, can edit everything. See `records-api.md` for what counts as checking off.
+
+A named member is a membership with a `member_name`, held by a confirmed Auth account whose `tablet-<uuid>@tablet.invalid` address cannot receive mail. This is the one exception to email-bound invitations: whoever types a live code gets that member's session. The creator-only actions are `{"action":"add-member","householdId":"<uuid>","name":"Sam"}` and `{"action":"create-tablet-code","householdId":"<uuid>","userId":"<uuid>"}`. `{"action":"redeem-tablet-code","code":"ABCD-2345"}` is the only request accepted without an access token. Codes are stored only as hashes; do not log codes or sign-in token hashes.
 
 There is no attempt counter. A code has 40 random bits, works once, and lasts 10 minutes, so even 10,000 guesses per second for the whole window have about a 5 in 1,000,000 chance against one live code. A wrong guess costs one indexed lookup.
 

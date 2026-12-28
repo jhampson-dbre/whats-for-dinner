@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 
 const { clients } = vi.hoisted(() => {
@@ -19,7 +19,9 @@ import records from '../api/records'
 import App from '../src/App'
 import SessionGate from '../src/session/SessionGate'
 import { createSharedHousehold } from '../src/state/sharedHousehold'
-import { editRecipe } from '../src/test/screens'
+import { confirmTrip, setAvailability, shoppingList } from '../src/domain/shoppingList'
+import type { AppStateV4 } from '../src/state/schema'
+import { go } from '../src/test/screens'
 
 const householdId = '31a95af5-89dc-4858-9546-5c039852f63a'
 const cook = '11111111-1111-4111-8111-111111111111'
@@ -47,7 +49,16 @@ beforeEach(async () => {
       admin: { generateLink: async () => ({ data: { user: { id: sam }, properties: { hashed_token: 'link-for-sam' } }, error: null }) },
     },
     from: () => ({
-      select: (columns: string) => ({ eq: async (_column: string, id: string) => ({ data: (await db.query(`select ${columns} from public.household_memberships where user_id = $1`, [id])).rows, error: null }) }),
+      select: (columns: string) => {
+        const where: Array<[string, string]> = []
+        const rows = async () => (await db.query(`select ${columns} from public.household_memberships where ${where.map(([column], index) => `${column} = $${index + 1}`).join(' and ')}`, where.map(([, value]) => value))).rows
+        const query = {
+          eq: (column: string, value: string) => { where.push([column, value]); return query },
+          maybeSingle: async () => ({ data: (await rows())[0] ?? null, error: null }),
+          then: (done: (result: object) => unknown, failed: (reason: unknown) => unknown) => rows().then((data) => ({ data, error: null })).then(done, failed),
+        }
+        return query
+      },
     }),
     rpc: async (name: string, args: Record<string, unknown>) => {
       const entries = Object.entries(args)
@@ -65,24 +76,83 @@ beforeEach(async () => {
 }, 60_000)
 afterEach(async () => { await db.close(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localStorage.clear() })
 
-it('loads the shared household on a tablet signed in with a code, and shares its edits', async () => {
+it('lets a tablet signed in with a code look at everything and check off shopping, but change nothing else', async () => {
   const creator = createSharedHousehold({ householdId, getAccessToken: async () => cook })
   await creator.refresh()
   const from = creator.getSnapshot().state!
-  creator.commit({ ...from, meals: [{ id: 'soup', name: 'Lentil soup', active: true }] }, from)
+  creator.commit({
+    ...from,
+    household: { ...from.household, diners: [{ id: 'ava', name: 'Ava', active: true }] },
+    meals: [{ id: 'soup', name: 'Lentil soup', active: true, recipeIds: ['soup-recipe'] }],
+    recipes: [{ id: 'soup-recipe', title: 'Lentil soup', mealId: 'soup', ingredients: ['1 cup lentils', '2 carrots'] }],
+    plans: [{ id: 'week', confirmed: true, slots: [{ id: 'monday', date: '2026-12-28', mealId: 'soup', recipeId: 'soup-recipe' }] }],
+  }, from)
   await waitFor(() => expect(creator.getSnapshot().save).toBe('saved'), slow)
+  const latest = async () => { await creator.refresh(); return creator.getSnapshot().state! }
+  const planned = await latest()
   const code = 'ABCD2345'
   await db.query("insert into public.household_invitations(token_hash,email,role,household_id,expires_at) values (encode(sha256(convert_to($1,'utf8')),'hex'),'tablet-1@tablet.invalid','member',$2,now() + interval '10 minutes')", [code, householdId])
   localStorage.setItem('whats-for-dinner.app-state', 'this-browser-only')
 
-  render(<SessionGate>{(household) => <App household={household} />}</SessionGate>)
+  render(<SessionGate>{(household, access) => <App household={household} access={access} />}</SessionGate>)
   fireEvent.change(await screen.findByLabelText('Code'), { target: { value: 'abcd-2345' } })
   fireEvent.click(screen.getByRole('button', { name: 'Connect' }))
   await screen.findByRole('navigation', { name: 'Main' }, slow)
-  editRecipe('Lentil soup', { 'Meal name': 'Tomato soup' })
-  await screen.findByText('Saved for your household.', undefined, slow)
 
-  await creator.refresh()
-  expect(creator.getSnapshot().state!.meals).toEqual([expect.objectContaining({ id: 'soup', name: 'Tomato soup' })])
+  go('Shop')
+  expect(screen.queryByRole('button', { name: /unavailable|Confirm/ })).toBeNull()
+  fireEvent.click(screen.getByRole('checkbox', { name: '1 cup lentils' }))
+  await screen.findByText('Saved for your household.', undefined, slow)
+  const items = async () => (await latest()).plans[0].shopping!.items.map(({ label, availability }) => [label, availability])
+  expect(await items()).toEqual([['1 cup lentils', 'available']])
+  fireEvent.click(screen.getByRole('checkbox', { name: '1 cup lentils' }))
+  await screen.findByText('Saved for your household.', undefined, slow)
+  expect(await items()).toEqual([['1 cup lentils', 'skipped']])
+
+  // Only looking around is left on the other screens.
+  const controls = () => within(screen.getByRole('main')).queryAllByRole('button').map((button) => button.textContent)
+  go('Plan'); fireEvent.click(screen.getByRole('button', { name: /^Open Lentil soup on/ }))
+  expect(controls()).toEqual(['Check for updates', 'Open the full recipe'])
+  go('Plan')
+  expect(controls()).toEqual(['Check for updates', 'Lentil soup', 'Review shopping'])
+  expect(screen.getByLabelText(/Cooking availability/)).toBeDisabled()
+  go('Recipes')
+  expect(controls()).toEqual(['Check for updates', 'Lentil soup'])
+  fireEvent.click(screen.getByRole('button', { name: 'Lentil soup' }))
+  expect(controls()).toEqual(['Check for updates', 'All recipes', 'Open in Plan'])
+  go('Household')
+  expect(controls()).toEqual(['Check for updates', 'Export backup'])
+  expect(screen.queryAllByRole('textbox')).toEqual([])
+
+  // The server refuses the same change from a client that offers it, and leaves the tablet connected.
+  const unlocked = createSharedHousehold({ householdId, getAccessToken: async () => sam })
+  await unlocked.refresh()
+  const attempts: Array<(state: AppStateV4) => AppStateV4> = [
+    (state) => ({ ...state, meals: state.meals.map((meal) => ({ ...meal, name: 'Candy' })) }),
+    (state) => ({ ...state, household: { ...state.household, diners: [] , hardRestrictions: [{ id: 'nuts', label: 'Nuts' }] } }),
+    (state) => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, slots: plan.slots.map((slot) => ({ ...slot, cookingStartedAt: '2026-12-28T00:00:00.000Z' })) })) }),
+    (state) => setAvailability(state, 'week', shoppingList(state, 'week').rows[1].id, 'unavailable'),
+    (state) => confirmTrip(state, 'week', '2026-12-28T00:00:00.000Z'),
+    // One forbidden change is enough to refuse a permitted one sent with it.
+    (state) => { const checked = setAvailability(state, 'week', shoppingList(state, 'week').rows[0].id, 'available'); return { ...checked, recipes: checked.recipes.map((recipe) => ({ ...recipe, title: 'Candy' })) } },
+  ]
+  for (const attempt of attempts) {
+    const current = unlocked.getSnapshot().state!
+    expect(unlocked.commit(attempt(current), current)).toEqual({ accepted: true })
+    await waitFor(() => expect(unlocked.getSnapshot().save).toBe('rejected'), slow)
+    await unlocked.discardDraft()
+  }
+  const after = await latest()
+  expect({ ...after, plans: after.plans.map(({ shopping, ...plan }) => { expect(shopping!.trips).toBeUndefined(); return plan }) }).toEqual(planned)
+  expect(await items()).toEqual([['1 cup lentils', 'skipped']])
+
+  // What a grown-up marked unavailable stays marked, because dinners depend on it.
+  const mark = await latest()
+  creator.commit(setAvailability(mark, 'week', shoppingList(mark, 'week').rows[1].id, 'unavailable'), mark)
+  await waitFor(() => expect(creator.getSnapshot().save).toBe('saved'), slow)
+  go('Shop')
+  fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }))
+  await waitFor(() => expect(screen.getByRole('checkbox', { name: '2 carrots' })).toBeDisabled(), slow)
+  expect(screen.getByRole('checkbox', { name: '1 cup lentils' })).toBeEnabled()
   expect(localStorage.getItem('whats-for-dinner.app-state')).toBe('this-browser-only')
 }, 90_000)
