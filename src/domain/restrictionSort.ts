@@ -55,11 +55,7 @@ const includes = (words: string[], phrase: string[]) => words.some((_, at) => ph
 const optional = new Set(['optional', 'omit', 'optionally'])
 
 function readLine(line: string, avoid: Avoid) {
-  const read = (text: string) => wordsOf(text.replace(/\b(?:sugar|fat|salt|cage)[ -]free\b|\bfree[ -]range\b/gi, ' '))
-  let words = read(line)
-  // An aside after a recognized food may use words that are not known, but not hide a food that is.
-  const main = readFoods(read(line.replace(/\([^)]*\)?/g, ' ')))
-  const settled = main.some((part) => 'food' in part && !part.food.vague) && main.every((part) => 'food' in part)
+  let words = wordsOf(line.replace(/\b(?:sugar|fat|salt|cage)[ -]free\b|\bfree[ -]range\b/gi, ' '))
   const claimed: string[] = []
   for (const claim of claims) for (let at = words.length - claim.length; at >= 0; at--) if (claim.every((word, offset) => words[at + offset] === word)) { words = [...words.slice(0, at), ...words.slice(at + claim.length)]; if (!claimed.length) claimed.push(claim.join(' ')) }
   const choiceOf = (at: number) => words.slice(0, at).filter((word) => word === 'or' || word === '/').length
@@ -70,7 +66,7 @@ function readLine(line: string, avoid: Avoid) {
   const avoidable = without.size > 0 && words.some((word) => word === 'or' || word === '/') || words.some((word) => optional.has(word))
   const whole = line.trim()
   const reasons = parts.flatMap((part): Reason[] => {
-    if (!('food' in part)) return settled ? [] : [{ kind: 'unknown', text: whole }]
+    if (!('food' in part)) return [{ kind: 'unknown', text: whole }]
     const { food } = part
     // A substitute is named for what it is not, so nothing says what it is made of.
     if (claimed.length) return [{ kind: 'label', text: `${claimed[0]} ${food.phrase}`, ...(!food.vague && { product: true }) }]
@@ -97,9 +93,9 @@ function readRecipe(recipe: Recipe, avoid: Avoid): Reason[] {
   const foods = listed.flatMap((line) => line.foods)
   // Outside the list, only named foods count, and a product that the list already names more exactly does not.
   const mentions = (kind: 'name' | 'heading' | 'method', text: string) => readLine(text, avoid).reasons.flatMap((reason): Reason[] => {
-    if (reason.kind === 'unknown' || reason.kind === 'packaged' || kind === 'method' && verbs.has(reason.text)) return []
-    if (reason.kind !== 'label') return [{ kind, text: reason.text }]
-    return reason.product && !foods.some((food) => food.endsWith(` ${reason.text}`)) ? [reason] : []
+    if (reason.kind === 'unknown' || kind === 'method' && verbs.has(reason.text)) return []
+    if (reason.kind !== 'label' && reason.kind !== 'packaged') return [{ kind, text: reason.text }]
+    return (reason.product || reason.kind === 'packaged') && !foods.some((food) => food.endsWith(` ${reason.text}`)) ? [reason] : []
   })
   return [...listed.flatMap((line) => line.reasons), ...lines.filter(isHeading).flatMap((line) => mentions('heading', line)), ...mentions('name', recipe.title), ...(recipe.instructions ?? []).flatMap((step) => mentions('method', step))]
 }

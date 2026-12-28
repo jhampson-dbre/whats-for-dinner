@@ -42,9 +42,11 @@ describe('sorting meals against restrictions', () => {
     ['Corn', '1 bag frozen mixed vegetables'], ['Honey', '1 cup bbq sauce'], ['Coconut', '1 cup granola'], ['Chickpeas', '1 cup hummus'], ['Garlic', '1 cup hummus'], ['Garlic', '2 tbsp pesto'],
     ['Poultry', '8 boneless skinless thighs, with salt and pepper'], ['Vegetarian', '1 tenderloin, seasoned with salt'], ['Eggs', '2 whites, beaten with sugar'], ['Dairy', '4 slices American, on potatoes'], ['Dairy', '1 cup Mexican blend, for the potatoes'], ['Wheat', '2 cups \ufb02our and 1 tsp salt'], ['Dairy', '1 cup 牛奶 and rice'],
     ['Shell fish', '1 lb shrimp'], ['Peppers', '2 jalapenos'], ['Fruit', '1 cup strawberries'], ['Berries', '1 cup strawberries'], ['Dairy', 'Toppings (cheese, sour cream):'], ['Dairy', 'Butter:'], ['Peanuts', '2 tbsp vegetable oil'],
+    ['Gluten', '1 lb chicken (breaded)'], ['Gluten', '1 cup rice (Rice-A-Roni)'], ['Dairy', '2 potatoes (topped with Velveeta)'], ['Dairy', '1 cup spinach (creamed)'], ['Dairy', '1 lb spinach (Boursin'], ['Pork', '1 lb green beans (with speck)'], ['Soy', '1 lb ground beef (or Impossible)'],
+    ['Fish', '4 fillets, with salt and pepper'], ['Dairy', '1 cup skim, for the potatoes'], ['Gluten', '1 lb chicken tenders, frozen'], ['Mushrooms', '1 cup shiitakes'], ['Mushrooms', '2 portobellos'], ['Lettuce', '1 head romaine'], ['Cilantro', '1 tsp coriander'], ['Corn', '1 tbsp grape jelly'], ['Dairy', '1 stick, melted'],
   ])('never calls it likely fine: %s and %s', (label, line) => expect(sorted(label, ['1 onion', line])[0]).not.toBe('likely'))
 
-  it.each([['Gluten', 'Serve in warm tortillas.'], ['Gluten', 'Add the broth and Worcestershire.']])('reads the method: %s and %s', (label, step) => expect(sorted(label, ['1 onion'], { instructions: [step] })[0]).toBe('unsure'))
+  it.each([['Gluten', 'Serve in warm tortillas.'], ['Gluten', 'Add the broth and Worcestershire.'], ['Dairy', 'Top with parm.']])('reads the method: %s and %s', (label, step) => expect(sorted(label, ['1 onion'], { instructions: [step] })[0]).toBe('unsure'))
 
   it('names every food made of several things, or asks about it', () => {
     for (const food of allFoods) if (food.made) for (const label of ['Dairy', 'Shellfish', 'Honey']) expect([food.phrase, ...sorted(label, [food.phrase])].length, `${label}: ${food.phrase}`).toBeGreaterThan(2)
