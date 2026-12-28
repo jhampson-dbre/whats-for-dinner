@@ -35,7 +35,7 @@ function serve() {
     const token = new Headers(init.headers).get('authorization')!.replace('Bearer ', '')
     if (url.pathname === '/api/households' && server.down) return Response.json({}, { status: 500 })
     if (url.pathname === '/api/households') return Response.json(url.search
-      ? { members: ['sam', 'alex'].map((id) => ({ user_id: id, email: `${id}@example.com`, role: 'member', member_name: null })) }
+      ? { members: ['sam', 'alex'].map((id) => ({ user_id: id, email: `${id}@example.com`, role: 'member', member_name: null, diner_id: null, display_name: id, name: id })) }
       : { households: server.member ? [{ household_id: home, role: 'member' }] : [] })
     if (!server.member) return Response.json({}, { status: 403 })
     if (init.method === 'POST') {

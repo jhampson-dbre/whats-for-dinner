@@ -13,10 +13,11 @@ const { auth, createClient, listeners } = vi.hoisted(() => {
 vi.mock('@supabase/supabase-js', async (original) => ({ ...await original<object>(), createClient }))
 
 import SessionGate from './SessionGate'
+import { Diners } from '../ui/diners'
 
-const creator = { user_id: 'creator-id', email: 'cook@example.com', role: 'creator', member_name: null }
-const guest = { user_id: 'guest-id', email: 'guest@example.com', role: 'member', member_name: null }
-const sam = { user_id: 'sam-id', email: 'tablet-1@tablet.invalid', role: 'member', member_name: 'Sam' }
+const creator = { user_id: 'creator-id', email: 'cook@example.com', role: 'creator', member_name: null, diner_id: null, display_name: 'Pat', name: 'Pat' }
+const guest = { user_id: 'guest-id', email: 'guest@example.com', role: 'member', member_name: null, diner_id: null, display_name: 'Robin', name: 'Robin' }
+const sam = { user_id: 'sam-id', email: 'tablet-1@tablet.invalid', role: 'member', member_name: 'Sam', diner_id: null, display_name: null, name: 'Sam' }
 const offline = new AuthRetryableFetchError('Failed to fetch', 0)
 const rejected = new AuthApiError('Invalid Refresh Token', 400, 'refresh_token_not_found')
 
@@ -272,7 +273,7 @@ describe('household bar', () => {
     const access = within(screen.getByRole('region', { name: 'Shared access' }))
     expect(access.queryByRole('button')).not.toBeInTheDocument()
     expect(access.queryByRole('textbox')).not.toBeInTheDocument()
-    expect(access.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['cook@example.comSet up this household', 'guest@example.comMember', 'SamYou · Family member with a tablet code'])
+    expect(access.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['PatSet up this household', 'RobinMember', 'SamYou · Family member with a tablet code'])
 
     confirm.mockReturnValue(true)
     auth.signOut.mockImplementation(async () => { listeners.forEach((listener) => listener('SIGNED_OUT', null)); return { error: null } })
@@ -314,8 +315,8 @@ describe('household bar', () => {
       await screen.findByText('The app')
       expect(row('Sam').getByRole('button', { name: 'Connect a tablet for Sam' })).toBeInTheDocument()
       expect(row('Sam').getByRole('button', { name: 'Revoke access for Sam' })).toBeInTheDocument()
-      expect(row('guest@example.com').getAllByRole('button')).toEqual([row('guest@example.com').getByRole('button', { name: 'Revoke access for guest@example.com' })])
-      expect(row('cook@example.com').queryByRole('button')).not.toBeInTheDocument()
+      expect(row('Robin').getAllByRole('button')).toEqual([row('Robin').getByRole('button', { name: 'Revoke access for Robin' })])
+      expect(row('Pat').queryByRole('button')).not.toBeInTheDocument()
     })
 
     it('adds a member and shows a code for their tablet', async () => {
@@ -334,6 +335,51 @@ describe('household bar', () => {
       expect(posts('add-member')[0][2]).toEqual({ action: 'add-member', householdId: 'home-id', name: 'Sam' })
       expect(posts('create-tablet-code')[0][2]).toEqual({ action: 'create-tablet-code', householdId: 'home-id', userId: 'sam-id' })
       expect(screen.getByLabelText('Name')).toHaveValue('')
+    })
+
+    it('refuses a name that someone who signs in already has', async () => {
+      open()
+      fireEvent.change(await screen.findByLabelText('Name'), { target: { value: ' robin ' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Add family member' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('already has that name')
+      expect(posts('add-member')).toHaveLength(0)
+    })
+
+    it('shows someone by the name of a diner nobody else has', async () => {
+      const diners = [{ id: 'ava', name: 'Ava', active: true }, { id: 'bo', name: 'Bo', active: true }, { id: 'old', name: 'Old', active: false }]
+      members = [{ ...creator, diner_id: 'bo', name: 'Bo' }, guest, sam]
+      let status = 409
+      api.mockImplementation((method, query, body) => {
+        if (body?.action !== 'name-member') return household(method, query)
+        if (status !== 200) return [status, { error: 'Invalid request' }]
+        members = members.map((member) => (member as typeof guest).user_id === body.userId ? { ...member, diner_id: body.dinerId, name: diners.find((diner) => diner.id === body.dinerId)?.name ?? 'Sam' } : member)
+        return [200, { named: true }]
+      })
+      render(<SessionGate>{(_household, access) => <Diners value={diners}>{access}</Diners>}</SessionGate>)
+      expect((await screen.findByText('Bo')).closest('li')).toHaveTextContent('You · Set up this household · cook@example.com')
+      fireEvent.click(screen.getByRole('button', { name: 'Change name for Sam' }))
+      const choice = screen.getByLabelText('Which diner is Sam?')
+      expect(within(choice).getAllByRole('option').map((option) => option.textContent)).toEqual(['No diner, use “Sam”', 'Ava', 'Old'])
+      fireEvent.change(choice, { target: { value: 'ava' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save name' }))
+      expect(await screen.findByRole('alert')).toHaveTextContent('already has that name')
+      expect(screen.getByLabelText('Which diner is Sam?')).toHaveValue('ava')
+      status = 200
+      fireEvent.click(screen.getByRole('button', { name: 'Save name' }))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Change name for Ava' })).toHaveFocus())
+      expect(screen.getByText('Ava').closest('li')).toHaveTextContent('Added as Sam')
+      expect(posts('name-member')[1][2]).toEqual({ action: 'name-member', householdId: 'home-id', userId: 'sam-id', dinerId: 'ava' })
+
+      // An adult is always a diner. Only a tablet member has another name to go back to.
+      fireEvent.click(screen.getByRole('button', { name: 'Change name for Bo' }))
+      expect(within(screen.getByLabelText('Which diner are you?')).getAllByRole('option').map((option) => option.textContent)).toEqual(['Bo', 'Old'])
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Change name for Bo' })).toHaveFocus())
+      fireEvent.click(screen.getByRole('button', { name: 'Change name for Ava' }))
+      fireEvent.change(screen.getByLabelText('Which diner is Ava?'), { target: { value: '' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Save name' }))
+      expect(await screen.findByText('Sam')).toBeInTheDocument()
+      expect(posts('name-member')[2][2]).toEqual({ action: 'name-member', householdId: 'home-id', userId: 'sam-id', dinerId: null })
     })
 
     it('confirms before removing a member', async () => {
@@ -370,4 +416,53 @@ it('explains an emailed link that no longer works', async () => {
     open()
     expect(await screen.findByRole('alert')).toHaveTextContent('That sign-in link has expired or was already used.')
   } finally { window.history.replaceState(null, '', '/') }
+})
+
+describe('an adult without a name', () => {
+  const nameless = { ...guest, display_name: null, name: 'guest@example.com' }
+  beforeEach(() => { members = [creator, nameless, sam]; signedIn('guest-id') })
+
+  it('is asked for one before the app opens', async () => {
+    api.mockImplementation((method, query, body) => {
+      if (query.includes('kind=settings')) return [200, { records: [{ value: { diners: [{ id: 'ava', name: 'Ava', active: true }] } }] }]
+      if (body?.action === 'name-member') { members = [creator, { ...nameless, diner_id: 'ava', display_name: 'Ava', name: 'Ava' }, sam]; return [200, { named: true }] }
+      return household(method, query)
+    })
+    open()
+    const choice = await screen.findByLabelText('Which diner are you?')
+    expect(screen.queryByText('The app')).toBeNull()
+    expect(choice).toHaveValue('')
+    fireEvent.change(choice, { target: { value: 'ava' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('The app')).toBeInTheDocument()
+    expect(posts('name-member')[0][2]).toEqual({ action: 'name-member', householdId: 'home-id', userId: 'guest-id', dinerId: 'ava' })
+  })
+
+  it('can add themselves as a sometimes diner, past a lost load and someone else’s save', async () => {
+    const saved: Record<string, unknown>[] = []
+    let loads = 0
+    const ava = { id: 'ava', name: 'Ava', active: true }
+    api.mockImplementation((method, query, body) => {
+      if (query.includes('kind=settings')) return ++loads === 1 ? [500, {}] : [200, { revision: loads, records: loads < 4 ? [] : [{ value: { diners: [ava], hardRestrictions: [], scheduleExceptions: [] } }] }]
+      if (body?.changes) { saved.push(body); return saved.length === 1 ? [409, {}] : [200, { revision: 9 }] }
+      if (body?.action === 'name-member') { members = [creator, { ...nameless, diner_id: body.dinerId, display_name: 'Lee', name: 'Lee' }, sam]; return [200, { named: true }] }
+      return household(method, query)
+    })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }))
+    fireEvent.change(await screen.findByLabelText('Your name'), { target: { value: 'sam' } })
+    fireEvent.change(screen.getByLabelText('How often do you eat dinner here?'), { target: { value: 'sometimes' } })
+    expect(screen.getByText(/won’t be counted at dinner/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText(/already has that name/)).toBeInTheDocument()
+    expect(saved).toHaveLength(0)
+    expect(screen.queryByText('The app')).toBeNull()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled())
+    fireEvent.change(screen.getByLabelText('Your name'), { target: { value: ' Lee ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('The app')).toBeInTheDocument()
+    expect(saved[1]).toMatchObject({ householdId: 'home-id', expectedRevision: 4, changes: [{ kind: 'settings', id: 'settings', value: { diners: [ava, { name: 'Lee', active: false }] } }] })
+    const [change] = saved[1].changes as { value: { diners: { id: string }[] } }[]
+    expect(posts('name-member')[0][2]).toMatchObject({ userId: 'guest-id', dinerId: change.value.diners[1].id })
+  })
 })

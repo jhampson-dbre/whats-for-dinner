@@ -39,7 +39,7 @@ describe('diners and restrictions', () => {
     state.plans.push({ id: 'plan', confirmed: true, slots: [{ id: 'slot', date: '2026-08-17', mealId: 'chili', expectedDinerIds: ['ben'] }] })
     const removed = removeDiner(state, 'ben')
     expect(removed.household.diners).toContainEqual({ id: 'ben', name: 'Ben', active: false })
-    expect(dinerNameProblem(removed, 'ben ')).toContain('Add them back')
+    expect(dinerNameProblem(removed, 'ben ')).toContain('Add them to dinners')
   })
 
   it('never relaxes a restriction when its diner is removed, and rechecks every meal when they return', () => {

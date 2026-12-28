@@ -5,14 +5,28 @@ const key: string | undefined = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
 /** Undefined when sign-in is not configured; the app then stays local to this device. */
 export const supabase = url && key ? createClient(url, key) : undefined
 
-export type Member = { user_id: string; email: string; role: 'creator' | 'member'; member_name: string | null }
+export type Member = {
+  user_id: string
+  /** Null for someone who joined with a tablet code: they are never sent anyone's address. */
+  email: string | null
+  role: 'creator' | 'member'
+  member_name: string | null
+  diner_id: string | null
+  /** The name an adult was last linked with. Null until they have been asked who they are. */
+  display_name: string | null
+  /** What to call them: the linked diner's name, or else their own. */
+  name: string
+}
 export type Household = { id: string; userId: string; role: Member['role']; members: Member[] }
 
 /** People who join with a tablet code can look at everything, but only check off shopping. */
 export const usesTabletCode = ({ members, userId }: Household) => members.some((member) => member.user_id === userId && member.member_name)
 
+/** An adult is asked for a name before they can change anything, so that others can tell whose change it was. */
+export const needsName = ({ members, userId }: Household) => members.some((member) => member.user_id === userId && !member.member_name && !member.display_name)
+
 export class SessionError extends Error {
-  readonly kind: 'signed-out' | 'forbidden' | 'invalid' | 'unreachable'
+  readonly kind: 'signed-out' | 'forbidden' | 'invalid' | 'taken' | 'unreachable'
   /** True when there had been a session and Auth rejected it. */
   readonly ended: boolean
   constructor(kind: SessionError['kind'], ended = false) {
@@ -54,9 +68,9 @@ export const accessTokenFor = (userId: string) => async (refresh = false): Promi
   }
 }
 
-async function request(query: string, body?: object, token?: string): Promise<Response> {
+async function request(query: string, body?: object, token?: string, path = '/api/households'): Promise<Response> {
   try {
-    return await fetch(`/api/households${query}`, {
+    return await fetch(`${path}${query}`, {
       method: body ? 'POST' : 'GET',
       headers: { ...(token && { authorization: `Bearer ${token}` }), ...(body && { 'content-type': 'application/json' }) },
       body: body && JSON.stringify(body),
@@ -68,7 +82,7 @@ async function read<T>(response: Response): Promise<T> {
   // A refusal counts only as the API's own JSON; a proxy or captive portal page does not.
   const value = await response.json().catch(() => { throw new SessionError('unreachable') })
   if (response.ok) return value
-  throw new SessionError(response.status === 403 ? 'forbidden' : response.status === 400 ? 'invalid' : 'unreachable')
+  throw new SessionError(response.status === 403 ? 'forbidden' : response.status === 400 ? 'invalid' : response.status === 409 ? 'taken' : 'unreachable')
 }
 
 export async function callHouseholds<T>(query: string, body?: object): Promise<T> {
@@ -76,6 +90,54 @@ export async function callHouseholds<T>(query: string, body?: object): Promise<T
   if (response.status === 401) response = await request(query, body, await getAccessToken(true))
   return read<T>(response)
 }
+
+export type Diner = { id: string; name: string; active: boolean }
+
+type Settings = { diners: Diner[] }
+
+async function loadSettings(householdId: string): Promise<{ revision: number; settings: Settings }> {
+  const response = await request(`?householdId=${encodeURIComponent(householdId)}&kind=settings&limit=1`, undefined, await getAccessToken(), '/api/records')
+  const { revision, records } = await read<{ revision: number; records: { value: Settings }[] }>(response)
+  if (!Array.isArray(records)) throw new SessionError('unreachable')
+  return { revision, settings: records[0]?.value ?? { diners: [], hardRestrictions: [], scheduleExceptions: [] } as Settings }
+}
+
+/** The diners an adult can choose from before the rest of the household has loaded. */
+export const loadDiners = async (householdId: string) => (await loadSettings(householdId)).settings.diners
+
+export const sameName = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+
+/**
+ * Adds a diner before the app has opened, and returns their id. Only then: once it is open, its own store saves diners.
+ * A diner with that name is used as they are, so trying again after a lost answer does not add a second one.
+ */
+export async function addOwnDiner(householdId: string, name: string, active: boolean): Promise<string> {
+  for (let attempt = 1; ; attempt++) {
+    const { revision, settings } = await loadSettings(householdId)
+    const existing = settings.diners.find((diner) => sameName(diner.name, name))
+    if (existing) return existing.id
+    if (settings.diners.length >= 20) throw new SessionError('invalid')
+    const id = crypto.randomUUID()
+    const value = { ...settings, diners: [...settings.diners, { id, name: name.trim(), active }] }
+    try {
+      await read(await request('', { householdId, expectedRevision: revision, idempotencyKey: crypto.randomUUID(), changes: [{ kind: 'settings', id: 'settings', value }] }, await getAccessToken(), '/api/records'))
+      return id
+    } catch (error) {
+      // Someone else saved in between, so add to what they saved.
+      if (!(error instanceof SessionError && error.kind === 'taken') || attempt === 3) throw error instanceof SessionError && error.kind === 'taken' ? new SessionError('unreachable') : error
+    }
+  }
+}
+
+/** Shows someone by a diner's name. Null goes back to the name a tablet member was added with. */
+export const nameMember = (household: Household, userId: string, dinerId: string | null) =>
+  callHouseholds('', { action: 'name-member', householdId: household.id, userId, dinerId })
+
+/** Why a name could not be saved. */
+export const nameProblem = (error: unknown) => error instanceof SessionError && error.kind === 'taken'
+  ? 'Someone else who signs in already has that name. Choose a different one, so everyone can tell you apart.'
+  : error instanceof SessionError && error.kind === 'invalid' ? 'That name can’t be added. A household can have up to 20 diners, so choose one from the list or ask someone to make room.'
+  : 'Couldn’t save the name. Check the connection and try again.'
 
 /** The signed-in user's household, or undefined when they belong to none. */
 export async function loadHousehold(): Promise<Household | undefined> {

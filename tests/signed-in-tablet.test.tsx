@@ -27,7 +27,7 @@ const householdId = '31a95af5-89dc-4858-9546-5c039852f63a'
 const cook = '11111111-1111-4111-8111-111111111111'
 const sam = '22222222-2222-4222-8222-222222222222'
 const casts: Record<string, string> = {
-  p_household_id: 'uuid', p_user_id: 'uuid', p_revision: 'bigint', p_expected_revision: 'bigint', p_after: 'bigint', p_limit: 'integer', p_plan_ids: 'text[]',
+  p_household_id: 'uuid', p_user_id: 'uuid', p_actor_id: 'uuid', p_revision: 'bigint', p_expected_revision: 'bigint', p_after: 'bigint', p_limit: 'integer', p_plan_ids: 'text[]',
   p_keys: 'jsonb', p_incoming: 'jsonb', p_pairs: 'jsonb', p_corrections: 'jsonb', p_changes: 'jsonb', p_refs: 'jsonb',
 }
 const slow = { timeout: 10_000 }
@@ -39,7 +39,7 @@ beforeEach(async () => {
   vi.stubEnv('SUPABASE_SECRET_KEY', 'server-key')
   db = new PGlite()
   await db.exec('create role anon; create role authenticated; create role service_role; create schema auth; create table auth.users (id uuid primary key)')
-  for (const name of ['20260927000000_household_access.sql', '20260927000001_household_records.sql', '20260927000002_household_backup.sql', '20261227000000_tablet_codes.sql', '20261227000001_shopping_trips.sql']) await db.exec(await readFile(resolve('supabase/migrations', name), 'utf8'))
+  for (const name of ['20260927000000_household_access.sql', '20260927000001_household_records.sql', '20260927000002_household_backup.sql', '20261227000000_tablet_codes.sql', '20261227000001_shopping_trips.sql', '20261228000000_member_diners.sql']) await db.exec(await readFile(resolve('supabase/migrations', name), 'utf8'))
   await db.query('insert into public.households(id) values ($1)', [householdId])
   await db.query('insert into auth.users(id) values ($1), ($2)', [cook, sam])
   await db.query("insert into public.household_memberships(household_id,user_id,email,role,member_name) values ($1,$2,'cook@example.com','creator',null), ($1,$3,'tablet-1@tablet.invalid','member','Sam')", [householdId, cook, sam])
@@ -174,3 +174,32 @@ it('lets a tablet signed in with a code look at everything and check off shoppin
   expect(answers.map(({ status }) => status)).toEqual([200, 200, 409])
   expect(localStorage.getItem('whats-for-dinner.app-state')).toBe('this-browser-only')
 }, 90_000)
+
+it('asks an adult who they are before the app opens, and then shows the kid that name instead of an address', async () => {
+  const signIn = (id: string) => { (clients['browser-key'] as { auth: { getSession: unknown } }).auth.getSession = async () => ({ data: { session: { access_token: id, user: { id } } }, error: null }) }
+  const open = () => render(<SessionGate>{(household, access) => <App household={household} access={access} />}</SessionGate>)
+  signIn(cook)
+  const adult = open()
+  fireEvent.change(await screen.findByLabelText('Your name', undefined, slow), { target: { value: 'Pat' } })
+  fireEvent.change(screen.getByLabelText('How often do you eat dinner here?'), { target: { value: 'sometimes' } })
+  expect(screen.queryByRole('navigation', { name: 'Main' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+  await screen.findByRole('navigation', { name: 'Main' }, slow)
+  go('Household')
+  expect(screen.getByText('Not expected at dinner (1)')).toBeInTheDocument()
+  expect(within(screen.getByRole('region', { name: 'Shared access' })).getByText('Pat').closest('li')).toHaveTextContent('cook@example.com')
+  adult.unmount()
+
+  signIn(sam)
+  const answers: string[] = []
+  const send = fetch
+  vi.stubGlobal('fetch', async (input: string, init: RequestInit) => { const answer = await send(input, init); answers.push(await answer.clone().text()); return answer })
+  open()
+  await screen.findByRole('navigation', { name: 'Main' }, slow)
+  go('Household')
+  const access = within(screen.getByRole('region', { name: 'Shared access' }))
+  expect(access.getAllByRole('listitem').map((item) => item.textContent)).toEqual(['PatSet up this household', 'SamYou · Family member with a tablet code'])
+  expect(access.queryByRole('button')).toBeNull()
+  expect(answers.join()).toContain('"changedBy":{"name":"Pat","self":false}')
+  expect(answers.join()).not.toContain('@')
+}, 60_000)

@@ -35,6 +35,16 @@ Someone who joins with a tablet code can look at everything and check off shoppi
 
 A named member is a membership with a `member_name`, held by a confirmed Auth account whose `tablet-<uuid>@tablet.invalid` address cannot receive mail. This is the one exception to email-bound invitations: whoever types a live code gets that member's session. The creator-only actions are `{"action":"add-member","householdId":"<uuid>","name":"Sam"}` and `{"action":"create-tablet-code","householdId":"<uuid>","userId":"<uuid>"}`. `{"action":"redeem-tablet-code","code":"ABCD-2345"}` is the only request accepted without an access token. Codes are stored only as hashes; do not log codes or sign-in token hashes.
 
+## Names
+
+Everyone who can sign in has a name that the household recognizes, so a clash always says which person made the other change. An adult is one of the household's diners. The first time they open the app they pick theirs, or add themselves and say whether they eat there most nights or only sometimes; nothing can be changed before that. "Only sometimes" adds them as a diner who is not expected at dinner, so feedback and food checks leave them out until someone adds them to dinners in Household. Someone with a tablet code has the name they were added with, and can be shown by a diner's name instead. If two children share one tablet and code, their changes carry one name.
+
+`{"action":"name-member","householdId":"<uuid>","userId":"<uuid>","dinerId":"<diner id>"}` links an account to a diner. The creator can do this for anyone, and an adult invited by email for themselves. A null `dinerId` takes the link away and is only for a tablet member. 409 means that someone else who signs in already has that diner or that name. The link is `diner_id` on the membership, and the name shown is always the diner's current one. `display_name` keeps the name an adult was linked with, in case the diner is deleted later.
+
+An adult who has not answered yet appears to other adults by email address, and to tablet members as "the person who set up this household" or "an adult who hasn't added their name yet". The database never sends an email address to someone who joined with a tablet code.
+
+## Guessing a code
+
 There is no attempt counter. A code has 40 random bits, works once, and lasts 10 minutes, so even 10,000 guesses per second for the whole window have about a 5 in 1,000,000 chance against one live code. A wrong guess costs one indexed lookup.
 
 Shared use needs a connection: with sign-in configured, a device that starts offline shows "Can't connect". Sign-in still needs a trial on the hosted project before family use, including email delivery, redirect addresses, and staying signed in on the actual tablet.

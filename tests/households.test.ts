@@ -217,4 +217,19 @@ describe('household access API', () => {
     expect((await handler.fetch(request('POST', { action: 'create-tablet-code', householdId: household, userId: memberId }))).status).toBe(404)
     expect(invitation).not.toHaveBeenCalled()
   })
+
+  it('lets the database decide who may name a member, and passes on its answer', async () => {
+    const body = { action: 'name-member', householdId: household, userId: memberId, dinerId: 'ava' }
+    for (const status of [200, 400, 403, 404, 409]) {
+      rpc.mockResolvedValue({ data: status, error: null })
+      expect((await handler.fetch(request('POST', body))).status).toBe(status)
+    }
+    expect(rpc).toHaveBeenCalledWith('name_household_member', { p_household_id: household, p_actor_id: 'user-id', p_user_id: memberId, p_diner_id: 'ava' })
+    await handler.fetch(request('POST', { ...body, dinerId: null }))
+    expect(rpc).toHaveBeenLastCalledWith('name_household_member', expect.objectContaining({ p_diner_id: null }))
+    rpc.mockResolvedValue({ data: null, error: { message: 'down' } })
+    expect((await handler.fetch(request('POST', body))).status).toBe(500)
+    for (const bad of [{ dinerId: 'a b' }, { dinerId: undefined }, { dinerId: '' }]) expect((await handler.fetch(request('POST', { ...body, ...bad }))).status).toBe(400)
+    expect(from).not.toHaveBeenCalled()
+  })
 })

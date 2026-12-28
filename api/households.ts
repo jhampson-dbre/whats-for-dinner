@@ -10,7 +10,8 @@ const revokeMember = z.object({ action: z.literal('revoke-member'), householdId:
 const revokeInvite = z.object({ action: z.literal('revoke-invite'), householdId: uuid, inviteId: uuid })
 const addMember = z.object({ action: z.literal('add-member'), householdId: uuid, name: z.string().trim().min(1).max(40) })
 const createTabletCode = z.object({ action: z.literal('create-tablet-code'), householdId: uuid, userId: uuid })
-const bodySchema = z.discriminatedUnion('action', [accept, invite, revokeMember, revokeInvite, addMember, createTabletCode])
+const nameMember = z.object({ action: z.literal('name-member'), householdId: uuid, userId: uuid, dinerId: z.string().regex(/^[A-Za-z0-9_-]{1,128}$/).nullable() })
+const bodySchema = z.discriminatedUnion('action', [accept, invite, revokeMember, revokeInvite, addMember, createTabletCode, nameMember])
 const isRedeem = z.object({ action: z.literal('redeem-tablet-code'), code: z.unknown().optional() })
 const alphabet = '0123456789ABCDEFGHJKMNPQRSTVWXYZ'
 const tabletCode = z.string()
@@ -80,6 +81,12 @@ export default {
         p_email: user.email.toLowerCase(),
       })
       return error ? fail(error.message === 'invalid_invitation' ? 403 : 500) : json({ householdId: data })
+    }
+
+    // Not only for the creator: an adult may name themselves. The database decides.
+    if (body.action === 'name-member') {
+      const { data, error } = await db.rpc('name_household_member', { p_household_id: body.householdId, p_actor_id: user.id, p_user_id: body.userId, p_diner_id: body.dinerId })
+      return error ? fail(500) : data === 200 ? json({ named: true }) : fail(data)
     }
 
     const { data: membership, error: memberError } = await db.from('household_memberships').select('role').eq('user_id', user.id).eq('household_id', body.householdId).maybeSingle()
