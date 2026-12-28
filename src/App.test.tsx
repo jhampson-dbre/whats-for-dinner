@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { strToU8, zipSync } from 'fflate'
 import recipeFixture from './import/recipeKeeper.fixture.html?raw'
+import { CanEdit } from './ui/canEdit'
 import App from './App'
 import { mealLearning } from './domain/learning'
 import { classifyRecovery } from './domain/outcomes'
@@ -1623,6 +1624,154 @@ describe('Recipe Keeper import', () => {
       expect.objectContaining({ title: 'Weeknight Soup', externalId: 'rk-1' }),
       expect.objectContaining({ title: 'Quick Pasta', externalId: 'rk-3' }),
     ]))
+  })
+
+  const course = (id: string, title: string, courses: string, rest = '') => recipeFixture.slice(recipeFixture.indexOf('<article'), recipeFixture.indexOf('</article>') + 10)
+    .replace('rk-1', id).replace('Weeknight Soup', title).replace('<span itemprop="recipeCourse">Dinner</span>', courses ? `<span itemprop="recipeCourse">${courses}</span>${rest}` : '')
+  const file = (...recipes: string[]) => zipSync({ 'recipes.html': strToU8(`<html><body>${recipes.join('')}</body></html>`) })
+  const choose = async (bytes: Uint8Array) => {
+    go('Recipes')
+    fireEvent.change(screen.getByLabelText('Recipe Keeper ZIP'), { target: { files: [{ size: bytes.length, arrayBuffer: () => Promise.resolve(bytes.buffer) }] } })
+    await screen.findByText(/^Found /)
+  }
+  const stored = () => JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? JSON.stringify(createEmptyAppState())) as ReturnType<typeof createEmptyAppState>
+  const dinners = () => file(course('a', 'Chili', 'Main Dish'), course('b', 'Tacos', 'Brunch', '<meta itemprop="recipeCourse" content="Main Dish">'), course('c', 'Chili', 'Main Dish'), course('d', 'Brownies', 'Dessert'), course('e', 'Mystery', ''))
+
+  it('ticks the dinners, and one press adds them as meals', async () => {
+    render(<App />)
+    await choose(dinners())
+    expect(screen.getByRole('checkbox', { name: /^Tacos/ })).toBeChecked()
+    expect(screen.getAllByRole('checkbox', { name: /^Chili/ }).map((box) => (box as HTMLInputElement).checked)).toEqual([false, true])
+    expect(screen.queryByRole('checkbox', { name: /^Brownies/ })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Add 2 recipes as meals' }))
+
+    expect(stored().meals.map((meal) => meal.name).sort()).toEqual(['Chili', 'Tacos'])
+    expect(stored().recipes).toHaveLength(2)
+    expect(screen.getByText('All 2 recipes are saved.')).toBeInTheDocument()
+    expect(screen.getByText(/^You already have Chili/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Nothing is ticked' })).toBeDisabled()
+  })
+
+  it('keeps what was unticked or found elsewhere in the file, even after a look at another screen', async () => {
+    render(<App />)
+    await choose(dinners())
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Tacos/ }))
+    fireEvent.change(screen.getByLabelText('From this file'), { target: { value: 'unmarked' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Mystery/ }))
+    go('Household'); go('Recipes')
+    fireEvent.click(screen.getByRole('button', { name: 'Add 2 recipes as meals' }))
+    expect(stored().meals.map((meal) => meal.name).sort()).toEqual(['Chili', 'Mystery'])
+  })
+
+  it('marks imported meals compatible only when told, and asks again once a tick changes', async () => {
+    const state = createEmptyAppState()
+    state.household.hardRestrictions.push({ id: 'nuts', label: 'Nuts' })
+    localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
+    render(<App />)
+    await choose(dinners())
+    const check = () => screen.getByRole('checkbox', { name: /^I have checked every ticked recipe.*Nuts \(everyone\)/ })
+    fireEvent.click(check())
+    expect(check()).toBeChecked()
+    fireEvent.click(screen.getByRole('checkbox', { name: /^Tacos/ }))
+    expect(check()).not.toBeChecked()
+    fireEvent.click(check())
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 recipe as a meal' }))
+    expect(stored().meals).toEqual([expect.objectContaining({ name: 'Chili', safetyReview: 'approved' })])
+  })
+
+  it('checks a single meal the same way, and does not say that unsaved recipes are saved', async () => {
+    const state = createEmptyAppState()
+    state.household.hardRestrictions.push({ id: 'nuts', label: 'Nuts' })
+    localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
+    render(<App />)
+    await choose(file(course('a', 'Chili', 'Main Dish')))
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full') })
+    fireEvent.click(screen.getByRole('button', { name: 'Add 1 recipe as a meal' }))
+    expect(screen.getByText('Saved so far: 0 of 1 recipe. The rest is not saved.')).toBeInTheDocument()
+    expect(screen.queryByText('Every recipe in this file is saved.')).not.toBeInTheDocument()
+    full.mockRestore()
+    openRecipe('Chili'); go('Recipes')
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'check' } })
+    expect(screen.getByRole('heading', { name: 'Likely fine (1)' })).toBeInTheDocument()
+  })
+
+  it('checks several meals together after an import, sorted, with likely ones ticked', async () => {
+    const state = createEmptyAppState()
+    state.household.hardRestrictions.push({ id: 'nuts', label: 'Nuts' })
+    state.meals.push({ id: 'pie', name: 'Pie', active: true, safetyReview: 'rejected' })
+    localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
+    render(<App />)
+    await choose(dinners())
+    fireEvent.click(screen.getByRole('button', { name: 'Add 2 recipes as meals' }))
+    expect(stored().meals.filter((meal) => meal.safetyReview === 'unknown')).toHaveLength(2)
+    fireEvent.click(screen.getByRole('button', { name: 'Check them together' }))
+    const panel = within(screen.getByRole('region', { name: 'Check meals together' }))
+    expect(panel.queryByText('Pie')).not.toBeInTheDocument()
+    expect(panel.getByRole('button', { name: 'Confirm 2 meals' })).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Search recipes'), { target: { value: 'chili' } })
+    fireEvent.click(panel.getByLabelText(/^I have looked over every ticked meal/))
+    expect(panel.getByRole('button', { name: 'Confirm 1 meal' })).toBeEnabled()
+    fireEvent.change(screen.getByLabelText('Search recipes'), { target: { value: '' } })
+    expect(panel.getByRole('button', { name: 'Confirm 2 meals' })).toBeDisabled()
+    expect(within(panel.getAllByRole('listitem')[0]).getByText('1 onion')).toBeInTheDocument()
+    fireEvent.click(panel.getByLabelText(/^I have looked over every ticked meal/))
+    fireEvent.click(panel.getByRole('checkbox', { name: 'Tacos' }))
+    expect(panel.getByRole('button', { name: 'Confirm 1 meal' })).toBeDisabled()
+    fireEvent.click(panel.getByLabelText(/^I have looked over every ticked meal/))
+    fireEvent.click(panel.getByRole('button', { name: 'Confirm 1 meal' }))
+    expect(Object.fromEntries(stored().meals.map((meal) => [meal.name, meal.safetyReview]))).toEqual({ Pie: 'rejected', Chili: 'approved', Tacos: 'unknown' })
+  })
+
+  it('sorts meals by their ingredients, and saves only what a person answers', () => {
+    const state = createEmptyAppState()
+    state.household.hardRestrictions.push({ id: 'dairy', label: 'Dairy' })
+    const add = (id: string, ...ingredients: string[]) => { state.meals.push({ id, name: id, active: true }); state.recipes.push({ id: `${id}-r`, mealId: id, title: id, ingredients }) }
+    add('Rice', '1 cup rice'); add('Soup', '1 cup vegetable broth'); add('Stew', '2 cups vegetable broth', '1 carrot'); add('Alfredo', '1 cup heavy cream'); add('Gratin', '1 cup milk'); add('Odd', '1 cup zorbo')
+    localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
+    render(<App />)
+    go('Recipes')
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'check' } })
+    const group = (name: string) => within(screen.getByRole('region', { name }))
+    expect(group('Likely fine (1)').getByRole('checkbox', { name: 'Rice' })).toBeChecked()
+    expect(group('Not sure (3)').getByRole('checkbox', { name: 'Soup' })).not.toBeChecked()
+    expect(group('Not sure (3)').getByText('“1 cup zorbo”')).toBeInTheDocument()
+    expect(group('Not sure (3)').getByRole('button', { name: 'Nothing is ticked' })).toBeDisabled()
+    fireEvent.click(group('Likely fine (1)').getByLabelText(/^I have looked over/))
+    fireEvent.click(screen.getByRole('button', { name: 'vegetable broth is fine for us' }))
+    expect(stored().meals.every((meal) => !meal.safetyReview)).toBe(true)
+    expect(group('Likely fine (3)').getByLabelText(/^I have looked over/)).not.toBeChecked()
+    fireEvent.click(group('Likely fine (3)').getByLabelText(/^I have looked over/))
+    fireEvent.click(group('Likely fine (3)').getByRole('button', { name: 'Confirm 3 meals' }))
+    fireEvent.click(group('Likely not compatible (2)').getByRole('checkbox', { name: 'Gratin' }))
+    fireEvent.click(group('Likely not compatible (2)').getByRole('button', { name: 'Mark 1 meal as not compatible' }))
+    const reviews = () => Object.fromEntries(stored().meals.map((meal) => [meal.name, meal.safetyReview]))
+    expect(reviews()).toEqual({ Rice: 'approved', Soup: 'approved', Stew: 'approved', Alfredo: 'rejected' })
+    fireEvent.click(group('Not sure (1)').getByRole('checkbox', { name: 'Odd' }))
+    fireEvent.click(group('Not sure (1)').getByRole('button', { name: 'Mark 1 meal as not compatible' }))
+    expect(reviews()).toMatchObject({ Odd: 'rejected', Gratin: undefined })
+  })
+
+  it('keeps an untick that a search hides, and hides checking from someone who may only look', () => {
+    const state = createEmptyAppState()
+    state.household.hardRestrictions.push({ id: 'dairy', label: 'Dairy' })
+    for (const name of ['Rice', 'Soup']) { state.meals.push({ id: name, name, active: true }); state.recipes.push({ id: `${name}-r`, mealId: name, title: name, ingredients: ['1 onion'] }) }
+    localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
+    const { unmount } = render(<App />)
+    const open = () => { go('Recipes'); fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'check' } }) }
+    const search = (value: string) => fireEvent.change(screen.getByLabelText('Search recipes'), { target: { value } })
+    open()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Rice' }))
+    search('soup')
+    fireEvent.click(screen.getByRole('button', { name: 'Untick all' }))
+    search('')
+    expect(screen.getByRole('checkbox', { name: 'Rice' })).not.toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Soup' })).not.toBeChecked()
+    unmount()
+    render(<CanEdit value={false}><App /></CanEdit>)
+    open()
+    expect(screen.getByRole('button', { name: 'Rice' })).toBeInTheDocument()
+    expect(screen.queryByText('Check meals together')).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Recipe Keeper ZIP')).not.toBeInTheDocument()
   })
 
   it('does not turn an overlong imported title into an invalid new meal', async () => {

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
+import { groceryText } from './domain/swaps'
 import { effectiveCapacity } from './domain/weeklyPlan'
 import { failedLeftoverOptions, otherLeftoverDinners, previewFailedLeftover, type FailedLeftover, type FailedLeftoverPreview, type FailedLeftoverChoice, type FutureBatch, type ReplacementOptions } from './domain/failedLeftovers'
 import type { AppStateV4 } from './state/schema'
@@ -64,6 +65,7 @@ export function FailedLeftoverRepair({ state, failure, today, focusHeading, read
     const chosen = item?.kind === 'meal' ? state.meals.find((candidate) => candidate.id === item.mealId) : undefined
     return chosen && !state.recipes.some((entry) => (entry.mealId === chosen.id || chosen.recipeIds?.includes(entry.id)) && entry.ingredients?.length) ? [chosen.name] : []
   })
+  const shown = (line: string) => groceryText(state, line)
   const { added, removed, changed, manual } = preview?.groceries ?? { added: [], removed: [], changed: [], manual: [] }
 
   return <section aria-labelledby="failed-leftovers-heading" className="failed-leftovers">
@@ -92,18 +94,18 @@ export function FailedLeftoverRepair({ state, failure, today, focusHeading, read
         {preview.kept.map((item) => <li key={item.slotId}>{fullDate(item.date)}: keeps its confirmed {meal.name} leftovers</li>)}
         <li>Later {meal.name}: {choice.future === 'stop' ? 'no leftovers planned, normal recipe amounts' : `${choice.future}x the recipe, leftovers still planned`}</li>
       </ul>
-      {preview.batch.length > 0 && <><h4>{meal.name} amounts next time</h4><ul>{preview.batch.map((line, index) => <li key={index}>{line.after ? `${line.before} → ${line.after}` : `${line.before} (adjust by hand)`}</li>)}</ul></>}
+      {preview.batch.length > 0 && <><h4>{meal.name} amounts next time</h4><ul>{preview.batch.map((line, index) => <li key={index}>{line.after ? `${shown(line.before)} → ${shown(line.after)}` : `${shown(line.before)} (adjust by hand)`}</li>)}</ul></>}
       <h4>Groceries still to buy</h4>
       {added.length + removed.length + changed.length + manual.length === 0 && noIngredients.length === 0 && <p>No changes.</p>}
       <ul>
-        {added.map((item, index) => <li key={`add-${index}`}>Add {item}</li>)}
-        {changed.map((item, index) => <li key={`change-${index}`}>Change {item.before} to {item.after}</li>)}
-        {removed.map((item, index) => <li key={`remove-${index}`}>Remove {item}</li>)}
-        {manual.map((item, index) => <li key={`manual-${index}`}>Adjust {item} by hand</li>)}
+        {added.map((item, index) => <li key={`add-${index}`}>Add {shown(item)}</li>)}
+        {changed.map((item, index) => <li key={`change-${index}`}>Change {shown(item.before)} to {shown(item.after)}</li>)}
+        {removed.map((item, index) => <li key={`remove-${index}`}>Remove {shown(item)}</li>)}
+        {manual.map((item, index) => <li key={`manual-${index}`}>Adjust {shown(item)} by hand</li>)}
         {noIngredients.map((name, index) => <li key={`check-${index}`}>{name} has no ingredient list, so check what it needs</li>)}
       </ul>
       <p>{weekday(source.date)}’s dinner and its feedback stay as recorded.</p>
-      {preview.perishable.length > 0 && <label><input type="checkbox" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} /> Some fresh food you already bought may not be used: {preview.perishable.join(', ')}. Change the plan anyway.</label>}
+      {preview.perishable.length > 0 && <label><input type="checkbox" checked={acknowledged} onChange={(event) => setAcknowledged(event.target.checked)} /> Some fresh food you already bought may not be used: {preview.perishable.map(shown).join(', ')}. Change the plan anyway.</label>}
     </>}
     <p className="actions">
       <button className="primary" disabled={!canSave} onClick={onConfirm}>{others.length > 0 ? 'Save all choices' : 'Save both choices'}</button>

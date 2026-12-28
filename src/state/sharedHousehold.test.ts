@@ -355,8 +355,86 @@ describe('shared household state', () => {
     expect(edit(store, () => createEmptyAppState())).toEqual({ accepted: false, reason: 'removal' })
     expect(edit(store, (state) => withMeal(state, 'blank', ' '))).toEqual({ accepted: false, reason: 'invalid' })
     expect(edit(store, (state) => ({ ...state, recipes: [{ id: 'long', title: 'Long', ingredients: Array(80).fill('x'.repeat(500)) }] }))).toEqual({ accepted: false, reason: 'too-large' })
-    expect(edit(store, (state) => Array.from({ length: 101 }, (_, index) => `m${index}`).reduce((next, id) => withMeal(next, id), state))).toEqual({ accepted: false, reason: 'too-large' })
+    expect(edit(store, (state) => ({ ...state, plans: Array.from({ length: 101 }, (_, index) => ({ id: `p${index}`, slots: [] })) }))).toEqual({ accepted: false, reason: 'too-large' })
     expect(store.getSnapshot()).toBe(before)
+  })
+
+  const library = (state: AppStateV4, size: number): AppStateV4 => ({
+    ...state,
+    meals: [...state.meals, ...Array.from({ length: size }, (_, index) => ({ id: `new${index}`, name: `New ${index}`, active: true, recipeIds: [`recipe${index}`] }))],
+    recipes: [...state.recipes, ...Array.from({ length: size }, (_, index) => ({ id: `recipe${index}`, title: `New ${index}`, mealId: `new${index}`, instructions: ['x'.repeat(2000), 'y'.repeat(2000)] }))],
+  })
+  /** Every meal a write adds comes with its recipes, and no recipe comes without its meal. */
+  const whole = ({ changes }: { changes: RecordChange[] }) => {
+    const ids = (kind: string) => changes.filter((row) => row.kind === kind).map((row) => row.id.replace(/\D+/, '')).sort()
+    return JSON.stringify(ids('meal')) === JSON.stringify(ids('recipe'))
+  }
+  const landed = (store: Awaited<ReturnType<typeof open>>) => Array.from({ length: 240 }, (_, index) => store.isSaved('recipe', `recipe${index}`)).filter(Boolean).length
+  /** Runs `event` in place of the third write. */
+  const atThirdWrite = (server: ReturnType<typeof fakeServer>, event: (apply: () => Response) => Response) => {
+    let posts = 0
+    const step = (method: string, apply: () => Response): Response => { const third = method === 'POST' && ++posts === 3; server.next = third ? undefined : step; return third ? event(apply) : apply() }
+    server.next = step
+  }
+
+  it('saves a long import in several writes, each with whole meals', async () => {
+    const server = fakeServer(withMeal(createEmptyAppState(), 'old'))
+    const store = await open(server)
+    expect(edit(store, (state) => library(state, 240))).toEqual({ accepted: true })
+    await settled(store)
+    expect(store.getSnapshot().save).toBe('saved')
+    expect(server.state().meals).toHaveLength(241)
+    expect(server.state().recipes).toHaveLength(240)
+    expect(server.posts.length).toBeGreaterThan(4)
+    for (const post of server.posts) { expect(post.changes.length).toBeLessThanOrEqual(100); expect(JSON.stringify(post).length).toBeLessThan(256 * 1024); expect(whole(post)).toBe(true) }
+  })
+
+  it('finishes a long import after a lost connection, knowing what had landed', async () => {
+    const server = fakeServer()
+    const store = await open(server)
+    atThirdWrite(server, () => { throw new TypeError('offline') })
+    edit(store, (state) => library(state, 240))
+    await settled(store)
+    expect(store.getSnapshot().save).toBe('failed')
+    expect(landed(store)).toBe(100)
+    await store.retry()
+    expect(store.getSnapshot().save).toBe('saved')
+    expect(landed(store)).toBe(240)
+  })
+
+  it('keeps what had landed when someone else saves during a long import', async () => {
+    const server = fakeServer()
+    const store = await open(server)
+    atThirdWrite(server, (apply) => { server.write((state) => withMeal(state, 'theirs'), 'Sam'); return apply() })
+    edit(store, (state) => library(state, 240))
+    await settled(store)
+    expect(store.getSnapshot().save).toBe('conflict')
+    expect(landed(store)).toBe(100)
+    expect(store.getSnapshot().state?.meals).toHaveLength(101)
+  })
+
+  it('saves edits made while a long, already checked import is still going out', async () => {
+    const server = fakeServer()
+    const store = await open(server)
+    const checked = (state: AppStateV4): AppStateV4 => ({ ...state, meals: state.meals.map((meal) => ({ ...meal, safetyReview: 'approved' })) })
+    edit(store, (state) => checked(library(state, 240)))
+    expect(edit(store, (state) => ({ ...state, recipes: state.recipes.map((recipe) => recipe.id === 'recipe0' ? { ...recipe, prepMinutes: 5 } : recipe) }))).toEqual({ accepted: true })
+    expect(edit(store, (state) => ({ ...state, household: { ...state.household, diners: [{ id: 'ava', name: 'Ava', active: true }], scheduleExceptions: [{ id: 'late', date: '2026-12-30', constrained: true }] } }))).toEqual({ accepted: true })
+    await settled(store)
+    expect(store.getSnapshot().save).toBe('saved')
+    expect(server.state().recipes.find((recipe) => recipe.id === 'recipe0')?.prepMinutes).toBe(5)
+    expect(server.state().meals.filter((meal) => meal.safetyReview === 'approved')).toHaveLength(240)
+  })
+
+  it('never saves a compatibility answer ahead of the restriction it was given beside', async () => {
+    const server = fakeServer(library(createEmptyAppState(), 150))
+    const store = await open(server)
+    const approve = (state: AppStateV4): AppStateV4 => ({ ...state, meals: state.meals.map((meal) => ({ ...meal, safetyReview: 'approved' })) })
+    expect(edit(store, (state) => approve({ ...state, household: { ...state.household, hardRestrictions: [{ id: 'nuts', label: 'Nuts' }] } }))).toEqual({ accepted: false, reason: 'too-large' })
+    expect(edit(store, approve)).toEqual({ accepted: true })
+    await settled(store)
+    expect(server.posts).toHaveLength(2)
+    expect(server.state().meals.every((meal) => meal.safetyReview === 'approved')).toBe(true)
   })
 
   it('adds a restriction in a large library by clearing every compatibility check before saving the restriction', async () => {
