@@ -17,7 +17,7 @@ const notes: Record<ImportNote['kind'], (name: string) => string> = {
   'full-meal': (name) => `${name} already has the most recipes a meal can have.`,
   'too-long': () => 'This recipe is too long to save.',
 }
-const groupNames = { dinner: 'Dinners and main dishes', unmarked: 'No course in Recipe Keeper', other: 'Other courses' }
+const groupNames = { dinner: 'Dinners', unmarked: 'No course given', other: 'Other courses' }
 
 /** Reads a Recipe Keeper file on this device. Its dinners are ticked, and one press adds them all as meals. */
 export function RecipeImport({ state, file, progress, onFile, onMessage, onAdd, onCheck, onSave, onFocus }: {
