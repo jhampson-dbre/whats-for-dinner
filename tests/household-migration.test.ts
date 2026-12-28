@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { PGlite } from '@electric-sql/pglite'
 import { expect, it } from 'vitest'
 
@@ -8,7 +8,6 @@ const hash = (token: string) => createHash('sha256').update(token).digest('hex')
 const creator = '11111111-1111-4111-8111-111111111111'
 const member = '22222222-2222-4222-8222-222222222222'
 const tablet = '33333333-3333-4333-8333-333333333333'
-const migrations = ['20260927000000_household_access.sql', '20261227000000_tablet_codes.sql']
 
 it('enforces the household invitation migration in PostgreSQL', async () => {
   const db = new PGlite()
@@ -18,10 +17,10 @@ it('enforces the household invitation migration in PostgreSQL', async () => {
       create role authenticated;
       create role service_role bypassrls;
       create schema auth;
-      create table auth.users (id uuid primary key);
-      insert into auth.users values ('${creator}'), ('${member}'), ('${tablet}');
+      create table auth.users (id uuid primary key, email text, email_confirmed_at timestamptz);
+      insert into auth.users (id) values ('${creator}'), ('${member}'), ('${tablet}');
     `)
-    for (const file of migrations) await db.exec(await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), 'utf8'))
+    for (const file of (await readdir(new URL('../supabase/migrations', import.meta.url))).sort()) await db.exec(await readFile(new URL(`../supabase/migrations/${file}`, import.meta.url), 'utf8'))
 
     await db.query('insert into public.household_invitations (token_hash,email,role,expires_at) values ($1,$2,$3,now() + interval \'1 hour\')', [hash('creator'), 'creator@example.com', 'creator'])
     const accept = (token: string, userId: string, email: string) => db.query<{ accept_household_invitation: string }>(
@@ -64,7 +63,7 @@ it('enforces the household invitation migration in PostgreSQL', async () => {
     const listed = (await list(creator)).rows[0].list_household_members
     expect(listed).toHaveLength(3)
     expect(listed).toEqual(expect.arrayContaining([
-      { user_id: creator, email: 'creator@example.com', role: 'creator', member_name: null },
+      { user_id: creator, email: 'creator@example.com', role: 'creator', member_name: null, diner_id: null, display_name: null, name: 'creator@example.com' },
       expect.objectContaining({ user_id: tablet, member_name: 'Sam' }),
       expect.objectContaining({ user_id: member, member_name: null }),
     ]))

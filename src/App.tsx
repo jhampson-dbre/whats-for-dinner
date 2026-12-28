@@ -758,7 +758,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
           onAddDiner: (name) => !refused(dinerNameProblem(state, name)) && saveHousehold(addDiner(state, crypto.randomUUID(), name), `${name.trim()} added.`),
           onRenameDiner: (id, name) => !refused(dinerNameProblem(state, name, id)) && saveHousehold(renameDiner(state, id, name), 'Name changed.'),
           onRemoveDiner: takeAway,
-          onRestoreDiner: (diner) => { if (saveHousehold(restoreDiner(state, diner.id), `${diner.name} is back.${state.household.hardRestrictions.length ? recheckNote : ''}`)) requestFocus('diners-heading') },
+          onRestoreDiner: (diner) => { if (saveHousehold(restoreDiner(state, diner.id), `${diner.name} is expected at dinner.${state.household.hardRestrictions.length ? recheckNote : ''}`)) requestFocus('diners-heading') },
           onSaveRestriction: ({ id, ...restriction }) => {
             if (refused(restriction.label.trim() ? undefined : 'Enter the exact restriction.')) return false
             const current = state.household.hardRestrictions.find((item) => item.id === id)

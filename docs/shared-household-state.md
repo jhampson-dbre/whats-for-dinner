@@ -4,7 +4,7 @@
 
 ## Connecting sign-in
 
-`SessionGate` passes the session to `App`, or nothing when sign-in is not configured. `access` is the member list and tablet codes, which Household shows:
+`SessionGate` passes the session to `App`, or nothing when sign-in is not configured. It first asks an adult who has no name yet which diner they are (`AskName`). `access` is the member list and tablet codes, which Household shows:
 
 ```tsx
 <SessionGate>{(household, access) => <App household={household} access={access} />}</SessionGate>

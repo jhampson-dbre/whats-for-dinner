@@ -33,7 +33,7 @@ describe('shared household across the app, API, and database', () => {
     vi.stubEnv('SUPABASE_SECRET_KEY', 'server-only-key')
     db = new PGlite()
     await db.exec('create role anon; create role authenticated; create role service_role; create schema auth; create table auth.users (id uuid primary key)')
-    for (const name of ['20260927000000_household_access.sql', '20260927000001_household_records.sql', '20260927000002_household_backup.sql', '20261227000000_tablet_codes.sql', '20261227000001_shopping_trips.sql']) await db.exec(await readFile(resolve('supabase/migrations', name), 'utf8'))
+    for (const name of ['20260927000000_household_access.sql', '20260927000001_household_records.sql', '20260927000002_household_backup.sql', '20261227000000_tablet_codes.sql', '20261227000001_shopping_trips.sql', '20261228000000_member_diners.sql']) await db.exec(await readFile(resolve('supabase/migrations', name), 'utf8'))
     await db.query('insert into public.households(id) values ($1)', [householdId])
     for (const [role, id] of Object.entries(users)) {
       await db.query('insert into auth.users(id) values ($1)', [id])

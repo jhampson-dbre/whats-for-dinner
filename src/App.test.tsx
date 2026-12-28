@@ -169,7 +169,7 @@ describe('household onboarding and meal library', () => {
     openDinner('slot')
     expect(screen.getByRole('button', { name: 'Start cooking Tacos' })).toBeEnabled()
     go('Household')
-    fireEvent.click(screen.getByRole('button', { name: 'Add Avery back' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Avery to dinners' }))
 
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').meals).toEqual([expect.objectContaining({ safetyReview: 'unknown' })])
     expect(dinnersToCheck()).toHaveLength(1)

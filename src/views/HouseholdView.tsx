@@ -4,6 +4,7 @@ import { recipesUsing, swapChecked, type Swap } from '../domain/swaps'
 import type { AppStateV4 } from '../state/schema'
 import { useCanEdit } from '../ui/canEdit'
 import { fullDate } from '../ui/dates'
+import { Diners } from '../ui/diners'
 import { count, dinnerName } from './dinners'
 import { SwapForm, type SwapDraft } from './Swaps'
 
@@ -87,10 +88,10 @@ export function HouseholdView({ state, access, data, actions }: {
         {present.length > 0 && <ul className="action-list">{present.map((diner) => <li key={diner.id}>{editing === diner.id
           ? <NameForm key={diner.name} label={`New name for ${diner.name}`} action="Save name" initial={diner.name} onCancel={() => stop(diner.id)} onSave={(name) => { if (!actions.onRenameDiner(diner.id, name)) return false; stop(diner.id); return true }} />
           : row(diner.id, diner.name, 'Expected at dinner', 'Rename', () => actions.onRemoveDiner(diner), `Remove ${diner.name} from dinners`)}</li>)}</ul>}
-        {canEdit && diners.length >= 20 && <p className="small">A household can have up to 20 diners, including removed ones who are on record.</p>}
+        {canEdit && diners.length >= 20 && <p className="small">A household can have up to 20 diners, including ones not expected at dinner.</p>}
         {canEdit && <NameForm label="Diner name" action="Add diner" onSave={actions.onAddDiner} disabled={diners.length >= 20} />}
-        {removed.length > 0 && <details><summary>Removed diners ({removed.length})</summary>
-          <ul className="action-list">{removed.map((diner) => <li key={diner.id}><span>{diner.name}</span>{canEdit && <button className="text-button" aria-label={`Add ${diner.name} back`} onClick={() => actions.onRestoreDiner(diner)}>Add back</button>}</li>)}</ul>
+        {removed.length > 0 && <details><summary>Not expected at dinner ({removed.length})</summary>
+          <ul className="action-list">{removed.map((diner) => <li key={diner.id}><span>{diner.name}</span>{canEdit && <button className="text-button" aria-label={`Add ${diner.name} to dinners`} onClick={() => actions.onRestoreDiner(diner)}>Add to dinners</button>}</li>)}</ul>
         </details>}
       </section>
       <section className="surface" aria-labelledby="restrictions-heading">
@@ -100,7 +101,7 @@ export function HouseholdView({ state, access, data, actions }: {
           const diner = diners.find((person) => person.id === item.dinerId)
           return <li key={item.id}>{editing === item.id
             ? <RestrictionForm key={`${item.label}:${item.dinerId}`} diners={diners} restriction={item} onCancel={() => stop(item.id)} onSave={(label, dinerId) => { if (!actions.onSaveRestriction({ id: item.id, label, dinerId })) return false; stop(item.id); return true }} />
-            : row(item.id, item.label, !item.dinerId ? 'Applies to everyone' : diner?.active ? `Applies to ${diner.name}` : `Not used while ${diner?.name} is removed`, 'Edit', () => actions.onRemoveRestriction(item), `Remove restriction ${item.label}`)}</li>
+            : row(item.id, item.label, !item.dinerId ? 'Applies to everyone' : diner?.active ? `Applies to ${diner.name}` : `Not used while ${diner?.name} isn’t expected at dinner`, 'Edit', () => actions.onRemoveRestriction(item), `Remove restriction ${item.label}`)}</li>
         })}</ul>}
         {canEdit && hardRestrictions.length >= 50 && <p className="small">A household can have up to 50 restrictions.</p>}
         {canEdit && <RestrictionForm diners={diners} onSave={(label, dinerId) => actions.onSaveRestriction({ label, dinerId })} disabled={hardRestrictions.length >= 50} />}
@@ -114,7 +115,7 @@ export function HouseholdView({ state, access, data, actions }: {
         : row(swap.id, swap.use, [`Instead of ${swap.from}`, ...(swap.avoid ? [`not ${swap.avoid}`] : []), count(recipesUsing(state, swap).length, 'recipe'), ...(swapChecked(state, swap) ? [] : ['not checked for your hard restrictions yet'])].join(' · '), 'Edit', () => actions.onRemoveSwap(swap), `Remove swap ${swap.use}`)}</li>)}</ul>}
       {canEdit && <details><summary>Add a swap</summary><SwapForm state={state} onSave={actions.onSaveSwap} /></details>}
     </section>
-    {access}
+    <Diners value={diners}>{access}</Diners>
     <section className="surface" aria-labelledby="data-heading"><h2 id="data-heading">Copies of your data</h2>{data}</section>
   </>
 }

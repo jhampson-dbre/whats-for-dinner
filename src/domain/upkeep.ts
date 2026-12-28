@@ -34,7 +34,7 @@ export const mealCompatible = (state: AppStateV4, meal: Meal) => mealEligibility
 export function dinerNameProblem(state: AppStateV4, name: string, dinerId?: string): string | undefined {
   if (!name.trim()) return 'Enter a name or label.'
   const other = state.household.diners.find((diner) => diner.id !== dinerId && sameText(diner.name, name))
-  return other && (other.active ? 'Another diner already has that name.' : `${other.name} was removed earlier. Add them back from Removed diners instead.`)
+  return other && (other.active ? 'Another diner already has that name.' : `${other.name} is already listed under Not expected at dinner. Add them to dinners from there instead.`)
 }
 
 export const addDiner = (state: AppStateV4, id: string, name: string) => withHousehold(state, { diners: [...state.household.diners, { id, name: name.trim(), active: true }] })
