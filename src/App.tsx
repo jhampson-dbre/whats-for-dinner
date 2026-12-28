@@ -19,7 +19,10 @@ import { confirmFailedLeftover, unresolvedFailedLeftovers } from './domain/faile
 import { DinnerRepair } from './DinnerRepair'
 import { FailedLeftoverRepair, type ReadyRepair } from './FailedLeftoverRepair'
 import { classifyRecovery, correctedOutcomes, householdAcceptance, type NeutralReason } from './domain/outcomes'
+import { recipesUsing, removeSwap, saveSwap, swapInRecipe, swapProblem, undoRecipeSwap } from './domain/swaps'
+import type { SwapDraft } from './views/Swaps'
 import { addDiner, addMeal, dinerNameProblem, editRecipe, linkRecipe, mealCompatible, mealNameProblem, mealRecipes, plannedDinners, recheck, recipeMeal, removeDiner, removeRestriction, renameDiner, restoreDiner, reviewMeal, saveRestriction, setMealActive, type FormStart, type Fresh, type RecipeFields } from './domain/upkeep'
+import { addImported, importedRecipe } from './domain/recipeImport'
 import { SharedHousehold, SharedSaveStatus, type Shared } from './SharedHousehold'
 import type { CommitResult, HouseholdSession } from './state/sharedHousehold'
 import { Shell } from './ui/Shell'
@@ -33,12 +36,15 @@ import { MealView, type MealActions, type Stopped } from './views/MealView'
 import { readyToPlan } from './views/firstWeek'
 import { GettingStarted, NextStep } from './views/GettingStarted'
 import { PlanView, WeekSetup } from './views/PlanView'
+import type { RecipeKeeperCandidate } from './import/recipeKeeper'
 import { RecipeImport, type ImportChoice, type ImportFile } from './views/RecipeImport'
 import { entryId, listStart } from './views/recipeEntries'
+import type { BulkReview } from './views/CheckTogether'
+import type { Answers } from './domain/restrictionSort'
 import { RecipeList } from './views/RecipesView'
 import { ShopView } from './views/ShopView'
 import { TodayView } from './views/TodayView'
-import { count, planDates, type Dinner, type Capacity, type Issue, type Plan, type Slot } from './views/dinners'
+import { count, planDates, restrictionsText, type Dinner, type Capacity, type Issue, type Plan, type Slot } from './views/dinners'
 import './app.css'
 
 type Action = { type: 'replace'; state: AppStateV4 }
@@ -52,6 +58,8 @@ const refusals: Record<Exclude<Extract<CommitResult, { accepted: false }>['reaso
   'shopping-only': 'This tablet can only check off shopping, so nothing was changed.',
   'too-large': 'That is too much to save at once, so nothing was changed.',
 }
+
+const noAnswers: Answers = new Map()
 
 function reducer(_state: AppStateV4, action: Action): AppStateV4 {
   return action.state
@@ -148,7 +156,9 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   const [saveStatus, setSaveStatus] = useState<'saved' | 'unsaved'>(initialUnsaved ? 'unsaved' : 'saved')
   const [message, setMessage] = useState('')
   const [recipeList, setRecipeList] = useState(listStart)
+  const [ingredientAnswers, setIngredientAnswers] = useState<{ restrictions: string; answers: Answers }>()
   const [importFile, setImportFile] = useState<ImportFile>()
+  const [lastImport, setLastImport] = useState<{ recipeIds: string[]; mealIds: string[] }>()
   const [planStartDate, setPlanStartDate] = useState(localToday)
   const [weeklyPreview, setWeeklyPreview] = useState<ReturnType<typeof buildWeeklyPlan>>()
   const [optionalAction, setOptionalAction] = useState<'fallback' | 'use' | 'adapt' | 'reject'>('fallback')
@@ -229,7 +239,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
       if (unmarksPlannedLeftovers(state, next)) return refuse('This meal still covers a planned leftover dinner. Finish that dinner and its feedback, or change it, first.')
       const result = shared.household.commit(next, state)
       if (!result.accepted) {
-        if (result.reason !== 'blocked') return refuse(refusals[result.reason])
+        if (result.reason !== 'blocked') return refuse(result.reason === 'too-large' && shared.snapshot.save === 'pending' ? 'Your last change is still being saved, so nothing else was changed. Try again when it is done.' : refusals[result.reason])
         setBlocked((count) => count + 1)
         return { saved: false, applied: false }
       }
@@ -499,9 +509,8 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     if (saveAs === 'new' && full(state.meals.length, 500)) return refuse('Meal storage is full; save recipe only or choose an existing meal.')
     if (target && (target.recipeIds?.length ?? 0) >= 50) return refuse('That meal already has the maximum number of recipes.')
     if (saveAs === 'new' && mealNameProblem(state, candidate.title)) return refuse('You already have a meal with this name. Add the recipe as a version of it, or save the recipe only.')
-    const { source, ...details } = candidate
     const recipeId = crypto.randomUUID()
-    const withRecipe: AppStateV4 = { ...state, recipes: [...state.recipes, { id: recipeId, ...details, source: { provider: 'Recipe Keeper', ...(source && { reference: source }) } }] }
+    const withRecipe: AppStateV4 = { ...state, recipes: [...state.recipes, importedRecipe(candidate, recipeId)] }
     const newMealId = crypto.randomUUID()
     const withMeal: AppStateV4 = saveAs === 'new' ? { ...withRecipe, meals: [...state.meals, { id: newMealId, name: candidate.title, active: true, ...(unfamiliar && { provisional: true }), safetyReview: 'unknown' }] } : withRecipe
     const mealId = target?.id ?? (saveAs === 'new' ? newMealId : undefined)
@@ -509,6 +518,32 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     if (!commit(next).applied) return false
     setMessage(!mealId ? 'Recipe added without a meal.' : needsCheck(next, mealId) ? 'Recipe added. Check its compatibility before planning it.' : 'Recipe added.')
     return true
+  }
+
+  const importMany = (candidates: RecipeKeeperCandidate[], checked: boolean) => {
+    const { state: next, ...added } = addImported(state, candidates, { checked, newId: () => crypto.randomUUID() })
+    if (full(next.recipes.length - 1, 1000)) return setMessage('This device can keep 1,000 recipes. Untick some, then try again.')
+    if (full(next.meals.length - 1, 500)) return setMessage('This device can keep 500 meals. Untick some, then try again.')
+    if (!commit(next).applied) return
+    setMessage('')
+    setLastImport(added)
+    requestFocus('recipe-keeper-heading')
+  }
+  const importProgress = lastImport && {
+    saved: shared ? lastImport.recipeIds.filter((id) => shared.household.isSaved('recipe', id)).length : saveStatus === 'saved' ? lastImport.recipeIds.length : 0,
+    total: lastImport.recipeIds.length,
+    // After the rest of an import is dropped, a later save is not that import.
+    saving: shared?.snapshot.save === 'pending' && lastImport.recipeIds.every((id) => state.recipes.some((recipe) => recipe.id === id)),
+    // The answer that a meal is not compatible stands. It is not waiting for one.
+    toCheck: lastImport.mealIds.filter((id) => needsCheck(state, id) && state.meals.find((meal) => meal.id === id)?.safetyReview !== 'rejected').length,
+  }
+  // What was said about an ingredient was about these restrictions.
+  const restrictions = restrictionsText(state)
+  const reviewMany = (mealIds: string[], review: BulkReview, more: boolean) => {
+    const answered = new Set(mealIds)
+    if (!commit({ ...state, meals: state.meals.map((meal) => answered.has(meal.id) ? { ...meal, safetyReview: review } : meal) }).applied) return
+    setMessage(review === 'approved' ? `Compatibility confirmed for ${count(mealIds.length, 'meal')}.` : `Marked ${count(mealIds.length, 'meal')} as not compatible. They won’t be planned.`)
+    requestFocus(more ? 'check-together-heading' : 'recipe-search')
   }
 
   /* Household */
@@ -519,6 +554,22 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   }
   const refused = (problem?: string) => { if (problem) setMessage(problem); return Boolean(problem) }
   const recheckNote = state.meals.length ? ' Every meal needs a compatibility check.' : ''
+  /* Swaps. A meal that is now made another way loses its confirmation, and nothing is confirmed for anyone. */
+  const lostChecks = (next: AppStateV4) => { const lost = next.meals.filter((meal) => meal.active && needsCheck(next, meal.id) && !needsCheck(state, meal.id)).length; return lost ? ` ${count(lost, 'meal needs', 'meals need')} a new compatibility check.` : '' }
+  const reopened = (next: AppStateV4) => { const bought = (from: AppStateV4) => from.plans.flatMap((plan) => plan.shopping?.items.filter((item) => item.availability !== 'skipped') ?? []).length; return bought(next) < bought(state) ? ' What you had marked for it on the shopping list is open again, because the product changed.' : '' }
+  const keepSwap = ({ id, ...draft }: SwapDraft): boolean => {
+    const swap = { id: id ?? crypto.randomUUID(), ...draft }
+    if (id && !state.household.swaps?.some((item) => item.id === id)) { setMessage('That swap was removed in the meantime. Add it again if you still use it.'); return false }
+    if (refused(swapProblem(state, swap))) return false
+    const next = saveSwap(state, swap, today)
+    return saveHousehold(next, `Swap ${id ? 'changed' : 'added'}. ${count(recipesUsing(next, swap).length, 'recipe uses', 'recipes use')} it.${lostChecks(next)}${reopened(next)}`)
+  }
+  const swapLineIn: MealActions['onSwapLine'] = (recipe, line, swap) => {
+    const next = swapInRecipe(state, recipe.id, line, swap)
+    if (typeof next === 'string') { setMessage(next); return false }
+    return saveHousehold(next, `${swap.use === undefined ? 'Left out of' : 'Swapped in'} ${recipe.title}.${lostChecks(next)}`)
+  }
+  const undoSwap: MealActions['onUndoSwap'] = (recipe, swap) => { const next = undoRecipeSwap(state, recipe.id, swap); return saveHousehold(next, `${recipe.title} is back to ${swap.was}.${lostChecks(next)}`) }
   const takeAway = (diner: { id: string; name: string }) => {
     if (refused(state.household.diners.filter((item) => item.active).length < 2 ? 'A household needs at least one diner. Add someone else first.' : undefined)) return
     const theirs = state.household.hardRestrictions.filter((item) => item.dinerId === diner.id).map((item) => item.label)
@@ -695,14 +746,16 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
         ? <MealView key={`${entry?.kind} ${entry?.id}`} state={state} meal={shownMeal} recipeId={entry?.kind === 'meal' ? entry.recipeId : looseRecipe?.id} actions={{
           onBack: () => navigate('Recipes'), onChooseRecipe: (recipeId) => openMeal(shownMeal!.id, recipeId), onEdit: saveEdit, onEditLost: editLost,
           onReview: (review) => { if (commit(reviewMeal(state, shownMeal!.id, review)).applied) { setMessage(review === 'approved' ? 'Compatibility confirmed.' : 'Marked as not compatible. It won’t be planned.'); requestFocus('edit-recipe') } },
+          onSwapLine: swapLineIn, onUndoSwap: undoSwap, onAlwaysSwap: keepSwap,
           onActive: changeActive, onLink: moveRecipe, onNewMeal: makeMeal, onRecovery: changeRecovery, onAdapt: saveAdaptation,
           onOpenPlan: (planId, slotId) => { navigate('Plan'); setWeekId(planId); requestFocus(`change-${slotId}`) }, onFocus: requestFocus,
         }} />
         : <>
           {nextStep}
           {entry && <p className="alert">That recipe isn’t in your library now.</p>}
-          <RecipeList state={state} place={recipeList} onPlace={setRecipeList} onOpen={openEntry} onAdd={addNamedMeal} onFocus={requestFocus} />
-          {canEdit && <RecipeImport state={state} file={importFile} onFile={setImportFile} onMessage={setMessage} onSave={importRecipe} onFocus={requestFocus} />}
+          <RecipeList state={state} place={recipeList} onPlace={setRecipeList} onOpen={openEntry} onAdd={addNamedMeal} answers={ingredientAnswers && ingredientAnswers.restrictions === restrictions ? ingredientAnswers.answers : noAnswers} onAnswers={(answers) => { setIngredientAnswers({ restrictions, answers }); requestFocus('check-questions-heading') }} onReviewMany={reviewMany} onFocus={requestFocus} />
+          {canEdit && <RecipeImport state={state} file={importFile} progress={importProgress} onFile={(file) => { if (file?.candidates !== importFile?.candidates) setLastImport(undefined); setImportFile(file) }} onAdd={importMany}
+            onCheck={() => { setRecipeList({ ...listStart, filter: 'check' }); requestFocus('check-together-heading') }} onMessage={setMessage} onSave={importRecipe} onFocus={requestFocus} />}
         </>)}
       {destination === 'Household' && nextStep}
       {destination === 'Household' && <HouseholdView state={state} access={access}
@@ -724,6 +777,12 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
             const waiting = state.meals.filter((meal) => meal.active && meal.safetyReview !== 'approved').length
             if (!window.confirm(`Remove ${item.label}?\n\nYou won’t be asked to check meals against it. Meals you confirmed stay confirmed.${waiting && state.household.hardRestrictions.length > 1 ? ` ${count(waiting, 'other meal still needs', 'other meals still need')} a check.` : ''}`)) return
             if (saveHousehold(removeRestriction(state, item.id), 'Restriction removed. No meal was confirmed for you.', false)) requestFocus('restrictions-heading')
+          },
+          onSaveSwap: keepSwap,
+          onRemoveSwap: (swap) => {
+            const next = removeSwap(state, swap.id, today)
+            if (!window.confirm(`Stop using ${swap.use} for ${swap.from}?\n\nRecipes and the shopping list go back to what each recipe says.${lostChecks(next)}`)) return
+            if (saveHousehold(next, `Swap removed.${lostChecks(next)}${reopened(next)}`)) requestFocus('swaps-heading')
           },
           onReviewMeal: openMeal, onPlan: () => navigate('Plan'), onFocus: requestFocus,
         }}

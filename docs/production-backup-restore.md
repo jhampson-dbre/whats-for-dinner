@@ -11,6 +11,8 @@ This is an operator procedure. It uses a direct PostgreSQL connection as `postgr
 
 The local CLI encrypts each file with AES-256-GCM using a fresh random nonce. The key is not in the archive; losing it makes recovery impossible. Offsite access controls and key custody must be configured by the operator before relying on this procedure.
 
+Export and restore both check every record against the shapes in the repository version they run from. A version from before `swaps` in `src/state/schema.ts` refuses a household that has saved one, with "Source has invalid records". After deploying swaps, move a scheduled job's pinned version before anyone saves the first swap.
+
 ## Recovery
 
 1. Retrieve one complete archive directory and its key through the approved channels. Compare the expected archive digest from the export log to the digest the CLI reports. Confirm the intended source household and revision. Preserve the source and archive throughout recovery.

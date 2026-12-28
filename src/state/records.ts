@@ -102,21 +102,68 @@ export function startsShoppingList(before: Map<string, RecordChange>, row: Recor
 const mayGoFirst = (before: Map<string, RecordChange>, row: RecordChange) => clearsSafetyReview(before, row) || startsShoppingList(before, row)
 
 const fits = (changes: RecordChange[]) => changes.length <= maxChanges && bytes(changes) <= maxBatchBytes
+export const recordFits = (value: unknown) => bytes(value) <= maxRecordBytes
+
+/**
+ * What a long import adds, and answers to compatibility checks: each meal with the recipes that come with it.
+ * No other record needs them yet and every group is whole, so the groups may be saved one after another.
+ */
+function libraryGroups(before: Map<string, RecordChange>, changes: RecordChange[]): RecordChange[][] {
+  type MealValue = { id: string; recipeIds?: string[]; safetyReview?: string; adaptations?: unknown; recoveryMealIds?: unknown }
+  const added = (row: RecordChange) => row.kind === 'recipe' && !before.has(recordKey(row))
+  const byMeal = new Map<string | undefined, RecordChange[]>()
+  for (const row of changes.filter(added)) { const { mealId } = row.value as { mealId?: string }; byMeal.set(mealId, [...byMeal.get(mealId) ?? [], row]) }
+  // An answer given beside a changed restriction, swap or recipe was about that change, so it must not be saved without it.
+  type Settings = { diners: { id: string; active: boolean }[]; hardRestrictions: unknown[]; swaps?: unknown[] }
+  const askedAbout = ({ diners, hardRestrictions, swaps = [] }: Settings) => ({ hardRestrictions, swaps, away: diners.filter((diner) => !diner.active).map((diner) => diner.id) })
+  const settings = changes.find((row) => row.kind === 'settings')
+  const sameQuestion = !settings || sameValue(askedAbout((before.get(recordKey(settings))?.value ?? emptySettings) as Settings), askedAbout(settings.value as Settings))
+  const edited = changes.filter((row) => row.kind === 'recipe' && !added(row))
+  const recipeOf = new Set(edited.flatMap((row) => [row.value, before.get(recordKey(row))?.value].map((value) => (value as { mealId?: string }).mealId)))
+  const editedIds = new Set(edited.map((row) => row.id))
+  const settled = (meal: MealValue) => sameQuestion && !recipeOf.has(meal.id) && !meal.recipeIds?.some((id) => editedIds.has(id))
+  const others = (meal: MealValue) => ({ ...meal, recipeIds: undefined, safetyReview: undefined })
+  return [...(byMeal.get(undefined) ?? []).map((row) => [row]), ...changes.filter((row) => row.kind === 'meal').flatMap((row) => {
+    const meal = row.value as MealValue
+    const prior = before.get(recordKey(row))?.value as MealValue | undefined
+    const recipes = byMeal.get(meal.id) ?? []
+    const known = new Set([...prior?.recipeIds ?? [], ...recipes.map((recipe) => recipe.id)])
+    const onlyAdds = (prior ? sameValue(others(prior), others(meal)) : !meal.adaptations && !meal.recoveryMealIds)
+      && (prior?.recipeIds ?? []).every((id) => meal.recipeIds?.includes(id)) && (meal.recipeIds ?? []).every((id) => known.has(id))
+    return onlyAdds && (settled(meal) || meal.safetyReview !== 'approved') ? [[row, ...recipes]] : []
+  })]
+}
+
+/** As many whole groups as one write can hold. */
+function pack(groups: RecordChange[][]): RecordChange[] {
+  const batch: RecordChange[] = []
+  let size = 2
+  for (const group of groups) {
+    size += group.reduce((total, row) => total + bytes(row) + 1, 0)
+    if (batch.length + group.length > maxChanges || size > maxBatchBytes) break
+    batch.push(...group)
+  }
+  return batch
+}
 
 /**
  * The next write. A changeset is atomic, except that what one write cannot hold goes first when it is safe
- * alone: cleared compatibility checks, so a new restriction is never saved beside an old approval, and list items.
+ * alone: additions to the library, then cleared compatibility checks, so a new restriction is never saved beside
+ * an old approval, and list items.
  */
 export function nextBatch(before: Map<string, RecordChange>, changes: RecordChange[]): RecordChange[] {
   if (fits(changes)) return changes
-  const batch: RecordChange[] = []
-  for (const row of changes.filter((change) => mayGoFirst(before, change))) {
-    if (!fits([...batch, row])) break
-    batch.push(row)
+  for (const groups of [libraryGroups(before, changes), changes.filter((row) => mayGoFirst(before, row)).map((row) => [row])]) {
+    const batch = pack(groups)
+    if (batch.length) return batch
   }
-  return batch.length ? batch : changes
+  return changes
 }
 
 export function canSave(before: Map<string, RecordChange>, changes: RecordChange[]): boolean {
-  return changes.every((row) => bytes(row.value) <= maxRecordBytes) && (fits(changes) || fits(changes.filter((row) => !mayGoFirst(before, row))))
+  if (!changes.every((row) => recordFits(row.value))) return false
+  if (fits(changes)) return true
+  const groups = libraryGroups(before, changes)
+  const grouped = new Set(groups.flat())
+  return groups.every(fits) && fits(changes.filter((row) => !grouped.has(row) && !mayGoFirst(before, row)))
 }

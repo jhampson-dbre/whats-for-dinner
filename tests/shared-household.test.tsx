@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { PGlite } from '@electric-sql/pglite'
+import { strToU8, zipSync } from 'fflate'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -10,6 +11,7 @@ vi.mock('@supabase/supabase-js', () => ({ createClient }))
 import handler from '../api/records'
 import App from '../src/App'
 import { confirmTrip, setAvailability, shoppingHistory, shoppingList } from '../src/domain/shoppingList'
+import { addMeal as addMealTo } from '../src/domain/upkeep'
 import type { AppStateV4 } from '../src/state/schema'
 import { createSharedHousehold } from '../src/state/sharedHousehold'
 import { addDiner, addMeal, editRecipe, fillRecipe, changeDinner, dinnerChoice, go, openDinner, pickDinner, saveDinner } from '../src/test/screens'
@@ -335,6 +337,52 @@ describe('shared household across the app, API, and database', () => {
     expect(await edit(member, (state) => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, repairRevisions: [{ id: 'fix', createdAt: '2026-08-17T00:00:00.000Z', slotId: 'three', kind: 'recovery', reason }] })) }))).toBe('saved')
     expect((await join()).getSnapshot().state!.plans[0].repairRevisions![0].reason).toBe(reason)
   }, 90_000)
+
+  it.each(['Use the household’s version', 'Save my change too'])('imports, then checks, 240 dinners for everyone, when someone else saves in between and the answer is “%s”', async (answer) => {
+    const recipe = (index: number) => `<div class="recipe-details"><meta content="rk-${index}" itemprop="recipeId"><h2 itemprop="name">Dinner ${index}</h2><span itemprop="recipeCourse">${index < 240 ? 'Main Dish' : 'Dessert'}</span><div itemprop="recipeIngredients"><p>${index} onions</p></div><div itemprop="recipeDirections"><p>${'Stir. '.repeat(300)}</p></div></div>`
+    const zip = zipSync({ 'recipes.html': strToU8(`<html><body>${Array.from({ length: 250 }, (_, index) => recipe(index)).join('')}</body></html>`) })
+    const member = await join()
+    expect(await edit(member, (state) => ({ ...state, household: { ...state.household, hardRestrictions: [{ id: 'nuts', label: 'Nuts' }] } }))).toBe('saved')
+    render(<App household={as('creator')} />)
+    await saved()
+    go('Recipes')
+    fireEvent.change(screen.getByLabelText('Recipe Keeper ZIP'), { target: { files: [{ size: zip.length, arrayBuffer: () => Promise.resolve(zip.buffer) }] } })
+    const send = fetch
+    let writes = 0
+    vi.stubGlobal('fetch', async (input: string, init: RequestInit) => {
+      if (init.method === 'POST' && ++writes === 3) {
+        vi.stubGlobal('fetch', send)
+        await member.refresh()
+        expect(await edit(member, (state) => addMealTo(state, 'theirs', 'Theirs'))).toBe('saved')
+      }
+      return send(input, init)
+    })
+    fireEvent.click(await screen.findByRole('button', { name: 'Add 240 recipes as meals' }, slow))
+    fireEvent.click(await screen.findByRole('button', { name: answer }, { timeout: 30_000 }))
+    if (answer === 'Save my change too') await screen.findByText(/^All 240 recipes are saved\. 240 meals wait/, undefined, { timeout: 30_000 })
+    else {
+      await screen.findByText('Saved so far: 100 of 240 recipes. The rest are not saved.', undefined, slow)
+      fireEvent.click(screen.getByRole('button', { name: 'Add 140 recipes as meals' }))
+      await screen.findByText(/^All 140 recipes are saved\. 140 meals wait/, undefined, { timeout: 30_000 })
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Check them together' }))
+    fireEvent.click(screen.getByLabelText(/^I have looked over every ticked meal/))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm 240 meals' }))
+    await screen.findByText('Compatibility confirmed for 240 meals.', undefined, { timeout: 30_000 })
+    // Theirs has no recipe, so the app cannot sort it.
+    fireEvent.click(await screen.findByRole('button', { name: 'Tick all 1' }))
+    fireEvent.click(screen.getByLabelText(/^I have checked every ticked meal/))
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm 1 meal' }))
+    await screen.findByText('Compatibility confirmed for 1 meal.', undefined, { timeout: 30_000 })
+    await saved()
+
+    await member.refresh()
+    const shared = member.getSnapshot().state!
+    expect(shared.recipes).toHaveLength(240)
+    expect(new Set(shared.recipes.map((item) => item.externalId)).size).toBe(240)
+    expect(shared.meals).toHaveLength(241)
+    expect(shared.meals.every((meal) => meal.safetyReview === 'approved')).toBe(true)
+  }, 120_000)
 
   it('saves a new restriction for a library larger than one write', async () => {
     const member = await join()

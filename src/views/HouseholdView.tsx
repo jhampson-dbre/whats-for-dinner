@@ -1,9 +1,11 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { dinnerIssues, leftoverConsumer } from '../domain/dinnerIssues'
+import { recipesUsing, swapChecked, type Swap } from '../domain/swaps'
 import type { AppStateV4 } from '../state/schema'
 import { useCanEdit } from '../ui/canEdit'
 import { fullDate } from '../ui/dates'
 import { count, dinnerName } from './dinners'
+import { SwapForm, type SwapDraft } from './Swaps'
 
 type Diner = AppStateV4['household']['diners'][number]
 type Restriction = AppStateV4['household']['hardRestrictions'][number]
@@ -17,6 +19,9 @@ export type HouseholdActions = {
   /** Without an id it is a new restriction. */
   onSaveRestriction: (restriction: { id?: string; label: string; dinerId?: string }) => boolean
   onRemoveRestriction: (restriction: Restriction) => void
+  /** Without an id it is a new swap. */
+  onSaveSwap: (swap: SwapDraft) => boolean
+  onRemoveSwap: (swap: Swap) => void
   onReviewMeal: (mealId: string) => void
   onPlan: () => void
   onFocus: (id: string) => void
@@ -56,7 +61,7 @@ export function HouseholdView({ state, access, data, actions }: {
 }) {
   const canEdit = useCanEdit()
   const [editing, setEditing] = useState<string>()
-  const { diners, hardRestrictions } = state.household
+  const { diners, hardRestrictions, swaps = [] } = state.household
   const present = diners.filter((diner) => diner.active)
   const removed = diners.filter((diner) => !diner.active)
   const checks = state.plans.filter((plan) => plan.confirmed).flatMap((plan) => plan.slots.filter((slot) => dinnerIssues(state, plan, slot).includes('compatibility')))
@@ -90,7 +95,7 @@ export function HouseholdView({ state, access, data, actions }: {
       </section>
       <section className="surface" aria-labelledby="restrictions-heading">
         <h2 id="restrictions-heading" tabIndex={-1}>Hard restrictions</h2>
-        <p className="small muted">Never relaxed or guessed.{canEdit && ' You confirm each meal yourself.'}</p>
+        <p className="small muted">Never relaxed{canEdit ? '. The app can sort meals for you to check, but only you confirm them.' : ' or guessed.'}</p>
         {hardRestrictions.length > 0 && <ul className="action-list">{hardRestrictions.map((item) => {
           const diner = diners.find((person) => person.id === item.dinerId)
           return <li key={item.id}>{editing === item.id
@@ -101,6 +106,14 @@ export function HouseholdView({ state, access, data, actions }: {
         {canEdit && <RestrictionForm diners={diners} onSave={(label, dinerId) => actions.onSaveRestriction({ label, dinerId })} disabled={hardRestrictions.length >= 50} />}
       </section>
     </div>
+    <section className="surface swaps" aria-labelledby="swaps-heading">
+      <h2 id="swaps-heading" tabIndex={-1}>Our swaps</h2>
+      <p className="small muted">What you always use instead of what a recipe says. Recipes, the shopping list and meal sorting all follow it.{canEdit && ' To change one recipe only, open it and choose Swap an ingredient.'}</p>
+      {swaps.length > 0 && <ul className="action-list">{swaps.map((swap) => <li key={swap.id}>{editing === swap.id
+        ? <SwapForm key={JSON.stringify(swap)} state={state} start={swap} onCancel={() => stop(swap.id)} onSave={(next) => { if (!actions.onSaveSwap(next)) return false; stop(swap.id); return true }} />
+        : row(swap.id, swap.use, [`Instead of ${swap.from}`, ...(swap.avoid ? [`not ${swap.avoid}`] : []), count(recipesUsing(state, swap).length, 'recipe'), ...(swapChecked(state, swap) ? [] : ['not checked for your hard restrictions yet'])].join(' · '), 'Edit', () => actions.onRemoveSwap(swap), `Remove swap ${swap.use}`)}</li>)}</ul>}
+      {canEdit && <details><summary>Add a swap</summary><SwapForm state={state} onSave={actions.onSaveSwap} /></details>}
+    </section>
     {access}
     <section className="surface" aria-labelledby="data-heading"><h2 id="data-heading">Copies of your data</h2>{data}</section>
   </>
