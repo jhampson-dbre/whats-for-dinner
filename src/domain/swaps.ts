@@ -1,7 +1,7 @@
 import type { AppStateV4 } from '../state/schema'
 import { filler, readFoods, wordsOf } from './foods'
 import { normalizedIngredientLine } from './grocery'
-import { setAvailability, shoppingList, stillUnavailable } from './shoppingList'
+import { uncheckItems } from './shoppingList'
 import { mealRecipes, recheck, recipeMeal, type Recipe } from './upkeep'
 
 /** Something the household always uses in place of what a recipe says. Recipes keep their own words. */
@@ -18,24 +18,35 @@ type Word = { word: string; start: number; end: number }
 const located = (line: string): Word[] => [...line.matchAll(/[\p{L}\p{M}'’][\p{L}\p{M}\p{N}'’]*|\//gu)].flatMap((match) => wordsOf(match[0]).map((word) => ({ word, start: match.index, end: match.index + match[0].length })))
 
 const joins = new Set(['or', 'and', '/', 'with', 'plus'])
+/** What comes after these is about the amount, or how it is used. */
+const ends = new Set([...joins, 'for', 'from', 'to', 'in', 'into', 'at', 'on', 'over', 'until', 'if', 'as', 'about', 'per'])
+/** Ways to prepare something, which the list of foods does not need to know. */
+const ways = new Set(['browned', 'scrambled', 'whipped', 'mixed', 'warmed', 'crisped', 'sauteed', 'homemade', 'heaped', 'packed', 'cubed'])
 /** These usually turn the name before them into another food, as in cream of tartar and butter powder. */
-const makesAnother = new Set(['of', 'powder', 'powdered', 'juice', 'crumble', 'crumbled', 'cracked'])
+const makesAnother = new Set(['of', 'powder', 'powdered', 'juice', 'crumble', 'cracked'])
 /** Whether nothing but space is between two words. */
 const touching = (line: string, before: Word, after: Word) => /^[\s-]*$/.test(line.slice(before.end, after.start))
 
 /**
  * Where a name is in a line. A name inside a longer food, such as cream in cream cheese, is another food, and
- * so is one right before a word that names something, such as butter in butter crackers.
+ * so is one that leads up to a word that names something, such as butter in butter crackers and butter roasted corn.
  */
 function placeOf(line: string, words: Word[], name: string[]): number {
   const foods = readFoods(words.map(({ word }) => word)).flatMap((part) => 'food' in part ? [{ from: part.at, to: part.at + part.words }] : [])
   return words.findIndex((_, at) => {
     const end = at + name.length
-    const next = words[end]
     return name.every((word, offset) => words[at + offset]?.word === word)
       && !foods.some((food) => food.from < end && food.to > at && (food.from < at || food.to > end))
-      && !(next && touching(line, words[end - 1], next) && !joins.has(next.word) && (makesAnother.has(next.word) || !filler.has(next.word)))
+      && !leadsOn(line, words, end)
   })
+}
+function leadsOn(line: string, words: Word[], at: number): boolean {
+  for (; at < words.length && touching(line, words[at - 1], words[at]); at++) {
+    const { word } = words[at]
+    if (ends.has(word)) return false
+    if (makesAnother.has(word) || !filler.has(word) && !ways.has(word)) return true
+  }
+  return false
 }
 
 /** Stands in a line for what a swap has settled, so that no other swap changes it again. */
@@ -59,7 +70,7 @@ export function swapLine(swaps: readonly Swap[], line: string): { text: string; 
       const { end } = words[at + name.length - 1]
       if (name !== use) while (at > 0 && lead.has(words[at - 1].word) && touching(rest, words[at - 1], words[at])) at--
       const { start } = words[at]
-      const text = name === use ? rest.slice(start, end) : swap.use
+      const text = name === use ? rest.slice(start, end) : /\d$/.test(rest.slice(0, start)) ? ` ${swap.use}` : swap.use
       const before = rest.slice(0, start).split(settled).length - 1
       pieces.splice(before, 0, text)
       rest = rest.slice(0, start) + settled + rest.slice(end)
@@ -125,29 +136,15 @@ export function swapProblem(state: AppStateV4, swap: Swap): string | undefined {
 
 /**
  * Unchecks what the list now names another product for. What was bought, or could not be found, was the one before.
- * Dinners that are over keep their list.
+ * Dinners that are over, and food that went into them, keep how they stood.
  */
-function reopenShopping(before: AppStateV4, after: AppStateV4): AppStateV4 {
-  let next = after
-  for (const plan of after.plans.filter((item) => item.confirmed && item.shopping)) {
-    const waiting = plan.slots.filter((slot) => !slot.dinnerReadyAt && !slot.cookingStartedAt)
-    const renamed = (label: string, slots = plan.slots) => shownGrocery(before, slots, label).text !== shownGrocery(after, slots, label).text
-    for (const { id, label, lines } of shoppingList(after, plan.id).rows) {
-      const slots = plan.slots.filter((slot) => lines.some((line) => line.slotId === slot.id))
-      if (!slots.some((slot) => waiting.includes(slot)) || !renamed(label, slots)) continue
-      // The first press only takes back "unavailable" when part of a row was bought.
-      for (let press = 0; press < 2; press++) {
-        const row = shoppingList(next, plan.id).rows.find((item) => item.id === id)
-        if (row && (row.status !== 'open' || row.marked)) next = setAvailability(next, plan.id, id, 'skipped')
-      }
-    }
-    for (const { id, label } of waiting.length ? stillUnavailable(next, plan.id) : []) if (renamed(label)) next = setAvailability(next, plan.id, id, 'skipped')
-  }
-  return next
+export function reopenShopping(before: AppStateV4, after: AppStateV4, today: string): AppStateV4 {
+  const isOver = (slot: AppStateV4['plans'][number]['slots'][number]) => Boolean(slot.dinnerReadyAt || slot.cookingStartedAt) || slot.date < today
+  return { ...after, plans: after.plans.map((plan) => plan.confirmed && plan.shopping ? uncheckItems(after, plan, isOver, (label, slots) => shownGrocery(before, slots, label).text !== shownGrocery(after, slots, label).text) : plan) }
 }
 
 /** Saves the household's swaps. A meal that is now made with something else has to be checked again. */
-function withSwaps(state: AppStateV4, swaps: Swap[]): AppStateV4 {
+function withSwaps(state: AppStateV4, swaps: Swap[], today: string): AppStateV4 {
   const household = { ...state.household, swaps }
   if (!swaps.length) delete (household as { swaps?: Swap[] }).swaps
   const next = { ...state, household }
@@ -155,15 +152,15 @@ function withSwaps(state: AppStateV4, swaps: Swap[]): AppStateV4 {
   return reopenShopping(state, { ...next, meals: state.meals.map((meal) => {
     const recipes = mealRecipes(state, meal)
     return made(state, recipes) !== made(next, recipes) || lostCheck(state, next, recipes) ? recheck(meal) : meal
-  }) })
+  }) }, today)
 }
 
-export function saveSwap(state: AppStateV4, swap: Swap): AppStateV4 {
+export function saveSwap(state: AppStateV4, swap: Swap, today: string): AppStateV4 {
   const saved: Swap = { id: swap.id, from: swap.from.trim(), use: swap.use.trim(), ...(swap.avoid?.trim() && { avoid: swap.avoid.trim() }), ...(swap.checkedFor?.length && { checkedFor: swap.checkedFor }) }
   const swaps = swapsOf(state)
-  return withSwaps(state, swaps.some((item) => item.id === saved.id) ? swaps.map((item) => item.id === saved.id ? saved : item) : [...swaps, saved])
+  return withSwaps(state, swaps.some((item) => item.id === saved.id) ? swaps.map((item) => item.id === saved.id ? saved : item) : [...swaps, saved], today)
 }
-export const removeSwap = (state: AppStateV4, id: string) => withSwaps(state, swapsOf(state).filter((swap) => swap.id !== id))
+export const removeSwap = (state: AppStateV4, id: string, today: string) => withSwaps(state, swapsOf(state).filter((swap) => swap.id !== id), today)
 
 function withRecipe(state: AppStateV4, recipe: Recipe, ingredients: string[], swaps: RecipeSwap[]): AppStateV4 {
   const next: Recipe = { ...recipe, ingredients, swaps }

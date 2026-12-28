@@ -158,6 +158,19 @@ export function setAvailability(state: AppStateV4, planId: string, id: string, a
   return refilled.length ? withItems(next, saved, [...itemsOf(saved), ...refilled.map((need) => ({ ...newItem(need, 'skipped'), perishable: need.item!.perishable }))]) : next
 }
 
+/** Takes back what was marked for items that `changed`, unless it was bought for a dinner that is over. */
+export function uncheckItems(state: AppStateV4, plan: Plan, isOver: (slot: Slot) => boolean, changed: (label: string, slots: Slot[]) => boolean): Plan {
+  const waiting = new Set(plan.slots.filter((slot) => !isOver(slot)).map((slot) => slot.id))
+  if (!waiting.size || !plan.shopping) return plan
+  const claims = needs(state, plan).flatMap(({ slotId, item, otherAmount }) => [item, otherAmount].flatMap((used) => used ? [{ id: used.id, waits: waiting.has(slotId) }] : []))
+  const items = itemsOf(plan).map((item) => {
+    const uses = claims.filter((claim) => claim.id === item.id)
+    const spent = item.availability === 'available' && uses.length > 0 && uses.every((claim) => !claim.waits)
+    return item.availability === 'skipped' || spent || !changed(item.label, plan.slots.filter((slot) => slot.mealId && item.mealIds.includes(slot.mealId))) ? item : { ...item, availability: 'skipped' as const }
+  })
+  return items.some((item, index) => item.availability !== plan.shopping!.items[index].availability) ? { ...plan, shopping: { ...plan.shopping, items } } : plan
+}
+
 /** Bought items that spoil are pointed out before a change to their dinner is confirmed. */
 export function setPerishable(state: AppStateV4, planId: string, rowId: string, perishable: boolean): AppStateV4 {
   const plan = findPlan(state, planId)

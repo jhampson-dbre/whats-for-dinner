@@ -556,7 +556,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     const swap = { id: id ?? crypto.randomUUID(), ...draft }
     if (id && !state.household.swaps?.some((item) => item.id === id)) { setMessage('That swap was removed in the meantime. Add it again if you still use it.'); return false }
     if (refused(swapProblem(state, swap))) return false
-    const next = saveSwap(state, swap)
+    const next = saveSwap(state, swap, today)
     return saveHousehold(next, `Swap ${id ? 'changed' : 'added'}. ${count(recipesUsing(next, swap).length, 'recipe uses', 'recipes use')} it.${lostChecks(next)}${reopened(next)}`)
   }
   const swapLineIn: MealActions['onSwapLine'] = (recipe, line, swap) => {
@@ -775,7 +775,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
           },
           onSaveSwap: keepSwap,
           onRemoveSwap: (swap) => {
-            const next = removeSwap(state, swap.id)
+            const next = removeSwap(state, swap.id, today)
             if (!window.confirm(`Stop using ${swap.use} for ${swap.from}?\n\nRecipes and the shopping list go back to what each recipe says.${lostChecks(next)}`)) return
             if (saveHousehold(next, `Swap removed.${lostChecks(next)}${reopened(next)}`)) requestFocus('swaps-heading')
           },

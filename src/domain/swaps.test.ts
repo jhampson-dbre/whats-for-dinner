@@ -3,12 +3,16 @@ import { createEmptyAppState } from '../state/storage'
 import { appStateV4Schema } from '../state/schema'
 import { sortMeals } from './restrictionSort'
 import { setAvailability, shoppingList } from './shoppingList'
-import { groceryText, nameToSwap, recipesUsing, removeSwap, saveSwap, shownGrocery, swapInRecipe, swapLine, swapProblem, undoRecipeSwap, usedLines, type Swap } from './swaps'
+import { groceryText, nameToSwap, recipesUsing, removeSwap as remove, saveSwap as save, shownGrocery, swapInRecipe, swapLine, swapProblem, undoRecipeSwap, usedLines, type Swap } from './swaps'
 
 const swap = (from: string, use: string, more: Partial<Swap> = {}): Swap => ({ id: from.replace(/\W+/g, '-'), from, use, ...more })
 const text = (line: string, ...swaps: Swap[]) => swapLine(swaps, line).text
 const cream = swap('cream, heavy cream', 'oat cream')
 const buns = swap('burger buns', 'Acme Bakery buns', { avoid: 'Golden Oven' })
+
+const today = '2026-08-17'
+const saveSwap = (state: Parameters<typeof save>[0], item: Swap) => save(state, item, today)
+const removeSwap = (state: Parameters<typeof save>[0], id: string) => remove(state, id, today)
 
 function household() {
   const state = createEmptyAppState()
@@ -23,7 +27,7 @@ describe('always swaps', () => {
   it.each([
     ['1/2 cup Heavy Cream, warmed', '1/2 cup oat cream, warmed'], ['1 cup oat cream', '1 cup oat cream'], ['1 cup oat heavy cream', '1 cup oat cream'],
     ['1 cup cream, plus more heavy cream', '1 cup oat cream, plus more oat cream'], ['1 cup cream cheese', '1 cup cream cheese'], ['8 oz ice cream', '8 oz ice cream'], ['1 cup creamed corn', '1 cup creamed corn'], ['1 onion', '1 onion'],
-    ['1 can cream corn', '1 can cream corn'], ['1 can cream of potato soup', '1 can cream of potato soup'], ['1 cup cream powder', '1 cup cream powder'], ['1 cup cream crackers', '1 cup cream crackers'], ['1cream', '1oat cream'],
+    ['1 can cream corn', '1 can cream corn'], ['1 can cream of potato soup', '1 can cream of potato soup'], ['1 cup cream powder', '1 cup cream powder'], ['1 cup cream crackers', '1 cup cream crackers'], ['1cream', '1 oat cream'], ['1 cup cream roasted corn', '1 cup cream roasted corn'], ['1 cup cream cold whipped', '1 cup oat cream cold whipped'], ['1 cup cream for the corn', '1 cup oat cream for the corn'],
     ['1 cup cream or milk', '1 cup oat cream or milk'], ['1 cup cream (chilled)', '1 cup oat cream (chilled)'], ['onion, cream', 'onion, oat cream'],
   ])('reads %s as %s', (line, expected) => expect(text(line, cream)).toBe(expected))
 
@@ -72,6 +76,14 @@ describe('always swaps', () => {
     expect(status(saveSwap(again, { ...cream, avoid: 'Acme' }))['1 cup heavy cream']).toBe('checked')
     bought.plans[0].slots[0].dinnerReadyAt = '2026-08-17T23:00:00.000Z'
     expect(saveSwap(bought, cream).plans).toEqual(bought.plans)
+    // The same line for a cooked dinner and a later one. Only what the later one waits for is open again.
+    const twice = household()
+    twice.plans.push({ id: 'w', confirmed: true, slots: [{ id: 'mon', date: '2026-08-17', mealId: 'Soup', recipeId: 'Soup-r' }, { id: 'tue', date: '2026-08-18', mealId: 'Soup', recipeId: 'Soup-r' }] })
+    const both = setAvailability(twice, 'w', shoppingList(twice, 'w').rows[0].id, 'available')
+    both.plans[0].slots[0].dinnerReadyAt = '2026-08-17T23:00:00.000Z'
+    expect(saveSwap(both, cream).plans[0].shopping!.items.map((item) => [item.sourceSlotIds![0], item.availability])).toEqual([['mon', 'available'], ['tue', 'skipped']])
+    delete both.plans[0].slots[0].dinnerReadyAt
+    expect(save(both, cream, '2026-09-01').plans).toEqual(both.plans)
   })
 
   it('refuses blanks and two swaps for one name, and counts recipes', () => {
@@ -178,7 +190,7 @@ describe('sorting with swaps', () => {
     expect(group(saveSwap(state, cream)).group).toBe('unsure')
   })
 
-  it.each(['1 lb butter chicken', '1 cup butter pecans', '1 cup butter powder', '1 cup butter crackers', '1 jar cookie butter'])('does not let a checked swap settle %s', (line) => {
+  it.each(['1 lb butter chicken', '1 cup butter pecans', '1 cup butter powder', '1 cup butter crackers', '1 jar cookie butter', '1 lb butter roasted turkey', '1 cup butter toasted pecans'])('does not let a checked swap settle %s', (line) => {
     const state = household()
     state.recipes[0].ingredients = [line]
     expect(group(saveSwap(state, swap('butter', 'Acme spread', { checkedFor: ['Dairy'] }))).group).not.toBe('likely')
@@ -199,6 +211,8 @@ describe('sorting with swaps', () => {
     const without = swapInRecipe(state, 'Soup-r', '1 cup heavy cream', {})
     const unchecked = swapInRecipe(state, 'Soup-r', '1 cup heavy cream', { use: '1 cup soy cream' })
     const checked = swapInRecipe(state, 'Soup-r', '1 cup heavy cream', { use: '1 cup soy cream', checkedFor: ['Dairy'] })
+    if (typeof without === 'string') throw new Error(without)
+    expect(group(saveSwap(without, cream)).group).toBe('likely')
     expect([without, unchecked, checked].map((next) => typeof next === 'string' ? next : group(next).group)).toEqual(['likely', 'unsure', 'likely'])
   })
 })

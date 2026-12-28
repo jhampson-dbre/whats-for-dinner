@@ -2,7 +2,7 @@ import { sameValue, validSharedState } from '../state/records'
 import type { AppStateV4 } from '../state/schema'
 import { dinnerIssues } from './dinnerIssues'
 import { wastesFreshFood } from './shoppingList'
-import { lostCheck, sharedName, usedLines } from './swaps'
+import { lostCheck, reopenShopping, sharedName, usedLines } from './swaps'
 import { mealRecipes, recheck } from './upkeep'
 import type { Meal } from './upkeep'
 
@@ -195,14 +195,14 @@ function checkDinners(base: AppStateV4, draft: AppStateV4, current: AppStateV4, 
  * Where both changed the same thing, theirs wins only because they are shown both and choose it.
  * Anything that would guess at safety, or at a dinner's history, has to be made again instead.
  */
-export function reapplyChange(base: AppStateV4, unsaved: AppStateV4, current: AppStateV4): Reapplied {
+export function reapplyChange(base: AppStateV4, unsaved: AppStateV4, current: AppStateV4, today: string): Reapplied {
   // The screens clear a value by setting it to undefined. Saved records leave it out.
   const draft = JSON.parse(JSON.stringify(unsaved)) as AppStateV4
   try {
     const answered = (state: AppStateV4) => new Set(state.outcomes.filter((item) => !base.outcomes.some((other) => other.id === item.id)).map((item) => item.planSlotId))
     const [mine, theirs] = [answered(draft), answered(current)]
     if ([...mine].some((slotId) => theirs.has(slotId))) throw new Redo('Feedback for that dinner was saved in the meantime. Look at it, then correct it if you need to.')
-    const merged: AppStateV4 = {
+    const together: AppStateV4 = {
       ...current,
       household: mergeHousehold(base.household, draft.household, current.household),
       meals: mergeList(base.meals, draft.meals, current.meals, mergeMeal),
@@ -211,6 +211,8 @@ export function reapplyChange(base: AppStateV4, unsaved: AppStateV4, current: Ap
       leftoverLots: mergeList(base.leftoverLots, draft.leftoverLots, current.leftoverLots, mergeFields),
       outcomes: mergeList(base.outcomes, draft.outcomes, current.outcomes, mergeFields),
     }
+    // Either of them may have bought something under a name that the other has changed.
+    const merged = [draft, current].reduce((state, seen) => sameValue(seen.household.swaps, state.household.swaps) ? state : reopenShopping(seen, state, today), together)
     checkDiners(current, merged)
     checkNames(draft, base, merged)
     let rechecks = 0
