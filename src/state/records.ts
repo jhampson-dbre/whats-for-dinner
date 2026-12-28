@@ -93,7 +93,7 @@ function clearsSafetyReview(before: Map<string, RecordChange>, row: RecordChange
 }
 
 /** List items mean nothing more than what they say, so a long list may be saved ahead of the trip that refers to it. */
-function startsShoppingList(before: Map<string, RecordChange>, row: RecordChange): boolean {
+export function startsShoppingList(before: Map<string, RecordChange>, row: RecordChange): boolean {
   const prior = before.get(recordKey(row))?.value as { shopping?: unknown } | undefined
   return row.kind === 'shopping-item' || (row.kind === 'plan' && Boolean(prior) && !prior!.shopping
     && sameValue({ ...prior, shopping: undefined }, { ...(row.value as object), shopping: undefined }))

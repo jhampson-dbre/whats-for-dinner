@@ -3,6 +3,7 @@ import { createEmptyAppState } from './storage'
 import type { AppStateV4 } from './schema'
 import { changedRecords, fromRecords, toRecords, type RecordChange } from './records'
 import { createSharedHousehold } from './sharedHousehold'
+import { confirmTrip, setAvailability, setPerishable, shoppingList } from '../domain/shoppingList'
 
 const householdId = '31a95af5-89dc-4858-9546-5c039852f63a'
 
@@ -400,5 +401,121 @@ describe('shared household state', () => {
     }
     expect(await conflictAfter(['Robin', 'soup'], ['Alex', 'stew'])).toEqual(['Robin'])
     expect(await conflictAfter(['Alex', 'stew'])).toEqual(['Alex'])
+  })
+})
+
+describe('two people shopping from one list', () => {
+  type Availability = 'available' | 'skipped' | 'unavailable'
+  const row = (state: AppStateV4, label: string) => shoppingList(state, 'plan').rows.find((item) => item.label === label)!
+  const mark = (label: string, availability: Availability) => (state: AppStateV4) => setAvailability(state, 'plan', row(state, label).id, availability)
+  const statuses = (state: AppStateV4) => Object.fromEntries(shoppingList(state, 'plan').rows.map((item) => [item.label, item.status]))
+  const trip = (state: AppStateV4) => confirmTrip(state, 'plan', '2026-08-16T10:00:00.000Z')
+  const week = (): AppStateV4 => ({
+    ...createEmptyAppState(),
+    meals: ['chili', 'soup'].map((id) => ({ id, name: id, active: true, recipeIds: [`${id}-recipe`] })),
+    recipes: [{ id: 'chili-recipe', title: 'Chili', mealId: 'chili', ingredients: ['1 cup beans', '1 onion'] }, { id: 'soup-recipe', title: 'Soup', mealId: 'soup', ingredients: ['1 cup lentils', '1 onion'] }],
+    plans: [{ id: 'plan', confirmed: true, slots: [{ id: 'one', date: '2026-08-17', mealId: 'chili', recipeId: 'chili-recipe' }, { id: 'two', date: '2026-08-18', mealId: 'soup', recipeId: 'soup-recipe' }] }],
+  })
+  /** Mine is made on a screen that has not seen theirs. */
+  async function both(before: Array<(state: AppStateV4) => AppStateV4>, theirs: (state: AppStateV4) => AppStateV4, mine: (state: AppStateV4) => AppStateV4, shoppingOnly = false) {
+    const server = fakeServer(before.reduce((state, change) => change(state), week()))
+    const store = await open(server, { ...session, shoppingOnly } as typeof session)
+    server.write(theirs, 'Robin')
+    expect(edit(store, mine)).toEqual({ accepted: true })
+    await settled(store)
+    return { server, store }
+  }
+
+  it.each([false, true])('keeps both checks of different items without asking (shopping only: %s)', async (shoppingOnly) => {
+    const { server, store } = await both([], mark('1 cup beans', 'available'), mark('1 cup lentils', 'available'), shoppingOnly)
+    expect(store.getSnapshot()).toMatchObject({ save: 'saved', draft: undefined, revision: 2 })
+    expect(statuses(server.state())).toMatchObject({ '1 cup beans': 'checked', '1 cup lentils': 'checked', '1 onion': 'open' })
+    expect(store.getSnapshot().state).toEqual(server.state())
+  })
+
+  it('needs nothing more when both checked the same item', async () => {
+    const { server, store } = await both([], mark('1 cup beans', 'available'), mark('1 cup beans', 'available'))
+    expect(store.getSnapshot()).toMatchObject({ save: 'saved', revision: 1 })
+    expect(server.state().plans[0].shopping?.items).toHaveLength(1)
+  })
+
+  it('checks an item that someone only recorded as open on their trip, without a second record for it', async () => {
+    const { server, store } = await both([mark('1 cup beans', 'available')], trip, mark('1 cup lentils', 'available'))
+    expect(store.getSnapshot().save).toBe('saved')
+    expect(statuses(server.state())).toMatchObject({ '1 cup beans': 'checked', '1 cup lentils': 'checked' })
+    expect(server.state().plans[0].shopping?.items).toHaveLength(4)
+    expect(server.state().plans[0].shopping?.trips).toHaveLength(1)
+  })
+
+  it('goes on past unrelated changes to the household', async () => {
+    const { server, store } = await both([], (state) => withMeal(state, 'stew'), mark('1 cup lentils', 'unavailable'))
+    expect(store.getSnapshot().save).toBe('saved')
+    expect(server.state().meals).toHaveLength(3)
+    expect(statuses(server.state())['1 cup lentils']).toBe('unavailable')
+  })
+
+  it.each<[string, Array<(state: AppStateV4) => AppStateV4>, (state: AppStateV4) => AppStateV4, (state: AppStateV4) => AppStateV4]>([
+    ['one marks unavailable what the other checked', [], mark('1 cup beans', 'unavailable'), mark('1 cup beans', 'available')],
+    ['the same ingredient of another dinner is unavailable', [], (state) => setAvailability(state, 'plan', 'one:1', 'unavailable'), (state) => setAvailability(state, 'plan', 'two:1', 'available')],
+    ['one unchecks what the other says spoils soon', [mark('1 cup beans', 'available')], (state) => setPerishable(state, 'plan', row(state, '1 cup beans').id, true), mark('1 cup beans', 'skipped')],
+    ['the recipe now needs something else', [], (state) => ({ ...state, recipes: state.recipes.map((recipe) => recipe.id === 'chili-recipe' ? { ...recipe, ingredients: ['3 cups beans'] } : recipe) }), mark('1 cup beans', 'available')],
+    ['the dinner was changed', [], (state) => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, slots: plan.slots.map((slot) => slot.id === 'one' ? { id: 'one', date: slot.date } : slot) })) }), mark('1 cup beans', 'available')],
+    ['a household rule changed', [], (state) => ({ ...state, household: { ...state.household, hardRestrictions: [{ id: 'nuts', label: 'Nuts' }] } }), mark('1 cup beans', 'available')],
+    ['a trip was recorded without what the list now says', [], mark('1 cup beans', 'available'), trip],
+  ])('still asks when %s', async (_case, before, theirs, mine) => {
+    const { server, store } = await both(before, theirs, mine)
+    expect(store.getSnapshot()).toMatchObject({ save: 'conflict', changedBy: [{ name: 'Robin' }] })
+    expect(store.getSnapshot().draft).toBeDefined()
+    expect(store.getSnapshot().base).toBeDefined()
+    expect(store.getSnapshot().state).toEqual(server.state())
+    expect(server.posts).toHaveLength(1)
+  })
+
+  it('keeps checks made while the first is still being put together with theirs', async () => {
+    const server = fakeServer(week())
+    const store = await open(server)
+    server.write(mark('1 cup beans', 'available'))
+    let release = () => {}
+    server.next = async (_method, respond) => {
+      const refused = respond()
+      server.next = async (_next, load) => { await new Promise<void>((resolve) => { release = resolve }); return load() }
+      return refused
+    }
+    edit(store, mark('1 cup lentils', 'available'))
+    await vi.waitFor(() => { expect(server.posts).toHaveLength(1); expect(server.next).toBeUndefined() })
+    expect(edit(store, (state) => setAvailability(state, 'plan', 'one:1', 'available'))).toEqual({ accepted: true })
+    release()
+    await settled(store)
+    expect(store.getSnapshot()).toMatchObject({ save: 'saved', state: server.state() })
+    expect(shoppingList(server.state(), 'plan').rows.map((item) => item.status)).toEqual(['checked', 'checked', 'checked', 'open'])
+  })
+
+  it('waits for a retry when the connection drops before their version loads', async () => {
+    const server = fakeServer(week())
+    const store = await open(server)
+    server.write(mark('1 cup beans', 'available'))
+    server.next = (_method, respond) => { const refused = respond(); server.next = () => { throw new TypeError('offline') }; return refused }
+    edit(store, mark('1 cup lentils', 'available'))
+    await settled(store)
+    expect(store.getSnapshot()).toMatchObject({ save: 'failed' })
+    await store.retry()
+    expect(store.getSnapshot()).toMatchObject({ save: 'saved', state: server.state() })
+    expect(statuses(server.state())).toMatchObject({ '1 cup beans': 'checked', '1 cup lentils': 'checked' })
+  })
+
+  it('stops after a few tries when someone always saves first, and keeps the check', async () => {
+    const server = fakeServer(week())
+    const busy = (async (input, init) => { if (init?.method === 'POST') server.write((state) => withMeal(state, 'stew', `Stew ${server.revision}`)); return server.fetch(input, init) }) as typeof fetch
+    let post = busy
+    const store = createSharedHousehold(session, (input, init) => post(input, init))
+    await store.refresh()
+    edit(store, mark('1 cup beans', 'available'))
+    await settled(store)
+    expect(store.getSnapshot().save).toBe('failed')
+    expect(server.posts).toHaveLength(5)
+    post = server.fetch
+    await store.retry()
+    expect(store.getSnapshot().save).toBe('saved')
+    expect(statuses(server.state())['1 cup beans']).toBe('checked')
   })
 })

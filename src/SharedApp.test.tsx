@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
+import { setAvailability } from './domain/shoppingList'
 import { changedRecords, fromRecords, toRecords } from './state/records'
 import type { AppStateV4 } from './state/schema'
 import { APP_STATE_STORAGE_KEY, createEmptyAppState } from './state/storage'
@@ -319,6 +320,79 @@ describe('shared household app', () => {
     await focus()
     expect(await screen.findByLabelText('2 cups pasta sauce')).not.toBeChecked()
     expect(screen.getByLabelText('1 cup tacos base')).toBeChecked()
+  })
+
+  describe('while a screen stays open', () => {
+    beforeEach(() => { vi.useFakeTimers({ shouldAdvanceTime: true }) })
+    afterEach(() => { vi.useRealTimers() })
+    const pass = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+    const check = (id: string) => (state: AppStateV4) => setAvailability(state, 'plan', id, 'available')
+    /** Counts requests from here on. */
+    const counted = (server: ReturnType<typeof serve>) => { const seen = { gets: 0 }; server.fail = (method) => { if (method === 'GET') seen.gets += 1; return undefined }; return seen }
+
+    it('shows what someone else checked, without a word, and saves the next check with it', async () => {
+      const server = serve(planned())
+      render(<App household={household} />)
+      await ready()
+      go('Shop')
+      await pass(100)
+      server.write(check('one:0'))
+      await pass(15_000)
+      expect(screen.getByLabelText('1 cup tacos base')).toBeChecked()
+      expect(screen.queryByText(/Your household changed/)).not.toBeInTheDocument()
+
+      server.write((state) => setAvailability(state, 'plan', 'one:0', 'skipped'))
+      fireEvent.click(screen.getByLabelText('1 cup pasta base'))
+      await ready()
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+      expect(screen.queryByText(/Your household changed/)).not.toBeInTheDocument()
+      expect(screen.getByLabelText('1 cup tacos base')).not.toBeChecked()
+      expect(screen.getByLabelText('1 cup pasta base')).toBeChecked()
+    })
+
+    it('says why a trip was not recorded when the list changed as the button was pressed', async () => {
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
+      const server = serve(planned())
+      render(<App household={household} />)
+      await ready()
+      go('Shop')
+      await pass(100)
+      server.write(check('one:0'))
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm shopping trip' }))
+      expect(await screen.findByText(/Your household changed/)).toBeInTheDocument()
+      expect(confirm).not.toHaveBeenCalled()
+      expect(server.writes).toBe(0)
+    })
+
+    it('checks seldom once nobody touches it, at once when someone does, and never while hidden', async () => {
+      const server = serve(planned())
+      render(<App household={household} />)
+      await ready()
+      go('Shop')
+      await pass(5 * 60_000)
+      const idle = counted(server)
+      await pass(10 * 60_000)
+      expect(idle.gets).toBeLessThanOrEqual(6)
+      const touched = counted(server)
+      fireEvent.pointerDown(document.body)
+      await pass(100)
+      expect(touched.gets).toBe(1)
+      const hidden = counted(server)
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      await pass(10 * 60_000)
+      expect(hidden.gets).toBe(0)
+    })
+
+    it('leaves a week that is being planned alone', async () => {
+      const server = serve(library())
+      render(<App household={household} />)
+      await ready()
+      go('Plan')
+      fireEvent.click(screen.getByRole('button', { name: 'Preview weekly plan' }))
+      server.write(rename('tacos', 'Fish tacos'))
+      await pass(5 * 60_000)
+      expect(screen.getByText('Weekly plan preview')).toBeInTheDocument()
+    })
   })
 
   it('says a change is unsaved, keeps it, and saves it on retry', async () => {

@@ -26,6 +26,7 @@ import { Shell } from './ui/Shell'
 import { useDestination, type Destination, type OpenEntry } from './ui/useDestination'
 import { fullDate, localToday } from './ui/dates'
 import { CanEdit, useCanEdit } from './ui/canEdit'
+import { useLiveUpdates } from './ui/useLiveUpdates'
 import { useToday } from './ui/useToday'
 import { HouseholdView } from './views/HouseholdView'
 import { MealView, type MealActions, type Stopped } from './views/MealView'
@@ -43,6 +44,7 @@ import './app.css'
 type Action = { type: 'replace'; state: AppStateV4 }
 type FeedbackChoice = '' | 'accepted' | 'rejected' | NeutralReason
 
+const householdChanged = 'Your household changed. Check the latest version before you confirm anything.'
 const refusals: Record<Exclude<Extract<CommitResult, { accepted: false }>['reason'], 'blocked'>, string> = {
   stale: 'Your household changed. Check the latest version, then try again.',
   invalid: 'Changes are invalid and were not applied.',
@@ -191,6 +193,9 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   const full = (count: number, limit: number) => !shared && count >= limit
   const valid = (next: AppStateV4) => shared ? validSharedState(next) : appStateV4Schema.safeParse(next).success
   const serverVersion = shared?.snapshot.serverVersion
+  // These screens follow the household by themselves. The others hold forms and previews that a newer version would reset.
+  const following = destination === 'Shop' || (destination === 'Today' && !(canEdit && (feedbackTarget || repairOpen || openFailure))) ? destination : undefined
+  useLiveUpdates(shared?.household, following)
   const [shown, setShown] = useState({ serverVersion, state })
   if (shown.state !== state) {
     setShown({ serverVersion, state })
@@ -210,7 +215,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
       const failure = openFailure ?? (repairing ? undefined : failed)
       setFailedRepair((current) => failure && { planId: failure.planId, dependentSlotId: failure.dependentSlotId, opened: (current?.opened ?? 0) + 1, focus: false })
       if (!repairing && (failure || (repairSlotId && !unchanged(repairPlanId, repairSlotId)))) { setRepairPlanId(''); setRepairSlotId(undefined); setRepairOpen(false) }
-      setMessage('Your household changed. Check the latest version before you confirm anything.')
+      if (!following) setMessage(householdChanged)
     }
   }
 
@@ -607,7 +612,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     if (confirming.current) return
     confirming.current = true
     void shared.household.refresh().then((current) => {
-      if (shared.household.getSnapshot().serverVersion !== serverVersion) return
+      if (shared.household.getSnapshot().serverVersion !== serverVersion) { setMessage(householdChanged); return }
       // Checking takes a moment. Only what was on screen when the button was pressed may be saved.
       if (current && latestReviewed.current[action] !== reviewed[action]) setMessage('The review changed before it could be saved, so nothing was saved. Check the choices, then save again.')
       else if (current) latestConfirmations.current[action]()

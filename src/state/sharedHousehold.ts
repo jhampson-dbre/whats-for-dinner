@@ -1,3 +1,4 @@
+import { mergeShoppingMarks, onlyMarksShopping } from '../domain/sharedShopping'
 import { onlyChecksShopping } from '../domain/shoppingOnly'
 import type { AppStateV4 } from './schema'
 import { canSave, changedRecords, fromRecords, nextBatch, recordKey, recordKinds, toRecords, validSharedState, type RecordChange, type RecordKind } from './records'
@@ -20,7 +21,8 @@ export type SharedSnapshot = {
   access: 'loading' | 'ready' | 'load-failed' | 'signed-out' | 'revoked'
   /**
    * `failed` and `signed-out` are uncertain or unsent saves that can be retried. `rejected` cannot
-   * be saved as it is. `conflict` means someone else saved first.
+   * be saved as it is. `conflict` means someone else saved first, and a person has to decide. Shopping marks that
+   * do not clash with theirs are put on top and sent again instead.
    */
   save: 'saved' | 'pending' | 'failed' | 'signed-out' | 'rejected' | 'conflict'
   /** What to show: the draft while it is being saved or retried, otherwise the household's version. */
@@ -50,6 +52,8 @@ type Loaded = { status: 200; revision: number; records: Map<string, RecordChange
 
 const unreachable = 0
 const timeoutMs = 30_000
+/** How often a shopping mark is put onto newer versions in a row before it waits for a retry instead. */
+const maxCatchUps = 5
 
 export function createSharedHousehold(session: HouseholdSession, fetcher: typeof fetch = (input, init) => fetch(input, init)) {
   let snapshot: SharedSnapshot = { access: 'loading', save: 'saved', serverVersion: 0, refreshFailed: false }
@@ -128,6 +132,8 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
     return { status }
   }
 
+  const permits = (changes: RecordChange[], saved = records) => !session.shoppingOnly || onlyChecksShopping(changes, (key) => saved.get(key)?.value)
+
   /** Everything an open conflict shows: the change and its base, beside who made the household's version. */
   const conflictWith = (loaded: Extract<Loaded, { status: 200; revision: number }>, base: AppStateV4): Partial<SharedSnapshot> => {
     const before = toRecords(base)
@@ -138,18 +144,31 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
     return { save: 'conflict', draft: snapshot.draft, base, changedBy: [...new Map(people.map((person) => [person.name, person])).values()] }
   }
 
-  const openConflict = async () => {
+  /** Handles a save that came after someone else's. True when the draft now goes on top of theirs and can be sent again. */
+  const catchUp = async (mayRepeat: boolean): Promise<boolean> => {
     const base = fromRecords([...records.values()])
     const { revision } = snapshot
     const loaded = await load()
-    if (loaded.status === 403) { revoke(); return }
-    if (!loaded.records) { publish({ save: 'conflict', state: base, base, serverVersion: snapshot.serverVersion + 1, refreshFailed: true }); return }
+    if (loaded.status === 403) { revoke(); return false }
+    const marksOnly = onlyMarksShopping(base, snapshot.draft!)
+    if (!loaded.records) {
+      // A shopping mark may well need no decision, so it waits to be sent again like any other lost connection.
+      if (marksOnly) publish({ save: loaded.status === 401 ? 'signed-out' : 'failed' })
+      else publish({ save: 'conflict', state: base, base, serverVersion: snapshot.serverVersion + 1, refreshFailed: true })
+      return false
+    }
     // The server also answers 409 for a few history rules. Nobody else saved, so retrying cannot help.
-    if (loaded.revision === revision) publish({ save: 'rejected' })
-    else showHousehold(loaded, conflictWith(loaded, base))
+    if (loaded.revision === revision) { publish({ save: 'rejected' }); return false }
+    const merged = marksOnly ? mergeShoppingMarks(base, snapshot.draft!, loaded.state) : undefined
+    const changes = merged && changedRecords(loaded.records, toRecords(merged))
+    if (!merged || !changes || !permits(changes, loaded.records) || !canSave(loaded.records, changes)) { showHousehold(loaded, conflictWith(loaded, base)); return false }
+    epoch += 1
+    showHousehold(loaded, { state: merged, draft: merged, save: mayRepeat ? 'pending' : 'failed' })
+    return mayRepeat
   }
 
   const send = async () => {
+    let catchUps = 0
     while (snapshot.draft) {
       if (!inFlight) {
         const changes = nextBatch(records, changedRecords(records, toRecords(snapshot.draft)))
@@ -163,7 +182,7 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
         inFlight = undefined
         publish({ revision: body.revision as number })
       } else if (status === 403) revoke()
-      else if (status === 409) { inFlight = undefined; await openConflict(); return }
+      else if (status === 409) { inFlight = undefined; catchUps += 1; if (!await catchUp(catchUps < maxCatchUps)) return }
       else if (status === 400 || status === 413) { inFlight = undefined; publish({ save: 'rejected' }); return }
       // The write may have landed. Keep its key so that a retry cannot apply it twice.
       else { publish({ save: status === 401 ? 'signed-out' : 'failed' }); return }
@@ -198,8 +217,6 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
 
   /** Loads, or checks for other people's changes. True when `state` is known to be current. */
   const refresh = (): Promise<boolean> => refreshing ??= runRefresh().finally(() => { refreshing = undefined })
-
-  const permits = (changes: RecordChange[]) => !session.shoppingOnly || onlyChecksShopping(changes, (key) => records.get(key)?.value)
 
   const accept = (next: AppStateV4, from: AppStateV4): CommitResult => {
     if (from !== snapshot.state) return { accepted: false, reason: 'stale' }
