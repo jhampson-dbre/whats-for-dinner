@@ -121,7 +121,7 @@ function libraryGroups(before: Map<string, RecordChange>, changes: RecordChange[
     const prior = before.get(recordKey(row))?.value as MealValue | undefined
     const recipes = byMeal.get(meal.id) ?? []
     const known = new Set([...prior?.recipeIds ?? [], ...recipes.map((recipe) => recipe.id)])
-    const onlyAdds = (prior ? same(others(prior), others(meal)) : !meal.adaptations && !meal.recoveryMealIds)
+    const onlyAdds = (prior ? sameValue(others(prior), others(meal)) : !meal.adaptations && !meal.recoveryMealIds)
       && (prior?.recipeIds ?? []).every((id) => meal.recipeIds?.includes(id)) && (meal.recipeIds ?? []).every((id) => known.has(id))
     return onlyAdds && (settled || meal.safetyReview !== 'approved') ? [[row, ...recipes]] : []
   })]

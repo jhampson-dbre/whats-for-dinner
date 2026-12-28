@@ -30,6 +30,9 @@ export function SaveConflict({ who, base, draft, current, reapplied, refused, on
   const [first] = useState(current)
   const rows = changeRows(base, draft, current)
   const mine = rows.filter((row) => row.mine !== undefined)
+  // A long import adds hundreds of rows. What someone else changed too always stays in view.
+  const added = mine.filter((row) => row.household === row.before)
+  const folded = mine.length > 10 ? added.slice(5) : []
   const others = rows.filter((row) => row.mine === undefined)
   const ready = reapplied.kind === 'ready' && !refused
   const replaces = reapplied.kind === 'ready' && reapplied.replaces
@@ -37,7 +40,8 @@ export function SaveConflict({ who, base, draft, current, reapplied, refused, on
     <h2>{who.charAt(0).toUpperCase() + who.slice(1)} changed your household first</h2>
     <p>The household’s version is saved. Your change isn’t.</p>
     {current !== first && <p><strong>The household changed again since this opened. This shows its latest version.</strong></p>}
-    {mine.length > 0 ? <ol className="compare">{mine.map((row) => <Compared key={row.key} row={row} who={who} />)}</ol> : <p>Your change was a small one that has nothing to compare.</p>}
+    {mine.length > 0 ? <ol className="compare">{mine.filter((row) => !folded.includes(row)).map((row) => <Compared key={row.key} row={row} who={who} />)}</ol> : <p>Your change was a small one that has nothing to compare.</p>}
+    {folded.length > 0 && <details><summary>{count(folded.length, 'more unsaved change')} of yours</summary><ul>{folded.map((row) => <li key={row.key} className="compared-value">{row.title} · {row.field}: {row.mine}</li>)}</ul></details>}
     {others.length > 0 && <details><summary>{count(others.length, 'other change')} since you started</summary><ul>{others.map((row) => <li key={row.key} className="compared-value">{row.title} · {row.field}: {row.before} → {row.household}</li>)}</ul></details>}
     {reapplied.kind === 'redo' ? <p><strong>{reapplied.reason}</strong></p>
       : refused ? <p><strong>Both changes could not be saved together. Use the household’s version, then make yours again.</strong></p>

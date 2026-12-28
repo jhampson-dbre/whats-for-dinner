@@ -311,7 +311,7 @@ describe('shared household across the app, API, and database', () => {
     expect((await join()).getSnapshot().state!.plans[0].repairRevisions![0].reason).toBe(reason)
   }, 90_000)
 
-  it('imports, then checks, 240 dinners for everyone, and finishes after someone else saves in between', async () => {
+  it.each(['Use the household’s version', 'Save my change too'])('imports, then checks, 240 dinners for everyone, when someone else saves in between and the answer is “%s”', async (answer) => {
     const recipe = (index: number) => `<div class="recipe-details"><meta content="rk-${index}" itemprop="recipeId"><h2 itemprop="name">Dinner ${index}</h2><span itemprop="recipeCourse">${index < 240 ? 'Main Dish' : 'Dessert'}</span><div itemprop="recipeIngredients"><p>${index} onions</p></div><div itemprop="recipeDirections"><p>${'Stir. '.repeat(300)}</p></div></div>`
     const zip = zipSync({ 'recipes.html': strToU8(`<html><body>${Array.from({ length: 250 }, (_, index) => recipe(index)).join('')}</body></html>`) })
     const member = await join()
@@ -331,10 +331,13 @@ describe('shared household across the app, API, and database', () => {
       return send(input, init)
     })
     fireEvent.click(await screen.findByRole('button', { name: 'Add 240 recipes as meals' }, slow))
-    fireEvent.click(await screen.findByRole('button', { name: 'Use the household’s version' }, { timeout: 30_000 }))
-    await screen.findByText('100 of 240 recipes are saved. The rest are not.', undefined, slow)
-    fireEvent.click(screen.getByRole('button', { name: 'Add 140 recipes as meals' }))
-    await screen.findByText(/^All 140 recipes are saved\. 140 meals wait/, undefined, { timeout: 30_000 })
+    fireEvent.click(await screen.findByRole('button', { name: answer }, { timeout: 30_000 }))
+    if (answer === 'Save my change too') await screen.findByText(/^All 240 recipes are saved\. 240 meals wait/, undefined, { timeout: 30_000 })
+    else {
+      await screen.findByText('100 of 240 recipes are saved. The rest are not.', undefined, slow)
+      fireEvent.click(screen.getByRole('button', { name: 'Add 140 recipes as meals' }))
+      await screen.findByText(/^All 140 recipes are saved\. 140 meals wait/, undefined, { timeout: 30_000 })
+    }
     fireEvent.click(screen.getByRole('button', { name: 'Check them together' }))
     fireEvent.click(screen.getByRole('button', { name: 'Tick all 241' }))
     fireEvent.click(screen.getByLabelText(/^I have checked every ticked meal/))

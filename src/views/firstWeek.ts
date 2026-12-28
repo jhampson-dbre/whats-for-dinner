@@ -15,7 +15,7 @@ export function firstWeekSteps(state: AppStateV4): Step[] {
   return [
     { id: 'diners', title: 'Say who eats together', note: diners ? `${count(diners, 'person', 'people')} at the table.` : 'Dinner feedback is kept for each person.', done: diners > 0, action: 'Add people' },
     { id: 'restrictions', title: 'Add anything someone can’t have', note: restrictions ? `${count(restrictions, 'restriction')}. You check each meal against ${restrictions === 1 ? 'it' : 'them'}.` : 'Only if there is something, such as an allergy. Do it before you check meals.', done: restrictions > 0, action: 'Add a restriction', optional: true },
-    { id: 'meals', title: 'Add at least two dinners you already make', note: `${known.length ? `${count(known.length, 'dinner')} so far. ` : ''}A name is enough. Eight to twelve give a more varied week.`, done: known.length >= 2, action: 'Add dinners' },
+    { id: 'meals', title: 'Add at least two dinners you already make', note: `${known.length ? `${count(known.length, 'dinner')} so far. ` : ''}A name is enough, or bring them all from Recipe Keeper. Eight to twelve give a more varied week.`, done: known.length >= 2, action: 'Add dinners' },
     ...(restrictions ? [{ id: 'checks' as const, title: 'Check the dinners against your restrictions', note: `${ready} of ${count(known.length, 'dinner')} can be planned. At least two are needed.`, done: ready >= 2, action: 'Check dinners' }] : []),
     { id: 'week', title: 'Choose seven dinners', note: 'You see the whole week before you confirm it.', done: false, action: 'Plan the week' },
   ]
