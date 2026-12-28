@@ -10,7 +10,7 @@ export type ChangeRow = Fact & { key: string; before: string; household: string;
 
 const nothing = 'Not there'
 const capacities = { normal: 'Hands-on', constrained: 'Quick, 30 min', 'hands-off': 'Hands-off' }
-const reviews = { approved: 'Compatible', rejected: 'Not compatible', unknown: 'Needs a check' }
+const reviews = { approved: 'Compatible', rejected: 'Not compatible' }
 const marks = { available: 'Checked', unavailable: 'Unavailable', skipped: 'Unchecked' }
 const minutes = (value?: number) => value === undefined ? 'Unknown' : `${value} min`
 const lines = (values?: string[]) => values?.join('\n') || 'None'
@@ -30,7 +30,7 @@ function facts(state: AppStateV4, base: AppStateV4, isNew: (kind: 'meals' | 'rec
     const field = (name: string, value: string) => add(`meal:${meal.id}:${name}`, meal.name, name, value)
     field('Meal name', meal.name)
     field('In your meals', meal.active ? 'Yes' : 'Removed')
-    if (state.household.hardRestrictions.length || meal.safetyReview === 'rejected') field('Compatibility', reviews[meal.safetyReview ?? 'unknown'])
+    if (meal.safetyReview === 'approved' || meal.safetyReview === 'rejected') field('Compatibility', reviews[meal.safetyReview])
     field('Extra dinner for leftovers', meal.plannedLeftoverDinner ? 'Yes' : 'No')
     field('Recipes', lines(mealRecipes(state, meal).map((recipe) => recipe.title)))
     field('Backup meals', lines(meal.recoveryMealIds?.map(mealName)))
@@ -68,6 +68,7 @@ function facts(state: AppStateV4, base: AppStateV4, isNew: (kind: 'meals' | 'rec
 function missing(key: string): string {
   if (key.startsWith('night:')) return capacities.normal
   if (key.startsWith('item:')) return marks.skipped
+  if (key.endsWith(':Compatibility')) return 'Not confirmed'
   if (key.startsWith('trips:')) return '0'
   return key.endsWith(':feedback') ? 'None yet' : nothing
 }
