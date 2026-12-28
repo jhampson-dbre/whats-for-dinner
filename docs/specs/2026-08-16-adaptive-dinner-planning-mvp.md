@@ -176,13 +176,14 @@ A linked leftover target is serving or reheating, not a second cooking occurrenc
 does not expose **Start cooking**, may use **Dinner's ready** without a cooking-start
 timestamp, and never records active-effort or elapsed-cooking evidence. Acceptance and
 leftover outcome feedback remain available. If takeout replaces either end of an
-unfinished leftover link, the preview removes that dependency and replans its affected
-unfinished slot; it never silently converts the target into an ordinary cooking night.
+unfinished leftover link, the preview removes that dependency and the household
+chooses its affected unfinished dinner, as under Plan repair; it never silently converts the target into an ordinary cooking night.
 
 A completed dinner may be explicitly corrected to **not cooked; got takeout instead**.
 The correction preserves dinner-completion history but removes false meal, recipe,
 cooking-effort, and leftover-yield evidence. Correcting a cooking source deactivates its
-produced leftover lots and atomically replans unfinished dependent dinners. Correcting a
+produced leftover lots and replaces unfinished dependent dinners, as
+the household chooses, in the same save. Correcting a
 completed leftover dinner releases its confirmed leftover lot, when present, without
 changing the source cooking dinner. The app never silently rewrites another completed
 dinner: a source correction that would contradict a completed leftover consumer is
@@ -241,8 +242,13 @@ changing them is required to restore a valid plan. The preview lists every chang
 leftover link, and grocery effect before one atomic confirm.
 
 One planned source links to at most one later target, and each actual leftover lot
-reserves at most one dinner. Replacing a source removes and replans unfinished targets;
-replacing a target removes its link. A reserved actual-leftover lot stays active; the
+reserves at most one dinner. Replacing a source removes the links of its unfinished
+targets, and the household chooses what each becomes in the same review: a meal that
+fits, available leftovers, or takeout. The planned meal, cooked, is offered first, then
+its recovery meals. The first that is neither already in the week nor new to the
+household is suggested, and takeout is suggested for a night that went by unrecorded.
+Otherwise nothing is chosen, and the change cannot be saved until every target has an
+answer. Replacing a target removes its link. A reserved actual-leftover lot stays active; the
 dinner that links to it makes it unavailable to others. Replacing an unfinished
 actual-leftover target releases its lot, while completed consumers remain fixed. Confirmation
 appends repair-revision evidence for every changed slot.

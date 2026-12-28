@@ -1,47 +1,21 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { groceryText } from './domain/swaps'
 import { effectiveCapacity } from './domain/weeklyPlan'
-import { failedLeftoverOptions, otherLeftoverDinners, previewFailedLeftover, type FailedLeftover, type FailedLeftoverPreview, type FailedLeftoverChoice, type FutureBatch, type Replacement, type ReplacementOptions } from './domain/failedLeftovers'
+import { failedLeftoverOptions, otherLeftoverDinners, previewFailedLeftover, type FailedLeftover, type FailedLeftoverPreview, type FailedLeftoverChoice, type FutureBatch, type ReplacementOptions } from './domain/failedLeftovers'
 import type { AppStateV4 } from './state/schema'
 import { fullDate, weekday } from './ui/dates'
+import { parseReplacement, valueOf, type TakeoutContext } from './views/replacements'
+import { DinnerSelect, TakeoutReason } from './views/ReplacementFields'
 
 export type ReadyRepair = { choice: FailedLeftoverChoice; perishableAcknowledged: boolean } | undefined
-type TakeoutContext = Extract<Replacement, { kind: 'takeout' }>['takeoutContext']
-
 
 function tryPreview(...input: Parameters<typeof previewFailedLeftover>): FailedLeftoverPreview | string {
   try { return previewFailedLeftover(...input) } catch (error) { return error instanceof Error ? error.message : 'That repair is no longer valid.' }
 }
 
-function parseReplacement(picked: string, takeoutContext?: TakeoutContext): Replacement | undefined {
-  const [kind, id] = [picked.slice(0, picked.indexOf(':')), picked.slice(picked.indexOf(':') + 1)]
-  return picked === 'takeout' ? { kind: 'takeout', ...(takeoutContext && { takeoutContext }) }
-    : kind === 'meal' ? { kind: 'meal', mealId: id }
-      : kind === 'leftovers' ? { kind: 'leftovers', leftoverLotId: id } : undefined
-}
-
-const valueOf = (replacement?: Replacement) => !replacement ? '' : replacement.kind === 'meal' ? `meal:${replacement.mealId}` : replacement.kind === 'leftovers' ? `leftovers:${replacement.leftoverLotId}` : 'takeout'
-
 function describe(options: ReplacementOptions, picked: string) {
   const lot = options.leftovers.find((item) => `leftovers:${item.leftoverLotId}` === picked)
   return picked === 'takeout' ? 'takeout' : lot ? `${lot.name} leftovers from ${fullDate(lot.cookedDate)}` : options.meals.find((item) => `meal:${item.mealId}` === picked)?.name
-}
-
-function DinnerSelect({ label, options, value, onChange }: { label: string; options: ReplacementOptions; value: string; onChange: (picked: string) => void }) {
-  return <p><label>{label} <select value={value} onChange={(event) => onChange(event.target.value)}>
-    <option value="" disabled>Choose a dinner</option>
-    {options.meals.map((item) => <option key={item.mealId} value={`meal:${item.mealId}`}>{item.name}{item.unfamiliar && ' (new to your household)'}{item.plannedDates.length > 0 && ` (also ${item.plannedDates.map(weekday).join(', ')})`}</option>)}
-    {options.leftovers.map((item) => <option key={item.leftoverLotId} value={`leftovers:${item.leftoverLotId}`}>Confirmed leftovers: {item.name} from {fullDate(item.cookedDate)}</option>)}
-    <option value="takeout">Takeout</option>
-  </select></label></p>
-}
-
-function TakeoutReason({ label, value, onChange }: { label: string; value: TakeoutContext | ''; onChange: (context: TakeoutContext | '') => void }) {
-  return <p><label>{label} <select value={value} onChange={(event) => onChange(event.target.value as TakeoutContext | '')}>
-    <option value="">Not sure</option>
-    <option value="unforeseeable-disruption">Something unexpected came up</option>
-    <option value="predictable-planning-or-acceptance-failure">The plan didn’t fit the time, effort, or people</option>
-  </select></label></p>
 }
 
 export function FailedLeftoverRepair({ state, failure, today, focusHeading, readyRef, onConfirm, onCorrect, onClose }: {

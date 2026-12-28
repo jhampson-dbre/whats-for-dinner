@@ -247,10 +247,14 @@ export function wastesFreshFood(before: AppStateV4, after: AppStateV4, reported:
     }
     return { counts, dinners }
   }
-  const mealOf = (state: AppStateV4, planId: string, slotId: string) => state.plans.find((plan) => plan.id === planId)?.slots.find((slot) => slot.id === slotId)?.mealId
+  // Cooking a meal that was planned as leftovers is a different dinner.
+  const dinnerOf = (state: AppStateV4, planId: string, slotId: string) => {
+    const slot = state.plans.find((plan) => plan.id === planId)?.slots.find((item) => item.id === slotId)
+    return `${slot?.leftoverFromSlotId || slot?.leftoverLotIds?.length ? 'leftovers' : 'cooked'}:${slot?.mealId}`
+  }
   const { counts: prior, dinners } = uses(before)
   // Only a dinner this change moved can take over food. One that stays put and was not using it leaves it to waste.
-  const { counts: next } = uses(after, (planId, slotId, item) => dinners.has(`${planId}:${slotId}:${item.id}`) || mealOf(before, planId, slotId) !== mealOf(after, planId, slotId))
+  const { counts: next } = uses(after, (planId, slotId, item) => dinners.has(`${planId}:${slotId}:${item.id}`) || dinnerOf(before, planId, slotId) !== dinnerOf(after, planId, slotId))
   if ([...prior].some(([food, count]) => (next.get(food) ?? 0) < count)) return true
   return reported.some(({ itemId, sourceSlotId, sourceLine }) => {
     const plan = before.plans.find((candidate) => itemId && candidate.shopping?.items.some((item) => item.id === itemId))

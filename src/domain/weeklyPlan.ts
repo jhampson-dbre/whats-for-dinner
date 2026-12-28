@@ -66,7 +66,8 @@ function selectedRecipeEffort(state: PlannerState, meal: Meal, recipe: Recipe | 
 export type InitialRequest = { kind: 'initial'; startDate: string; optionalAction?: OptionalAction; takeoutDates?: string[] }
 export type ReplanState = PlannerState & { plans: Array<{ id: string; slots: Array<{ id: string; date: string; mealId?: string; recipeId?: string; cookingStartedAt?: string; dinnerReadyAt?: string; leftoverFromSlotId?: string; leftoverLotIds?: string[] }>; shopping?: { items: Array<{ id?: string; perishable: boolean; availability: string; mealIds: string[]; sourceLines: string[]; sourceSlotIds?: string[] }> } }>; leftoverLots: Array<{ id: string; active?: boolean; sourceMealId?: string; sourcePlanId?: string; sourceSlotId?: string }> }
 export type RepairAction = { kind: 'replan' } | { kind: 'simpler'; recipeId: string; adaptationId: string } | { kind: 'swap'; otherDate: string } | { kind: 'leftovers'; leftoverLotId: string } | { kind: 'recovery'; mealId: string } | { kind: 'takeout'; takeoutContext: 'planned' | 'unforeseeable-disruption' | 'predictable-planning-or-acceptance-failure' }
-export type RepairRequest = { kind: 'repair'; planId: string; targetDate: string; action: RepairAction }
+/** `clearDependents` leaves the dinners that relied on this one's leftovers empty, for the household to choose, instead of filling them. */
+export type RepairRequest = { kind: 'repair'; planId: string; targetDate: string; action: RepairAction; clearDependents?: boolean }
 export type RepairCorePreview = { kind: 'repair'; plan: ReplanState['plans'][number]; plans: ReplanState['plans']; leftoverLots: ReplanState['leftoverLots']; changedSlotIds: string[]; revisionDrafts: Array<{ planId: string; slotId: string; kind: RepairAction['kind'] }>; releasedLotIds: string[]; consumedLotIds: string[]; perishableRisks: Array<{ itemId?: string; sourceSlotId?: string; sourceLine: string }> }
 type RepairFailure = Extract<WeeklyPlan, { kind: 'guidance' | 'no-eligible' }> | { kind: 'invalid-target'; nextStep: string }
 
@@ -227,6 +228,7 @@ export function replanRemainingWeek(state: PlannerState | ReplanState, request: 
   }
   const dependents = plan.slots.filter((slot) => !slot.dinnerReadyAt && (slot.leftoverFromSlotId === target.id || slot.leftoverLotIds?.some((lotId) => sourceLotIds.has(lotId))))
   const closure = request.action.kind === 'replan' ? [target, ...dependents] : dependents
+  const emptied = { mealId: undefined, recipeId: undefined, leftoverFromSlotId: undefined, leftoverLotIds: undefined }
   const candidateFor = (candidatePlan: typeof plan, slot: typeof target) => {
     const fits = (meal: Meal) => {
     if (!meal.active || !mealEligibility({ hardRestrictions: state.household.hardRestrictions, diners: state.household.diners, safetyReview: meal.safetyReview }).eligible) return false
@@ -238,6 +240,7 @@ export function replanRemainingWeek(state: PlannerState | ReplanState, request: 
     return state.meals.find((meal) => fits(meal) && !(request.action.kind === 'replan' && slot.id === target.id && leftoverSlot(slot) && meal.id === slot.mealId)) ?? state.meals.find(fits)
   }
   for (const slot of closure) {
+    if (request.clearDependents && slot.id !== target.id) { Object.assign(slots.find((item) => item.id === slot.id)!, emptied); changed.add(slot.id); continue }
     const candidate = candidateFor(plan, slot)
     if (!candidate) return { kind: 'no-eligible', excluded: [], nextStep: 'No eligible replacement fits this repair.', blockedDates: [] }
     const recipe = recipeFor(candidate, state.recipes)
@@ -252,6 +255,7 @@ export function replanRemainingWeek(state: PlannerState | ReplanState, request: 
     if (!dependentSlots.length) continue
     const nextSlots = candidatePlan.slots.map((slot) => ({ ...slot }))
     for (const slot of dependentSlots) {
+      if (request.clearDependents) { Object.assign(nextSlots.find((item) => item.id === slot.id)!, emptied); continue }
       const candidate = candidateFor(candidatePlan, slot)
       if (!candidate) return { kind: 'no-eligible', excluded: [], nextStep: 'No eligible replacement fits this repair.', blockedDates: [] }
       const recipe = recipeFor(candidate, state.recipes)

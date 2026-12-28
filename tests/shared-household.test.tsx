@@ -118,6 +118,27 @@ describe('shared household across the app, API, and database', () => {
     plans: [{ id: 'plan', confirmed: true, slots: [{ id: 'one', date: '2026-08-17', mealId: 'chili', recipeId: 'chili-recipe' }, { id: 'two', date: '2026-08-18', mealId: 'chili', leftoverFromSlotId: 'one' }, { id: 'three', date: '2026-08-19', mealId: 'soup', recipeId: 'soup-recipe' }, { id: 'four', date: '2026-08-20', mealId: 'pasta', recipeId: 'pasta-recipe' }] }],
   })
 
+  it('saves the dinner chosen for a night that lost its leftovers, for both members', async () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-08-17T15:00:00.000Z') })
+    try {
+      const member = await join()
+      expect(await edit(member, week)).toBe('saved')
+      render(<App household={as('creator')} />)
+      await saved()
+      changeDinner('one')
+      pickDinner('Takeout')
+      fireEvent.change(screen.getByLabelText('New dinner for Tuesday, August 18'), { target: { value: 'meal:pasta' } })
+      saveDinner()
+      await screen.findByText('Dinner changed.', undefined, slow)
+      await saved()
+      await member.refresh()
+      const [plan] = member.getSnapshot().state!.plans
+      expect(plan.slots.map((slot) => slot.mealId)).toEqual([undefined, 'pasta', 'soup', 'pasta'])
+      expect(plan.slots[1].leftoverFromSlotId).toBeUndefined()
+      expect(plan.repairRevisions).toEqual([expect.objectContaining({ slotId: 'one', kind: 'takeout' }), expect.objectContaining({ slotId: 'two', kind: 'recovery' })])
+    } finally { vi.useRealTimers() }
+  }, 90_000)
+
   it('stops planned leftovers and replaces every dinner that relied on them, which all stay cookable', async () => {
     const member = await join()
     const ready = (day: number) => ({ cookingStartedAt: `2026-08-${day}T17:00:00.000Z`, dinnerReadyAt: `2026-08-${day}T18:00:00.000Z`, feedbackDismissed: true })

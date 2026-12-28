@@ -366,6 +366,7 @@ describe('household onboarding and meal library', () => {
 
 describe('weekly planning', () => {
   afterEach(() => {
+    vi.useRealTimers()
     localStorage.clear()
     vi.restoreAllMocks()
   })
@@ -919,6 +920,7 @@ describe('weekly planning', () => {
   })
 
   it('records dependent leftover recovery separately from a source takeout repair', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-08-17T17:00:00.000Z') })
     const state = createEmptyAppState()
     state.meals.push({ id: 'source', name: 'Source', active: true, safetyReview: 'approved' }, { id: 'replacement', name: 'Replacement', active: true, safetyReview: 'approved' })
     state.plans.push({ id: 'plan', confirmed: true, slots: [{ id: 'source', date: '2026-08-17', mealId: 'source', cookingStartedAt: '2026-08-17T17:00:00.000Z' }, { id: 'dependent', date: '2026-08-18', mealId: 'source', leftoverFromSlotId: 'source' }] } as never)
@@ -959,7 +961,7 @@ describe('weekly planning', () => {
 })
 
 describe('shopping and repair', () => {
-  afterEach(() => { localStorage.clear(); vi.restoreAllMocks() })
+  afterEach(() => { localStorage.clear(); vi.restoreAllMocks(); vi.useRealTimers() })
 
   it('shows incomplete groceries, records an unavailable item, and applies a selected repair only after confirmation', () => {
     const state = createEmptyAppState()
@@ -1184,6 +1186,79 @@ describe('shopping and repair', () => {
     render(<App />)
     openPlanRepair()
     expect(dinnerChoice(/^Swap/)).toBeNull()
+  })
+
+  const relyOnMonday = (change: (state: ReturnType<typeof createEmptyAppState>) => void = () => {}) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-08-17T15:00:00.000Z') })
+    const state = createEmptyAppState()
+    for (const [id, name] of [['tacos', 'Tacos'], ['soup', 'Soup'], ['pasta', 'Pasta'], ['chili', 'Chili']]) {
+      state.meals.push({ id, name, active: true, recipeIds: [`${id}-recipe`], ...(id === 'chili' && { plannedLeftoverDinner: true }) })
+      state.recipes.push({ id: `${id}-recipe`, title: name, mealId: id, prepMinutes: 20, ingredients: [`1 cup ${id} base`] })
+    }
+    state.plans.push({ id: 'plan', confirmed: true, slots: [{ id: 'mon', date: '2026-08-17', mealId: 'chili', recipeId: 'chili-recipe' }, { id: 'tue', date: '2026-08-18', mealId: 'chili', leftoverFromSlotId: 'mon' }, { id: 'wed', date: '2026-08-19', mealId: 'soup', recipeId: 'soup-recipe' }] })
+    change(state)
+    localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
+    render(<App />)
+    changeDinner('mon')
+  }
+  const tuesday = () => screen.getByLabelText<HTMLSelectElement>('New dinner for Tuesday, August 18')
+
+  it('lets the household choose what replaces lost leftovers before anything is saved', () => {
+    relyOnMonday()
+    expect(screen.queryByLabelText('New dinner for Tuesday, August 18')).not.toBeInTheDocument()
+    pickDinner('Tacos')
+    expect(screen.getByRole('group', { name: 'A night that relied on this dinner’s leftovers' })).toContainElement(tuesday())
+    expect([...tuesday().options].map((option) => option.text)).toEqual(['Choose a dinner', 'Cook Chili', 'Pasta', 'Tacos (also Monday)', 'Soup (also Wednesday)', 'Takeout'])
+    expect(screen.getByText('Tuesday, August 18: Chili leftovers → Cook Chili')).toBeInTheDocument()
+
+    fireEvent.change(tuesday(), { target: { value: 'meal:pasta' } })
+    expect(screen.getByText('Tuesday, August 18: Chili leftovers → Pasta')).toBeInTheDocument()
+    expect(screen.getByText('Add 1 cup pasta base')).toBeInTheDocument()
+    // The pick stays when Monday's dinner is chosen again.
+    pickDinner('Takeout')
+    expect(tuesday()).toHaveValue('meal:pasta')
+    const reason = screen.getByLabelText<HTMLSelectElement>('What led to takeout? (optional)')
+    expect([...reason.options].map((option) => option.text)).toEqual(['Not sure', 'We planned it', 'Something unexpected came up', 'The plan didn’t fit the time, effort, or people'])
+    fireEvent.change(reason, { target: { value: 'planned' } })
+    expect(tuesday()).toHaveValue('meal:pasta')
+    expect(screen.queryByText('Add 1 cup tacos base')).not.toBeInTheDocument()
+    saveDinner()
+
+    const [plan] = JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').plans
+    expect(plan.slots.map((slot: { mealId?: string }) => slot.mealId)).toEqual([undefined, 'pasta', 'soup'])
+    expect(plan.slots[1]).not.toHaveProperty('leftoverFromSlotId')
+    expect(plan.repairRevisions).toEqual([expect.objectContaining({ slotId: 'mon', kind: 'takeout', takeoutContext: 'planned' }), expect.objectContaining({ slotId: 'tue', kind: 'recovery', reason: 'replan' })])
+    expect(screen.getByRole('status')).toHaveTextContent('Dinner changed.')
+  })
+
+  it('waits for an answer when nothing suitable can be chosen for the household', () => {
+    relyOnMonday((state) => { state.household.scheduleExceptions.push({ id: 'tuesday', date: '2026-08-18', handsOff: true }) })
+    pickDinner('Tacos')
+    expect(tuesday()).toHaveValue('')
+    expect(screen.getByText(/^None of your meals fit Tuesday\. Choose takeout/)).toBeInTheDocument()
+    expect(screen.getByText('Choose a dinner for Tuesday to see what will change.')).toBeInTheDocument()
+    expect(screen.queryByText('What will change')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save this change' })).toBeDisabled()
+    fireEvent.change(tuesday(), { target: { value: 'takeout' } })
+    expect(screen.queryByLabelText(/^What led to takeout/)).not.toBeInTheDocument()
+    saveDinner()
+    const [plan] = JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').plans
+    expect(plan.slots[1]).not.toHaveProperty('mealId')
+    expect(plan.repairRevisions[1]).toMatchObject({ slotId: 'tue', kind: 'takeout', takeoutContext: 'planned' })
+  })
+
+  it('asks again about bought fresh food when the other night’s dinner is changed', () => {
+    relyOnMonday((state) => { state.plans[0].shopping = { confirmedAt: '2026-08-16T12:00:00.000Z', partial: false, skippedIncompleteMealIds: [], items: [{ id: 'mon:0', label: '1 cup chili base', sourceLines: ['1 cup chili base'], sourceSlotIds: ['mon'], mealIds: ['chili'], perishable: true, availability: 'available' }] } })
+    pickDinner('Tacos')
+    // Chili moves to Tuesday, so what was bought for it is still used.
+    const fresh = () => screen.queryByLabelText(/fresh food you already bought may not be used/)
+    expect(fresh()).not.toBeInTheDocument()
+    fireEvent.change(tuesday(), { target: { value: 'meal:pasta' } })
+    fireEvent.click(fresh()!)
+    expect(screen.getByRole('button', { name: 'Save this change' })).toBeEnabled()
+    fireEvent.change(tuesday(), { target: { value: 'takeout' } })
+    expect(fresh()).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Save this change' })).toBeDisabled()
   })
 
   const savedState = () => JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')
@@ -2191,6 +2266,7 @@ describe('cooking outcomes', () => {
   })
 
   it('atomically replans an unfinished actual-leftover consumer in another plan', () => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-08-19T20:00:00.000Z') })
     const state = createEmptyAppState()
     state.meals.push({ id: 'chili', name: 'Chili', active: false }, { id: 'soup', name: 'Soup', active: true, recipeIds: ['soup-recipe'] })
     state.recipes.push({ id: 'soup-recipe', title: 'Soup', mealId: 'soup', ingredients: ['1 cup tomatoes'] })

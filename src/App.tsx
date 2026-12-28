@@ -13,7 +13,7 @@ import { buildWeeklyPlan } from './domain/weeklyPlan'
 import { currentWeek } from './domain/currentWeek'
 import { currentReviewSlots, dinnerIssues, leftoverConsumer } from './domain/dinnerIssues'
 import { confirmTrip, setAvailability, setPerishable } from './domain/shoppingList'
-import { repairWastesFood } from './domain/dinnerChange'
+import { repairWastesFood, reviewDinner, type DinnerReview } from './domain/dinnerChange'
 import { adaptSharedMeal, previewRepair, type RepairChoice, type RepairPreview } from './domain/repair'
 import { confirmFailedLeftover, unresolvedFailedLeftovers } from './domain/failedLeftovers'
 import { DinnerRepair } from './DinnerRepair'
@@ -176,7 +176,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   }, [entry, destination])
   const [perishableAcknowledged, setPerishableAcknowledged] = useState(false)
   const [repairOpen, setRepairOpen] = useState(false)
-  const [repairPreview, setRepairPreview] = useState<RepairPreview>()
+  const [repairReview, setRepairReview] = useState<DinnerReview>()
   const [feedbackTarget, setFeedbackTarget] = useState<{ planId: string; slotId: string }>()
   const [feedbackCorrectionId, setFeedbackCorrectionId] = useState<string>()
   // `opened` remounts the review so its choices never outlive the household they were made against.
@@ -193,7 +193,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   const failedLeftovers = unresolvedFailedLeftovers(state)
   const openFailure = failedRepair && failedLeftovers.find((item) => item.planId === failedRepair.planId && item.dependentSlotId === failedRepair.dependentSlotId)
   const openFailedRepair = (planId: string, dependentSlotId: string) => {
-    setRepairOpen(false); setRepairPreview(undefined); setWeekId(planId)
+    setRepairOpen(false); setRepairReview(undefined); setWeekId(planId)
     setFailedRepair((current) => ({ planId, dependentSlotId, opened: (current?.opened ?? 0) + 1, focus: true })); requestFocus('failed-leftovers-heading')
   }
 
@@ -211,7 +211,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
       const feedbackBasis = (from: AppStateV4) => JSON.stringify(from.outcomes.filter((outcome) => outcome.planSlotId === feedbackTarget?.slotId))
       const failed = unresolvedFailedLeftovers(state)[0]
       setWeeklyPreview(undefined)
-      setRepairPreview(undefined)
+      setRepairReview(undefined)
       setPerishableAcknowledged(false)
       if (feedbackTarget && (!unchanged(feedbackTarget.planId, feedbackTarget.slotId) || feedbackBasis(shown.state) !== feedbackBasis(state))) { setFeedbackTarget(undefined); setFeedbackCorrectionId(undefined) }
       // As after a reload: whatever still needs review is worked out from the new version.
@@ -244,7 +244,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
       setSaveStatus(saved ? 'saved' : 'unsaved')
     }
     setWeeklyPreview(undefined)
-    setRepairPreview(undefined)
+    setRepairReview(undefined)
     setFailedRepair((current) => current && { ...current, opened: current.opened + 1, focus: false })
     const priorCurrent = currentReviewSlots(state)
     const nextCurrent = currentReviewSlots(next)
@@ -353,24 +353,24 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   const pickRepair = (choice: RepairChoice) => {
     if (!repairPlan) return
     setPerishableAcknowledged(false); setMessage('')
-    try { setRepairPreview(previewRepair(state, repairPlan, choice)) }
-    catch (error) { setRepairPreview(undefined); setMessage(error instanceof Error ? error.message : 'That change is no longer possible.') }
+    try { setRepairReview(reviewDinner(state, repairPlan, choice, today)) }
+    catch (error) { setRepairReview(undefined); setMessage(error instanceof Error ? error.message : 'That change is no longer possible.') }
   }
   // In shared mode the dinner's link is what marks leftovers as used, so using or releasing them leaves the lot itself alone.
   const confirmRepair = () => {
-    if (!repairPreview) return
+    if (!repairReview?.preview) return
     if (!repairPlan || !repairTarget) return
     let verified: RepairPreview
-    try { verified = previewRepair(state, repairPlan, repairPreview.choice) }
-    catch { setRepairPreview(undefined); setMessage('The plan changed, so this dinner has to be chosen again.'); return }
+    try { verified = previewRepair(state, repairPlan, repairReview.preview.choice) }
+    catch { setRepairReview(undefined); setMessage('The plan changed, so this dinner has to be chosen again.'); return }
     const perishableRisk = repairWastesFood(state, verified)
     if (perishableRisk && !perishableAcknowledged) { setMessage('Tick that some fresh food may not be used, then save again.'); return }
     const priorOutcome = correctedOutcomes(state.outcomes).find((outcome) => outcome.planId === repairPlan.id && outcome.planSlotId === repairTarget.id)
     const retroactiveTakeoutOutcome = verified.choice.kind === 'takeout' && repairTarget.dinnerReadyAt && priorOutcome ? { id: crypto.randomUUID(), planId: repairPlan.id, planSlotId: repairTarget.id, correctionOfOutcomeId: priorOutcome.id, recordedAt: new Date().toISOString(), dinnerReadyAt: repairTarget.dinnerReadyAt, acceptance: priorOutcome.acceptance, personFeedback: priorOutcome.personFeedback, recoveryClassification: classifyRecovery({ acceptance: priorOutcome.acceptance, repairKind: 'takeout', takeoutContext: verified.choice.takeoutContext }) } : undefined
-    const next: AppStateV4 = { ...state, plans: state.plans.map((plan) => { const repaired = verified.plans.find((item) => item.id === plan.id); const drafts = verified.revisionDrafts.filter((draft) => draft.planId === plan.id); return !repaired ? plan : { ...repaired, repairRevisions: [...(plan.repairRevisions ?? []), ...drafts.map((draft) => ({ id: crypto.randomUUID(), createdAt: new Date().toISOString(), slotId: draft.slotId, kind: draft.kind, ...(perishableRisk && { perishableDisposition: 'acknowledged-preservation-risk' as const }), ...(verified.choice.leftoverLotId && { leftoverLotId: verified.choice.leftoverLotId }), ...(verified.choice.adaptationId && { adaptationId: verified.choice.adaptationId }), ...(draft.kind === 'recovery' && verified.choice.kind !== 'recovery' && { reason: 'replan' }), ...(verified.choice.reason && { reason: verified.choice.reason }), ...(draft.kind === 'takeout' && verified.choice.takeoutContext && { takeoutContext: verified.choice.takeoutContext }) }))] } }), outcomes: retroactiveTakeoutOutcome ? [...state.outcomes, retroactiveTakeoutOutcome] : state.outcomes, leftoverLots: shared ? state.leftoverLots.map((lot) => verified.leftoverLots.find((item) => item.id === lot.id)?.active === false && !verified.consumedLotIds.includes(lot.id) ? { ...lot, active: false } : lot) : verified.leftoverLots }
+    const next: AppStateV4 = { ...state, plans: state.plans.map((plan) => { const repaired = verified.plans.find((item) => item.id === plan.id); const drafts = verified.revisionDrafts.filter((draft) => draft.planId === plan.id); return !repaired ? plan : { ...repaired, repairRevisions: [...(plan.repairRevisions ?? []), ...drafts.map(({ slotId, kind, leftoverLotId, adaptationId, reason, takeoutContext }) => ({ id: crypto.randomUUID(), createdAt: new Date().toISOString(), slotId, kind, leftoverLotId, adaptationId, reason, takeoutContext, ...(perishableRisk && { perishableDisposition: 'acknowledged-preservation-risk' as const }) }))] } }), outcomes: retroactiveTakeoutOutcome ? [...state.outcomes, retroactiveTakeoutOutcome] : state.outcomes, leftoverLots: shared ? state.leftoverLots.map((lot) => verified.leftoverLots.find((item) => item.id === lot.id)?.active === false && !verified.consumedLotIds.includes(lot.id) ? { ...lot, active: false } : lot) : verified.leftoverLots }
     if (!valid(next)) { setMessage('Changes are invalid and were not applied.'); return }
     if (!commit(next, false).applied) return
-    setRepairPreview(undefined); setRepairPlanId(''); setRepairSlotId(undefined); setRepairOpen(false); requestFocus(`change-${repairTarget.id}`); setReviewNeeded((notices) => { const next = new Set(notices); verified.revisionDrafts.forEach((draft) => next.delete(`${draft.planId}:${draft.slotId}`)); return next }); setMessage('Dinner changed.')
+    setRepairReview(undefined); setRepairPlanId(''); setRepairSlotId(undefined); setRepairOpen(false); requestFocus(`change-${repairTarget.id}`); setReviewNeeded((notices) => { const next = new Set(notices); verified.revisionDrafts.forEach((draft) => next.delete(`${draft.planId}:${draft.slotId}`)); return next }); setMessage('Dinner changed.')
   }
   const confirmFailedRepair = () => {
     if (!openFailure) return
@@ -619,10 +619,10 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     setFailedRepair(undefined); setWeekId(planId); setRepairPlanId(planId); setRepairSlotId(slotId); setPerishableAcknowledged(false); setRepairOpen(true); requestFocus('repair-heading')
     // The only correction to a recorded dinner is that it was takeout, so show what that does straight away.
     const recorded = state.plans.find((plan) => plan.id === planId)
-    if (recorded?.slots.find((slot) => slot.id === slotId)?.dinnerReadyAt) try { setRepairPreview(previewRepair(state, recorded, { slotId, kind: 'takeout' })) } catch (error) { setRepairPreview(undefined); setMessage((error as Error).message) }
-    else setRepairPreview(undefined)
+    if (recorded?.slots.find((slot) => slot.id === slotId)?.dinnerReadyAt) try { setRepairReview(reviewDinner(state, recorded, { slotId, kind: 'takeout' }, today)) } catch (error) { setRepairReview(undefined); setMessage((error as Error).message) }
+    else setRepairReview(undefined)
   }
-  const closeRepair = () => { setRepairOpen(false); setRepairPreview(undefined); requestFocus(`change-${repairSlotId}`) }
+  const closeRepair = () => { setRepairOpen(false); setRepairReview(undefined); requestFocus(`change-${repairSlotId}`) }
   const closeFailedRepair = () => { setFailedRepair(undefined); requestFocus(`change-${failedRepair?.dependentSlotId}`); setMessage('Nothing changed. The dinner still needs a replacement.') }
   const keepDinner = (planId: string, slotId: string) => { setReviewNeeded((notices) => new Set([...notices].filter((notice) => notice !== `${planId}:${slotId}`))); requestFocus(`change-${slotId}`) }
   const setCapacity = (date: string, capacity: Capacity) => {
@@ -650,7 +650,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   useEffect(() => { latestConfirmations.current = confirmations })
   /** Confirms only against the household's current version. The check can take a moment, so read the controls after it. */
   /** What each confirmation is about. A review that is opened or reset always makes a new object. */
-  const reviewed = { week: weeklyPreview, repair: repairPreview, leftovers: failedRepair, shopping: week?.id }
+  const reviewed = { week: weeklyPreview, repair: repairReview, leftovers: failedRepair, shopping: week?.id }
   const latestReviewed = useRef<typeof reviewed>(reviewed)
   useEffect(() => { latestReviewed.current = reviewed })
   const confirmCurrent = (action: keyof typeof confirmations) => {
@@ -669,7 +669,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
 
   /** The unsaved change went onto the household's version, so previews built before it are out of date. */
   const reapplied = () => {
-    setWeeklyPreview(undefined); setRepairPreview(undefined)
+    setWeeklyPreview(undefined); setRepairReview(undefined)
     setFailedRepair((current) => current && { ...current, opened: current.opened + 1, focus: false })
     setMessage('Your change is saved with the household’s version.')
   }
@@ -682,7 +682,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
         {!leftoverConsumer(feedbackSlot) && feedbackSlot.mealId && <label>Leftover coverage<select aria-label="Leftover coverage" value={leftoverCoverage} onChange={(event) => setLeftoverCoverage(event.target.value as typeof leftoverCoverage)}><option value="">Not reported</option><option value="none">None</option><option value="some">Some, not a dinner</option><option value="one">One dinner</option><option value="more-than-one">More than one dinner</option></select></label>}
         <p className="actions"><button className="primary" onClick={submitFeedback}>Save feedback</button><button onClick={() => { setFeedbackTarget(undefined); setFeedbackCorrectionId(undefined); update((current) => ({ ...current, plans: current.plans.map((plan) => plan.id !== feedbackPlan.id ? plan : { ...plan, slots: plan.slots.map((slot) => slot.id === feedbackSlot.id ? { ...slot, feedbackDismissed: true } : slot) }) })) }}>Not now</button></p>
       </section>
-  const repairPanel = repairOpen && repairPlan && repairTarget && <DinnerRepair state={state} plan={repairPlan} slot={repairTarget} today={today} preview={repairPreview} acknowledged={perishableAcknowledged}
+  const repairPanel = repairOpen && repairPlan && repairTarget && <DinnerRepair state={state} plan={repairPlan} slot={repairTarget} today={today} review={repairReview} acknowledged={perishableAcknowledged}
     onPick={pickRepair} onAcknowledge={setPerishableAcknowledged} onConfirm={() => confirmCurrent('repair')} onClose={closeRepair} />
   const failedRepairPanel = openFailure && failedRepair && <FailedLeftoverRepair key={`${openFailure.dependentSlotId}-${failedRepair.opened}`} state={state} failure={openFailure} today={today} focusHeading={failedRepair.focus} readyRef={failedRepairChoice} onConfirm={() => confirmCurrent('leftovers')} onClose={closeFailedRepair}
     onCorrect={() => { setFailedRepair(undefined); setDestination('Today', { opened: { planId: openFailure.planId, slotId: openFailure.sourceSlotId } }); openFeedback(openFailure.planId, openFailure.sourceSlotId, openFailure.outcomeId) }} />
@@ -728,7 +728,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
         setup={planning && <WeekSetup state={state} startDate={planStartDate} preview={weeklyPreview} takeoutDates={plannedTakeoutDates} optionalAction={optionalAction} full={full(state.plans.length, 100)}
           onStartDate={(date) => { setPlanStartDate(date); setWeeklyPreview(undefined) }} onPreview={previewWeeklyPlan} onTakeout={togglePlannedTakeout} onCapacity={setCapacity} onOptional={chooseOptionalMeal} onConfirm={() => confirmCurrent('week')}
           onCancel={weeks.length ? () => { setPlanningWeek(false); setWeeklyPreview(undefined); requestFocus('plan-another') } : undefined} />}
-        onChoose={(planId) => { setWeekId(planId); setRepairOpen(false); setRepairPreview(undefined); setFailedRepair(undefined) }} onPlanAnother={planAnotherWeek} onShop={() => navigate('Shop')}
+        onChoose={(planId) => { setWeekId(planId); setRepairOpen(false); setRepairReview(undefined); setFailedRepair(undefined) }} onPlanAnother={planAnotherWeek} onShop={() => navigate('Shop')}
         onReplace={({ plan, slot }) => openRepair(plan.id, slot.id)} actions={{ onOpen: (slotId) => openDinner(week!.id, slotId), onChange: (slotId) => openRepair(week!.id, slotId), onStopChanging: () => editing?.close(), onKeep: (slotId) => keepDinner(week!.id, slotId), onReviewMeal: openMeal, onCapacity: setCapacity }} />}
       {destination === 'Shop' && <ShopView state={state} plans={weeks} plan={week} onChoose={setWeekId} onPlan={() => navigate('Plan')}
         actions={{
