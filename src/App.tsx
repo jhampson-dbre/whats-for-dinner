@@ -256,7 +256,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
       saved = saveAppState(localStorage, next).saved
       setSaveStatus(saved ? 'saved' : 'unsaved')
     }
-    setPlanReset(false)
+    if (destination === 'Plan') setPlanReset(false)
     setWeeklyPreview(undefined)
     setRepairPreview(undefined)
     setFailedRepair((current) => current && { ...current, opened: current.opened + 1, focus: false })
@@ -296,6 +296,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   }
   const previewWeeklyPlan = () => {
     if (!planStartDate) { setWeeklyPreview(undefined); setMessage('Choose a week-start date first.'); return }
+    setPlanReset(false)
     setOptionalAction('fallback')
     setPlannedTakeoutDates([])
     setWeeklyPreview(buildWeeklyPlan(withoutUnresolvedLeftoverReservations(state), planStartDate))
@@ -366,7 +367,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   const repairTarget = repairPlan?.slots.find((slot) => slot.id === repairSlotId)
   const pickRepair = (choice: RepairChoice) => {
     if (!repairPlan) return
-    setPerishableAcknowledged(false); setMessage('')
+    setPerishableAcknowledged(false); setMessage(''); setPlanReset(false)
     try { setRepairPreview(previewRepair(state, repairPlan, choice)) }
     catch (error) { setRepairPreview(undefined); setMessage(error instanceof Error ? error.message : 'That change is no longer possible.') }
   }
