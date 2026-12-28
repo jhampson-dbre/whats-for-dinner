@@ -70,6 +70,12 @@ export type RepairRequest = { kind: 'repair'; planId: string; targetDate: string
 export type RepairCorePreview = { kind: 'repair'; plan: ReplanState['plans'][number]; plans: ReplanState['plans']; leftoverLots: ReplanState['leftoverLots']; changedSlotIds: string[]; revisionDrafts: Array<{ planId: string; slotId: string; kind: RepairAction['kind'] }>; releasedLotIds: string[]; consumedLotIds: string[]; perishableRisks: Array<{ itemId?: string; sourceSlotId?: string; sourceLine: string }> }
 type RepairFailure = Extract<WeeklyPlan, { kind: 'guidance' | 'no-eligible' }> | { kind: 'invalid-target'; nextStep: string }
 
+/** Active meals the household already eats. A meal marked as new counts once someone has eaten it. */
+export function knownMeals<M extends { id: string; active: boolean; provisional?: boolean }>(state: { meals: M[]; outcomes: PlannerState['outcomes'] }): M[] {
+  const outcomes = correctedOutcomes(state.outcomes)
+  return state.meals.filter((meal) => meal.active && !(meal.provisional && !outcomes.some((outcome) => outcome.mealId === meal.id && outcome.acceptance === 'accepted')))
+}
+
 function initialPlan(state: PlannerState, startDate: string, optionalAction: OptionalAction = 'fallback', takeoutDates: string[] = []): WeeklyPlan {
   const outcomes = correctedOutcomes(state.outcomes)
   const excluded: Excluded[] = state.meals.flatMap((meal) => {
@@ -78,8 +84,9 @@ function initialPlan(state: PlannerState, startDate: string, optionalAction: Opt
     return eligibility.eligible ? [] : [{ mealId: meal.id, reason: eligibility.reason }]
   })
   const eligible = state.meals.filter((meal) => !excluded.some((item) => item.mealId === meal.id))
-  const unfamiliar = eligible.filter((meal) => meal.provisional && !outcomes.some((outcome) => outcome.mealId === meal.id && outcome.acceptance === 'accepted'))
-  const familiar = eligible.filter((meal) => !unfamiliar.includes(meal))
+  const known = knownMeals(state)
+  const familiar = eligible.filter((meal) => known.includes(meal))
+  const unfamiliar = eligible.filter((meal) => !known.includes(meal))
   if (!familiar.length) return eligible.length ? { kind: 'guidance', excluded, nextStep: 'Add an active compatible familiar meal before planning unfamiliar meals.' } : { kind: 'no-eligible', excluded, nextStep: 'Activate or confirm a compatible meal, then try again.', blockedDates: [] }
   if (familiar.length === 1) return { kind: 'guidance', excluded, nextStep: 'Add another active compatible meal for a useful first plan.' }
 

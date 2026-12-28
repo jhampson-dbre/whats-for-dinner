@@ -16,6 +16,13 @@ export function dinnerName(state: AppStateV4, slot: { mealId?: string }): string
 }
 export const dinnerTitle = (state: AppStateV4, slot: Slot) => `${dinnerName(state, slot)}${leftoverConsumer(slot) ? ' leftovers' : ''}`
 
+const answers = { accepted: 'Ate it', rejected: 'Refused it', neutral: 'Not reported', absent: 'Absent', 'ate-separately': 'Ate separately', 'not-hungry': 'Not hungry' }
+const coverage = { none: 'none', some: 'some, not a dinner', one: 'one dinner', 'more-than-one': 'more than one dinner' }
+export function feedbackText(state: AppStateV4, outcome: AppStateV4['outcomes'][number]): string {
+  const people = outcome.personFeedback?.map((item) => `${state.household.diners.find((diner) => diner.id === item.dinerId)?.name ?? 'Someone'}: ${answers[item.neutralReason ?? item.acceptance]}`) ?? []
+  return [...people, ...(outcome.activeEffortMinutes === undefined ? [] : [`${outcome.activeEffortMinutes} min hands-on`]), ...(outcome.leftoverCoverage ? [`Leftovers: ${coverage[outcome.leftoverCoverage]}`] : [])].join(' · ') || 'Nothing reported'
+}
+
 export type Issue = DinnerIssue | 'failed-leftovers' | 'changed'
 
 export function issueText(state: AppStateV4, slot: Slot, issue: Issue): string {

@@ -14,7 +14,7 @@ import { confirmTrip, setAvailability, shoppingHistory, shoppingList } from '../
 import { addMeal as addMealTo } from '../src/domain/upkeep'
 import type { AppStateV4 } from '../src/state/schema'
 import { createSharedHousehold } from '../src/state/sharedHousehold'
-import { addDiner, addMeal, editRecipe, fillRecipe, changeDinner, go, openDinner } from '../src/test/screens'
+import { addDiner, addMeal, editRecipe, fillRecipe, changeDinner, dinnerChoice, go, openDinner, pickDinner, saveDinner } from '../src/test/screens'
 
 const householdId = '31a95af5-89dc-4858-9546-5c039852f63a'
 const users = { creator: '11111111-1111-4111-8111-111111111111', member: '22222222-2222-4222-8222-222222222222' }
@@ -174,11 +174,11 @@ describe('shared household across the app, API, and database', () => {
     await screen.findByText('Dinner feedback recorded.', undefined, slow)
 
     changeDinner('three')
-    fireEvent.click(screen.getByRole('button', { name: 'Use confirmed leftovers' }))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm repair' }))
-    await screen.findByText('Plan repair confirmed.', undefined, slow)
+    pickDinner(/^chili from /)
+    saveDinner()
+    await screen.findByText('Dinner changed.', undefined, slow)
     changeDinner('four')
-    expect(screen.queryByRole('button', { name: 'Use confirmed leftovers' })).not.toBeInTheDocument()
+    expect(dinnerChoice(/^chili from /)).toBeNull()
     await press('three', /^Dinner’s ready/)
 
     changeDinner('four')
@@ -189,19 +189,20 @@ describe('shared household across the app, API, and database', () => {
 
   it('releases confirmed leftovers when their dinner changes again', async () => {
     const member = await join()
-    await edit(member, week)
+    // Nothing else is planned from the same batch.
+    await edit(member, (state) => { const next = week(state); return { ...next, plans: next.plans.map((plan) => ({ ...plan, slots: plan.slots.map((slot) => slot.id === 'two' ? { id: 'two', date: slot.date, mealId: 'pasta', recipeId: 'pasta-recipe' } : slot) })) } })
     expect(await edit(member, (state) => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, slots: plan.slots.map((slot) => slot.id === 'one' ? { ...slot, cookingStartedAt: '2026-08-17T17:00:00.000Z', dinnerReadyAt: '2026-08-17T18:00:00.000Z', feedbackDismissed: true } : slot) })), leftoverLots: [{ id: 'lot', sourcePlanId: 'plan', sourceSlotId: 'one', sourceMealId: 'chili', dinnerCoverage: 'one', active: true }] }))).toBe('saved')
     render(<App household={as('creator')} />)
     await saved()
-    const repair = async (choice: string) => {
+    const repair = async (choice: string | RegExp) => {
       changeDinner('three')
-      fireEvent.click(screen.getByRole('button', { name: choice }))
-      fireEvent.click(screen.getByRole('button', { name: 'Confirm repair' }))
-      await screen.findByText('Plan repair confirmed.', undefined, slow)
+      pickDinner(choice)
+      saveDinner()
+      await screen.findByText('Dinner changed.', undefined, slow)
     }
-    await repair('Use confirmed leftovers')
-    await repair('Choose takeout')
-    await repair('Use confirmed leftovers')
+    await repair(/^chili from /)
+    await repair('Takeout')
+    await repair(/^chili from /)
     await member.refresh()
     expect(member.getSnapshot().state!.plans[0].slots[2].leftoverLotIds).toEqual(['lot'])
   }, 90_000)
@@ -260,11 +261,14 @@ describe('shared household across the app, API, and database', () => {
     await saved()
     await edit(member, (state) => ({ ...state, meals: state.meals.map((meal) => meal.id === 'soup' ? { ...meal, name: 'lentil soup' } : meal) }))
     addMeal('curry')
-    expect(await screen.findByRole('alert', undefined, slow)).toHaveTextContent('Meal: curry')
-    expect(screen.getByRole('alert')).toHaveTextContent('member@example.com changed your household first')
+    expect(await screen.findByRole('alert', undefined, slow)).toHaveTextContent('Member@example.com changed your household first')
+    expect(screen.getByRole('alert')).toHaveTextContent('New meal')
+    expect(screen.getByRole('alert')).toHaveTextContent('Your change, not savedcurry')
     expect(screen.getByRole('button', { name: 'lentil soup' })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Use the household’s version' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save my change too' }))
     await saved()
+    await member.refresh()
+    expect(member.getSnapshot().state!.meals.map((meal) => meal.name).sort()).toEqual(['chili', 'curry', 'lentil soup', 'pasta'])
 
     // A recipe form looks for changes first, so an unrelated one does not stop it and the same field does.
     fillRecipe('lentil soup', { 'Meal name': 'tomato soup' })

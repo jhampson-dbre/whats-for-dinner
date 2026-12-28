@@ -115,7 +115,7 @@ export function WeekSetup({ state, startDate, preview, takeoutDates, optionalAct
   </section>
 }
 
-export function PlanView({ state, plans, plan, failed, issuesFor, editing, setup, onChoose, onPlanAnother, onShop, onReplace, actions }: {
+export function PlanView({ state, plans, plan, failed, issuesFor, editing, start, setup, onChoose, onPlanAnother, onShop, onReplace, actions }: {
   state: AppStateV4
   plans: Plan[]
   plan?: Plan
@@ -123,6 +123,8 @@ export function PlanView({ state, plans, plan, failed, issuesFor, editing, setup
   failed: Dinner[]
   issuesFor: (plan: Plan, slot: Slot) => Issue[]
   editing?: Editing
+  /** The steps to a first week, shown until there is one. */
+  start: ReactNode
   /** The form for a new week, while it is open. */
   setup?: ReactNode
   onChoose: (planId: string) => void
@@ -131,7 +133,7 @@ export function PlanView({ state, plans, plan, failed, issuesFor, editing, setup
   onReplace: (dinner: Dinner) => void
   actions: RowActions
 }) {
-  if (!plans.length) return setup
+  if (!plans.length) return <>{start}{setup}</>
   const tools = <div className="plan-tools"><WeekChoice plans={plans} plan={plan} onChoose={onChoose} />{!setup && <button className="text-button" id="plan-another" onClick={onPlanAnother}>Plan another week</button>}</div>
   const alerts = <LeftoverAlerts failed={failed} onChange={onReplace} />
   if (!plan) return <>{setup}{tools}{alerts}<p className="empty-state">Several weeks are confirmed. Choose the one to look at.</p></>

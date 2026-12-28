@@ -105,3 +105,12 @@ export async function reviewImport(zip: Uint8Array, title: string) {
   fireEvent.change(screen.getByLabelText('Recipe Keeper ZIP'), { target: { files: [{ size: zip.length, arrayBuffer: () => Promise.resolve(zip.buffer) }] } })
   fireEvent.click(await screen.findByRole('button', { name: `Review ${title}` }))
 }
+
+export const dinnerChoice = (name: string | RegExp) => within(screen.getByRole('combobox', { name: /^New dinner for/ })).queryByRole<HTMLOptionElement>('option', { name })
+/** Chooses another dinner in the open panel, which then shows what will change. */
+export function pickDinner(name: string | RegExp) {
+  const option = dinnerChoice(name)
+  if (!option) throw new Error(`No dinner ${name} to choose`)
+  fireEvent.change(screen.getByRole('combobox', { name: /^New dinner for/ }), { target: { value: option.value } })
+}
+export const saveDinner = () => press('Save this change')
