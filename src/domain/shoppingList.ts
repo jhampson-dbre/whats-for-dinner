@@ -11,7 +11,7 @@ type Availability = Item['availability']
 export type RowStatus = 'open' | 'checked' | 'partly-checked' | 'unavailable' | 'rest-unavailable'
 /** What one dinner needs of one ingredient. */
 export type ShoppingLine = { slotId: string; mealId: string; label: string; checked: boolean; unavailable: boolean }
-export type ShoppingRow = { id: string; label: string; status: RowStatus; perishable: boolean; adjustByHand: boolean; lines: ShoppingLine[] }
+export type ShoppingRow = { id: string; label: string; status: RowStatus; perishable: boolean; adjustByHand: boolean; lines: ShoppingLine[]; /** Something with this ingredient is marked unavailable, even if this row is checked. */ marked: boolean }
 export type TripRecord = { id: string; confirmedAt: string; incompleteMeals: string[]; rows: Array<{ label: string; status: RowStatus; meals: string[] }> }
 type Need = { key: string; slotId: string; mealId: string; label: string; sourceLines: string[]; item?: Item; otherAmount?: Item }
 
@@ -84,7 +84,7 @@ function rowsWithNeeds(state: AppStateV4, plan: Plan) {
       return { slotId: need.slotId, mealId: need.mealId, label: need.label, checked, unavailable: !checked && unavailable.has(key) }
     })
     const row: ShoppingRow = {
-      id: grocery.id, label: grocery.label, status: statusOf(lines), lines, adjustByHand: grocery.manualQuantityAdjustment === true,
+      id: grocery.id, label: grocery.label, status: statusOf(lines), lines, marked: unavailable.has(key), adjustByHand: grocery.manualQuantityAdjustment === true,
       perishable: matching.some((need) => need.item?.availability === 'available' && need.item.perishable),
     }
     return { row, needs: matching }

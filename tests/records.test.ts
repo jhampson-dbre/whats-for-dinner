@@ -6,6 +6,7 @@ vi.mock('@supabase/supabase-js', () => ({ createClient }))
 import handler from '../api/records'
 
 const householdId = '31a95af5-89dc-4858-9546-5c039852f63a'
+const member: { current: { member_name: string | null } | null } = { current: null }
 const headers = { authorization: 'Bearer user-token', 'content-type': 'application/json' }
 
 describe('record API', () => {
@@ -13,7 +14,9 @@ describe('record API', () => {
     vi.stubEnv('SUPABASE_URL', 'https://project.supabase.co')
     vi.stubEnv('SUPABASE_SECRET_KEY', 'server-only-key')
     vi.clearAllMocks()
-    createClient.mockReturnValue({ auth: { getUser }, rpc })
+    member.current = { member_name: null }
+    const query = { select: () => query, eq: () => query, maybeSingle: async () => ({ data: member.current, error: null }) }
+    createClient.mockReturnValue({ auth: { getUser }, rpc, from: () => query })
     getUser.mockResolvedValue({ data: { user: { id: 'user-id', email: 'cook@example.com', email_confirmed_at: '2026-09-27T00:00:00Z' } }, error: null })
   })
 
@@ -77,6 +80,8 @@ describe('record API', () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ revision: 1 })
     expect(rpc.mock.calls.map(([name]) => name)).toEqual(['read_household_dependencies', 'write_household_records'])
+    // Nothing has checked this change, so the database may only answer for a write that already landed.
+    expect(rpc).toHaveBeenLastCalledWith('write_household_records', expect.objectContaining({ p_expected_revision: null }))
   })
 
   it('rejects a plan slot whose meal does not exist before CAS', async () => {

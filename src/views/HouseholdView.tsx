@@ -1,6 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { dinnerIssues, leftoverConsumer } from '../domain/dinnerIssues'
 import type { AppStateV4 } from '../state/schema'
+import { useCanEdit } from '../ui/canEdit'
 import { fullDate } from '../ui/dates'
 import { count, dinnerName } from './dinners'
 
@@ -53,6 +54,7 @@ export function HouseholdView({ state, access, data, actions }: {
   data: ReactNode
   actions: HouseholdActions
 }) {
+  const canEdit = useCanEdit()
   const [editing, setEditing] = useState<string>()
   const { diners, hardRestrictions } = state.household
   const present = diners.filter((diner) => diner.active)
@@ -61,13 +63,13 @@ export function HouseholdView({ state, access, data, actions }: {
   const stop = (id: string) => { setEditing(undefined); actions.onFocus(`edit-${id}`) }
   const row = (id: string, name: string, note: string, edit: string, onRemove: () => void, removeLabel: string) => <>
     <span><strong>{name}</strong><small>{note}</small></span>
-    <span className="row-actions">
+    {canEdit && <span className="row-actions">
       <button className="text-button" id={`edit-${id}`} aria-label={`${edit} ${name}`} onClick={() => setEditing(id)}>{edit}</button>
       <button className="text-button" aria-label={removeLabel} onClick={onRemove}>Remove</button>
-    </span>
+    </span>}
   </>
   return <>
-    {checks.length > 0 && <section className="alert" aria-labelledby="checks-heading">
+    {canEdit && checks.length > 0 && <section className="alert" aria-labelledby="checks-heading">
       <h2 id="checks-heading">{count(checks.length, 'planned dinner needs', 'planned dinners need')} a compatibility check</h2>
       <p>Nothing has been replaced. Check each meal, or change the dinner in Plan.</p>
       <ul className="action-list">{[...new Set(checks.map((slot) => slot.mealId!))].map((mealId) => <li key={mealId}><span><strong>{dinnerName(state, { mealId })}</strong><small>{checks.filter((slot) => slot.mealId === mealId).map((slot) => `${fullDate(slot.date)}${leftoverConsumer(slot) ? ' (leftovers)' : ''}`).join(' · ')}</small></span><button aria-label={`Check ${dinnerName(state, { mealId })}`} onClick={() => actions.onReviewMeal(mealId)}>Check meal</button></li>)}</ul>
@@ -80,23 +82,23 @@ export function HouseholdView({ state, access, data, actions }: {
         {present.length > 0 && <ul className="action-list">{present.map((diner) => <li key={diner.id}>{editing === diner.id
           ? <NameForm key={diner.name} label={`New name for ${diner.name}`} action="Save name" initial={diner.name} onCancel={() => stop(diner.id)} onSave={(name) => { if (!actions.onRenameDiner(diner.id, name)) return false; stop(diner.id); return true }} />
           : row(diner.id, diner.name, 'Expected at dinner', 'Rename', () => actions.onRemoveDiner(diner), `Remove ${diner.name} from dinners`)}</li>)}</ul>}
-        {diners.length >= 20 && <p className="small">A household can have up to 20 diners, including removed ones who are on record.</p>}
-        <NameForm label="Diner name" action="Add diner" onSave={actions.onAddDiner} disabled={diners.length >= 20} />
+        {canEdit && diners.length >= 20 && <p className="small">A household can have up to 20 diners, including removed ones who are on record.</p>}
+        {canEdit && <NameForm label="Diner name" action="Add diner" onSave={actions.onAddDiner} disabled={diners.length >= 20} />}
         {removed.length > 0 && <details><summary>Removed diners ({removed.length})</summary>
-          <ul className="action-list">{removed.map((diner) => <li key={diner.id}><span>{diner.name}</span><button className="text-button" aria-label={`Add ${diner.name} back`} onClick={() => actions.onRestoreDiner(diner)}>Add back</button></li>)}</ul>
+          <ul className="action-list">{removed.map((diner) => <li key={diner.id}><span>{diner.name}</span>{canEdit && <button className="text-button" aria-label={`Add ${diner.name} back`} onClick={() => actions.onRestoreDiner(diner)}>Add back</button>}</li>)}</ul>
         </details>}
       </section>
       <section className="surface" aria-labelledby="restrictions-heading">
         <h2 id="restrictions-heading" tabIndex={-1}>Hard restrictions</h2>
-        <p className="small muted">Never relaxed or guessed. You confirm each meal yourself.</p>
+        <p className="small muted">Never relaxed or guessed.{canEdit && ' You confirm each meal yourself.'}</p>
         {hardRestrictions.length > 0 && <ul className="action-list">{hardRestrictions.map((item) => {
           const diner = diners.find((person) => person.id === item.dinerId)
           return <li key={item.id}>{editing === item.id
             ? <RestrictionForm key={`${item.label}:${item.dinerId}`} diners={diners} restriction={item} onCancel={() => stop(item.id)} onSave={(label, dinerId) => { if (!actions.onSaveRestriction({ id: item.id, label, dinerId })) return false; stop(item.id); return true }} />
             : row(item.id, item.label, !item.dinerId ? 'Applies to everyone' : diner?.active ? `Applies to ${diner.name}` : `Not used while ${diner?.name} is removed`, 'Edit', () => actions.onRemoveRestriction(item), `Remove restriction ${item.label}`)}</li>
         })}</ul>}
-        {hardRestrictions.length >= 50 && <p className="small">A household can have up to 50 restrictions.</p>}
-        <RestrictionForm diners={diners} onSave={(label, dinerId) => actions.onSaveRestriction({ label, dinerId })} disabled={hardRestrictions.length >= 50} />
+        {canEdit && hardRestrictions.length >= 50 && <p className="small">A household can have up to 50 restrictions.</p>}
+        {canEdit && <RestrictionForm diners={diners} onSave={(label, dinerId) => actions.onSaveRestriction({ label, dinerId })} disabled={hardRestrictions.length >= 50} />}
       </section>
     </div>
     {access}

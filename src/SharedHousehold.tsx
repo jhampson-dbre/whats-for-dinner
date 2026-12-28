@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import { reapplyChange } from './domain/unsavedChange'
+import { reapplyChange, type Reapplied } from './domain/unsavedChange'
 import type { AppStateV4 } from './state/schema'
 import { createSharedHousehold, type HouseholdSession, type SharedHousehold as Household, type SharedSnapshot } from './state/sharedHousehold'
 import { SaveConflict } from './views/SaveConflict'
@@ -88,7 +88,8 @@ export function SharedSaveStatus({ shared: { household, snapshot }, blocked, onD
   useEffect(() => { alert.current?.focus() }, [save, blocked])
   const drop = () => { void household.discardDraft().then((dropped) => { if (dropped) onDropped() }) }
   const compared = save === 'conflict' && !refreshFailed && base && draft ? { base, draft } : undefined
-  const reapplied = compared && reapplyChange(compared.base, compared.draft, state)
+  const merged = compared && reapplyChange(compared.base, compared.draft, state)
+  const reapplied: Reapplied | undefined = merged?.kind === 'ready' && !household.maySave(merged.next) ? { kind: 'redo', reason: 'This was changed in a way that only a grown-up can change back.' } : merged
   if (save === 'saved' || save === 'pending') return (
     <p className="save-status" aria-live="polite"><span>{save === 'saved' ? 'Saved for your household.' : 'Saving for your household…'}</span>{refreshFailed && <span> The last check for updates failed.</span>} <button disabled={save === 'pending'} onClick={() => void household.refresh()}>Check for updates</button></p>
   )

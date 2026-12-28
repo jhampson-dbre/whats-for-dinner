@@ -37,7 +37,7 @@ export function SharedAccess({ household, onChanged }: { household: Household; o
   const creator = household.role === 'creator'
   return <section className="surface" aria-labelledby="access-heading">
     <h2 id="access-heading" tabIndex={-1} ref={heading}>Shared access</h2>
-    <p className="small muted">These people can sign in and edit everything here. {creator ? 'Family members join with a code you create, without an email.' : 'Only the person who set up the household can add or remove someone.'}</p>
+    <p className="small muted">These people can sign in. Anyone who uses a tablet code can look at everything and check off shopping. Everyone else can edit. {creator ? 'Family members join with a code you create, without an email.' : 'Only the person who set up the household can add or remove someone.'}</p>
     <ul className="action-list">
       {household.members.map((member) => {
         const { user_id: userId, member_name: memberName } = member

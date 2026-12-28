@@ -3,6 +3,7 @@ import { handsOnMinutes, leftoverConsumer } from '../domain/dinnerIssues'
 import { scaledIngredientLine } from '../domain/grocery'
 import { mealCompatible, mealRecipes, plannedDinners, recipeFields, type FieldProblems, type Meal, type Recipe, type RecipeFields, type EditTarget, type FormStart } from '../domain/upkeep'
 import type { AppStateV4 } from '../state/schema'
+import { useCanEdit } from '../ui/canEdit'
 import { fullDate } from '../ui/dates'
 import { Icon } from '../ui/Icon'
 
@@ -83,9 +84,11 @@ const restrictionsText = (state: AppStateV4) => state.household.hardRestrictions
 
 /** The household's own assertion. The app never infers it. */
 function Compatibility({ state, meal, recipes, onReview }: { state: AppStateV4; meal: Meal; recipes: Recipe[]; onReview: MealActions['onReview'] }) {
+  const canEdit = useCanEdit()
   const [reviewed, setReviewed] = useState(false)
   const restrictions = restrictionsText(state)
   const rejected = meal.safetyReview === 'rejected'
+  if (!canEdit) return <section className="alert"><h2>{rejected ? 'This meal is marked not compatible' : 'This meal still needs a check'}</h2><p>{restrictions ? `${restrictions}. ` : ''}It is left out of plans for now.</p></section>
   return <section className="alert" aria-labelledby="compatibility-heading">
     <h2 id="compatibility-heading">{rejected ? 'You marked this meal not compatible' : 'Check the hard restrictions first'}</h2>
     <p>{restrictions ? `${restrictions}. ` : 'No hard restrictions apply now. '}{rejected ? 'It is left out of plans until you confirm it.' : 'This meal is left out of plans until you confirm it.'}{recipes.length > 1 && ` Your answer covers all ${recipes.length} of its recipes.`}</p>
@@ -144,6 +147,7 @@ function Facts({ minutes, recorded, recipe }: { minutes?: number; recorded?: boo
 
 /** Everything about one meal and one of its recipes, or about a recipe that has no meal. */
 export function MealView({ state, meal, recipeId, actions }: { state: AppStateV4; meal?: Meal; recipeId?: string; actions: MealActions }) {
+  const canEdit = useCanEdit()
   /** The recipe that was open when editing began. Opening another one, also with Back, ends the edit. */
   const [editing, setEditing] = useState<{ recipeId?: string }>()
   if (editing && editing.recipeId !== recipeId) setEditing(undefined)
@@ -153,7 +157,7 @@ export function MealView({ state, meal, recipeId, actions }: { state: AppStateV4
   const back = <p><button className="text-button back" onClick={actions.onBack}><Icon name="back" />All recipes</button></p>
   if (editing) return <Editor meal={meal} recipe={recipe} onCancel={close} onSaved={close} onSave={actions.onEdit} onLost={actions.onEditLost} />
 
-  const edit = <button id="edit-recipe" onClick={() => setEditing({ recipeId })}>{!meal ? 'Edit recipe' : recipe ? 'Edit meal and recipe' : 'Edit or add a recipe'}</button>
+  const edit = canEdit && <button id="edit-recipe" onClick={() => setEditing({ recipeId })}>{!meal ? 'Edit recipe' : recipe ? 'Edit meal and recipe' : 'Edit or add a recipe'}</button>
   if (!meal) return <>
     {back}
     <p className="actions">{edit}</p>
@@ -162,9 +166,9 @@ export function MealView({ state, meal, recipeId, actions }: { state: AppStateV4
       <RecipeText recipe={recipe} />
       <aside aria-label="Meal"><section className="surface">
         <h2>Not part of a meal yet</h2>
-        <p>Only meals can be planned. Make this recipe a meal, or add it to one you have.</p>
-        <p><button onClick={() => actions.onNewMeal(recipe)}>Make it a new meal</button></p>
-        {state.meals.length > 0 && <MealSelect label="Existing meal" action="Add to this meal" placeholder="Choose a meal" meals={state.meals} onChoose={(mealId) => actions.onLink(recipe, mealId)} />}
+        <p>Only meals can be planned.{canEdit && ' Make this recipe a meal, or add it to one you have.'}</p>
+        {canEdit && <p><button onClick={() => actions.onNewMeal(recipe)}>Make it a new meal</button></p>}
+        {canEdit && state.meals.length > 0 && <MealSelect label="Existing meal" action="Add to this meal" placeholder="Choose a meal" meals={state.meals} onChoose={(mealId) => actions.onLink(recipe, mealId)} />}
       </section></aside>
     </div>
   </>
@@ -176,12 +180,12 @@ export function MealView({ state, meal, recipeId, actions }: { state: AppStateV4
   const canRecover = state.meals.filter((item) => item.id !== meal.id && item.active && !meal.recoveryMealIds?.includes(item.id))
   let body: ReactNode = <section className="empty-state">
     <h2>This meal has no recipe</h2>
-    <p>It can still be planned on a night with time to cook. Add a recipe for shopping, quick nights and hands-off nights.</p>
+    <p>It can still be planned on a night with time to cook.{canEdit && ' Add a recipe for shopping, quick nights and hands-off nights.'}</p>
   </section>
   if (recipe) body = <><Facts recipe={recipe} minutes={minutes} recorded={recorded} /><RecipeText recipe={recipe} /></>
   return <>
     {back}
-    {!meal.active && <section className="alert"><h2>Removed from your meals</h2><p>It isn’t planned any more. Its recipes and history are kept.</p><button onClick={() => actions.onActive(true)}>Put this meal back</button></section>}
+    {!meal.active && <section className="alert"><h2>Removed from your meals</h2><p>It isn’t planned any more. Its recipes and history are kept.</p>{canEdit && <button onClick={() => actions.onActive(true)}>Put this meal back</button>}</section>}
     {/* A change to what is being confirmed clears the tick. */}
     {unchecked && <Compatibility key={JSON.stringify([restrictionsText(state), meal.safetyReview, recipes.map((item) => [item.id, item.ingredients])])} state={state} meal={meal} recipes={recipes} onReview={actions.onReview} />}
     <p className="actions">{edit}{!unchecked && meal.safetyReview === 'approved' && <span className="badge success">Your household confirmed it is compatible</span>}</p>
@@ -199,23 +203,23 @@ export function MealView({ state, meal, recipeId, actions }: { state: AppStateV4
           {dinners.length > 0 && <><h3>Planned dinners</h3>
             <ul className="action-list">{dinners.map(({ plan, slot }) => <li key={slot.id}><span><strong>{fullDate(slot.date)}</strong>{leftoverConsumer(slot) && <small>Leftovers</small>}</span><button className="text-button" aria-label={`Open ${fullDate(slot.date)} in Plan`} onClick={() => actions.onOpenPlan(plan.id, slot.id)}>Open in Plan</button></li>)}</ul></>}
         </section>
-        <details><summary id="recovery-summary">If this dinner doesn’t work out</summary>
+        {(canEdit || recovery.length > 0) && <details><summary id="recovery-summary">If this dinner doesn’t work out</summary>
           <p className="small">Meals to offer instead when plans change.</p>
-          {recovery.length > 0 && <ul className="action-list">{recovery.map((item) => <li key={item.id}><span>{item.name}</span><button className="text-button" aria-label={`Stop offering ${item.name}`} onClick={() => actions.onRecovery(item.id, false)}>Remove</button></li>)}</ul>}
-          {(meal.recoveryMealIds?.length ?? 0) >= 50 ? <p className="small">That is the most there can be.</p> : canRecover.length > 0 && <MealSelect label="Recovery meal" action="Add recovery meal" placeholder="Choose a meal" meals={canRecover} onChoose={(mealId) => actions.onRecovery(mealId, true)} />}
-        </details>
-        {(recipes.length > 1 || Boolean(meal.adaptations?.length)) && <details><summary>Shared adaptations</summary>
+          {recovery.length > 0 && <ul className="action-list">{recovery.map((item) => <li key={item.id}><span>{item.name}</span>{canEdit && <button className="text-button" aria-label={`Stop offering ${item.name}`} onClick={() => actions.onRecovery(item.id, false)}>Remove</button>}</li>)}</ul>}
+          {canEdit && ((meal.recoveryMealIds?.length ?? 0) >= 50 ? <p className="small">That is the most there can be.</p> : canRecover.length > 0 && <MealSelect label="Recovery meal" action="Add recovery meal" placeholder="Choose a meal" meals={canRecover} onChoose={(mealId) => actions.onRecovery(mealId, true)} />)}
+        </details>}
+        {(canEdit && recipes.length > 1 || Boolean(meal.adaptations?.length)) && <details><summary>Shared adaptations</summary>
           <p className="small">Another recipe for the same dinner that solves something for one person, without cooking twice.</p>
           {meal.adaptations?.length ? <ul>{meal.adaptations.map((item) => <li key={item.id}>{item.name}{item.issue && `: ${item.issue}`}{item.dinerId && ` (${state.household.diners.find((diner) => diner.id === item.dinerId)?.name})`}</li>)}</ul> : null}
-          {recipes.length > 1 && <Adaptation state={state} recipes={recipes} onSave={actions.onAdapt} />}
+          {canEdit && recipes.length > 1 && <Adaptation state={state} recipes={recipes} onSave={actions.onAdapt} />}
         </details>}
-        {recipe && <details><summary>Move or remove this recipe</summary>
+        {canEdit && recipe && <details><summary>Move or remove this recipe</summary>
           <p className="small">{recipe.title} stays in your saved recipes either way.</p>
           <p><button onClick={() => actions.onLink(recipe)}>Remove from this meal</button></p>
           {state.meals.length > 1 && <MealSelect key={recipe.id} label="Move to" action="Move recipe" placeholder="Choose a meal" meals={state.meals.filter((item) => item.id !== meal.id)} onChoose={(mealId) => actions.onLink(recipe, mealId)} />}
         </details>}
-        {meal.safetyReview === 'approved' && <p><button className="text-button" onClick={() => actions.onReview('rejected')}>Mark as not compatible</button></p>}
-        {meal.active && <p><button className="text-button danger" onClick={() => actions.onActive(false)}>Remove this meal</button></p>}
+        {canEdit && meal.safetyReview === 'approved' && <p><button className="text-button" onClick={() => actions.onReview('rejected')}>Mark as not compatible</button></p>}
+        {canEdit && meal.active && <p><button className="text-button danger" onClick={() => actions.onActive(false)}>Remove this meal</button></p>}
       </aside>
     </div>
   </>

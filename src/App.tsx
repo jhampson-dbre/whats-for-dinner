@@ -25,6 +25,7 @@ import type { CommitResult, HouseholdSession } from './state/sharedHousehold'
 import { Shell } from './ui/Shell'
 import { useDestination, type Destination, type OpenEntry } from './ui/useDestination'
 import { fullDate, localToday } from './ui/dates'
+import { CanEdit, useCanEdit } from './ui/canEdit'
 import { useToday } from './ui/useToday'
 import { HouseholdView } from './views/HouseholdView'
 import { MealView, type MealActions, type Stopped } from './views/MealView'
@@ -46,6 +47,7 @@ const refusals: Record<Exclude<Extract<CommitResult, { accepted: false }>['reaso
   stale: 'Your household changed. Check the latest version, then try again.',
   invalid: 'Changes are invalid and were not applied.',
   removal: 'Shared household records cannot be deleted, so nothing was changed.',
+  'shopping-only': 'This tablet can only check off shopping, so nothing was changed.',
   'too-large': 'That is too much to save at once, so nothing was changed.',
 }
 
@@ -125,7 +127,7 @@ function Recovery({ recovery }: { recovery: Extract<LoadResult, { kind: 'recover
 
 /** With a signed-in household the app uses shared records. Without one it uses this browser's own saved data. */
 export default function App({ household, access }: { household?: HouseholdSession; access?: ReactNode }) {
-  if (household) return <SharedHousehold key={household.householdId} session={household} access={access}>{(shared) => <ReadyApp initialState={shared.snapshot.state} shared={shared} access={access} />}</SharedHousehold>
+  if (household) return <SharedHousehold key={household.householdId} session={household} access={access}>{(shared) => <CanEdit value={!household.shoppingOnly}><ReadyApp initialState={shared.snapshot.state} shared={shared} access={access} /></CanEdit>}</SharedHousehold>
   return <BrowserApp />
 }
 
@@ -137,6 +139,7 @@ function BrowserApp() {
 }
 
 function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { initialState: AppStateV4; initialUnsaved?: boolean; shared?: Shared; access?: ReactNode }) {
+  const canEdit = useCanEdit()
   const initialFailedLeftover = unresolvedFailedLeftovers(initialState)[0]
   const [browserState, dispatch] = useReducer(reducer, initialState)
   const state = shared?.snapshot.state ?? browserState
@@ -632,11 +635,11 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
     onPick={pickRepair} onAcknowledge={setPerishableAcknowledged} onConfirm={() => confirmCurrent('repair')} onClose={closeRepair} />
   const failedRepairPanel = openFailure && failedRepair && <FailedLeftoverRepair key={`${openFailure.dependentSlotId}-${failedRepair.opened}`} state={state} failure={openFailure} today={today} focusHeading={failedRepair.focus} readyRef={failedRepairChoice} onConfirm={() => confirmCurrent('leftovers')} onClose={closeFailedRepair}
     onCorrect={() => { setFailedRepair(undefined); setDestination('Today', { opened: { planId: openFailure.planId, slotId: openFailure.sourceSlotId } }); openFeedback(openFailure.planId, openFailure.sourceSlotId, openFailure.outcomeId) }} />
-  const editing = openFailure && failedRepairPanel ? { planId: openFailure.planId, slotId: openFailure.dependentSlotId, panel: failedRepairPanel, close: closeFailedRepair }
+  const editing = !canEdit ? undefined : openFailure && failedRepairPanel ? { planId: openFailure.planId, slotId: openFailure.dependentSlotId, panel: failedRepairPanel, close: closeFailedRepair }
     : repairPlan && repairTarget && repairPanel ? { planId: repairPlan.id, slotId: repairTarget.id, panel: repairPanel, close: closeRepair } : undefined
   const failedDinners = failedLeftovers.flatMap((item) => { const plan = weeks.find((candidate) => candidate.id === item.planId); const slot = plan?.slots.find((candidate) => candidate.id === item.dependentSlotId); return plan && slot ? [{ plan, slot }] : [] })
-  const planning = weeks.length ? planningWeek : readyToPlan(state)
-  const nextStep = !weeks.length && <NextStep state={state} onBack={() => { navigate('Plan'); requestFocus(readyToPlan(state) ? 'week-setup-heading' : 'getting-started-heading') }} />
+  const planning = canEdit && (weeks.length ? planningWeek : readyToPlan(state))
+  const nextStep = canEdit && !weeks.length && <NextStep state={state} onBack={() => { navigate('Plan'); requestFocus(readyToPlan(state) ? 'week-setup-heading' : 'getting-started-heading') }} />
   const [title, description] = {
     Today: dinner && dinner.slot.date !== today ? ['Dinner record', `${fullDate(dinner.slot.date)} · Week of ${planDates(dinner.plan)}`] : ['Today', fullDate(today)],
     Plan: ['Your week', week ? planDates(week) : 'Start with the dinners your household already knows.'],
@@ -648,6 +651,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   return (
     <Shell destination={destination} page={destination === 'Recipes' && (shownMeal || looseRecipe) ? `Recipes ${entry?.kind} ${entry?.id}` : destination} onNavigate={navigate} title={title} description={description}>
       {shared ? <SharedSaveStatus shared={shared} blocked={blocked} onDropped={() => setMessage('Your unsaved change was dropped.')} onReapplied={reapplied} /> : <p className="save-status" aria-live="polite">{saveStatus === 'saved' ? 'Changes saved locally.' : 'Changes are not saved locally.'}</p>}
+      {!canEdit && <p className="small muted">You can look at everything here and check off shopping. Ask the person who set up the household to change anything else.</p>}
       {message && (!shared || shared.snapshot.save === 'saved') && <p className="message" role="status">{message}</p>}
       {destination === 'Today' && <TodayView state={state} today={today} first={!weeks.length} upcoming={weeks.flatMap((plan) => plan.slots.map((slot) => ({ plan, slot }))).filter(({ slot }) => slot.date > today).sort((a, b) => a.slot.date.localeCompare(b.slot.date))[0]} dinners={dinners} dinner={dinner} issues={dinner ? issuesFor(dinner.plan, dinner.slot) : []}
         failed={failedDinners}
@@ -693,7 +697,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
           {nextStep}
           {entry && <p className="alert">That recipe isn’t in your library now.</p>}
           <RecipeList state={state} place={recipeList} onPlace={setRecipeList} onOpen={openEntry} onAdd={addNamedMeal} onFocus={requestFocus} />
-          <RecipeImport state={state} file={importFile} onFile={setImportFile} onMessage={setMessage} onSave={importRecipe} onFocus={requestFocus} />
+          {canEdit && <RecipeImport state={state} file={importFile} onFile={setImportFile} onMessage={setMessage} onSave={importRecipe} onFocus={requestFocus} />}
         </>)}
       {destination === 'Household' && nextStep}
       {destination === 'Household' && <HouseholdView state={state} access={access}
