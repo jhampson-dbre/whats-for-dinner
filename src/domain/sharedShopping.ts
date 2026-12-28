@@ -43,6 +43,12 @@ export function onlyMarksShopping(base: AppStateV4, draft: AppStateV4): boolean 
   return changedRecords(before, toRecords(draft)).every((row) => startsShoppingList(before, row))
 }
 
+/** Whether two versions of the household are the same apart from their shopping lists and trips. */
+export function onlyShoppingDiffers(a: AppStateV4, b: AppStateV4): boolean {
+  const rest = (state: AppStateV4) => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, shopping: undefined })) })
+  return sameValue(rest(a), rest(b))
+}
+
 /**
  * Puts the shopping marks made in `draft` since `base` onto `current`, for two people shopping from one list.
  * Undefined when a person has to decide: both marked one ingredient differently, what an item is for has changed,

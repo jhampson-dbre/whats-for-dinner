@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from './App'
-import { setAvailability } from './domain/shoppingList'
+import { confirmTrip, setAvailability } from './domain/shoppingList'
 import { changedRecords, fromRecords, toRecords } from './state/records'
 import type { AppStateV4 } from './state/schema'
 import { APP_STATE_STORAGE_KEY, createEmptyAppState } from './state/storage'
@@ -399,6 +399,37 @@ describe('shared household app', () => {
       go('Shop')
       go('Plan')
       expect(screen.queryByText(/Your household changed/)).not.toBeInTheDocument()
+    })
+
+    it('says so too when the way back to Plan is the browser’s Back button', async () => {
+      const server = serve(planned())
+      render(<App household={household} />)
+      await ready()
+      await openRepair()
+      go('Shop')
+      await pass(100)
+      server.write(check('one:0'))
+      await pass(15_000)
+      await act(async () => { window.history.back(); await vi.advanceTimersByTimeAsync(100) })
+      expect(await screen.findByText(/Your household changed/)).toBeInTheDocument()
+      expect(screen.queryByText('What will change')).not.toBeInTheDocument()
+    })
+
+    it.each<[string, (state: AppStateV4) => AppStateV4]>([['checks an item', check('one:0')], ['records a trip', (state) => confirmTrip(state, 'plan', '2026-08-16T10:00:00.000Z')]])('keeps asking to look at a changed dinner when someone else %s', async (_case, change) => {
+      const server = serve(planned())
+      render(<App household={household} />)
+      await ready()
+      editRecipe('Tacos', { 'Hands-on minutes': '25' })
+      await ready()
+      go('Plan')
+      const marked = () => screen.queryAllByRole('button', { name: /^Keep/ }).length
+      expect(marked()).toBeGreaterThan(0)
+      go('Shop')
+      await pass(100)
+      server.write(change)
+      await pass(15_000)
+      go('Plan')
+      expect(marked()).toBeGreaterThan(0)
     })
 
     it('follows on Today, except while a dinner is being given feedback', async () => {
