@@ -106,11 +106,13 @@ export async function reviewImport(zip: Uint8Array, title: string) {
   fireEvent.click(await screen.findByRole('button', { name: `Review ${title}` }))
 }
 
-export const dinnerChoice = (name: string | RegExp) => within(screen.getByRole('combobox', { name: /^New dinner for/ })).queryByRole<HTMLOptionElement>('option', { name })
+/** The open panel's own menu. Any after it are for the dinners that relied on its leftovers. */
+const dinnerMenu = () => screen.getAllByRole('combobox', { name: /^New dinner for/ })[0]
+export const dinnerChoice = (name: string | RegExp) => within(dinnerMenu()).queryByRole<HTMLOptionElement>('option', { name })
 /** Chooses another dinner in the open panel, which then shows what will change. */
 export function pickDinner(name: string | RegExp) {
   const option = dinnerChoice(name)
   if (!option) throw new Error(`No dinner ${name} to choose`)
-  fireEvent.change(screen.getByRole('combobox', { name: /^New dinner for/ }), { target: { value: option.value } })
+  fireEvent.change(dinnerMenu(), { target: { value: option.value } })
 }
 export const saveDinner = () => press('Save this change')

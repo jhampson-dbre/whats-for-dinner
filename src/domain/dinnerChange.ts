@@ -1,7 +1,7 @@
 import type { AppStateV4 } from '../state/schema'
 import { dinnerIssues, leftoverConsumer } from './dinnerIssues'
-import { groceryChanges, replacementOptions, type FailedLeftoverPreview, type ReplacementOptions } from './failedLeftovers'
-import { previewRepair, type RepairChoice, type RepairPreview } from './repair'
+import { groceryChanges, replacementOptions, settleDinners, type FailedLeftoverPreview, type OtherLeftoverDinner, type ReplacementOptions } from './failedLeftovers'
+import { clearDependents, previewRepair, type RepairChoice, type RepairPreview } from './repair'
 import { wastesFreshFood } from './shoppingList'
 import { mealFitsDate, recipeFor } from './weeklyPlan'
 
@@ -17,8 +17,8 @@ export type DinnerChoices = ReplacementOptions & {
 
 /** Every way to change this dinner that can be carried out. Takeout always can. */
 export function dinnerChoices(state: AppStateV4, plan: Plan, slot: Slot): DinnerChoices {
-  const works = (choice: Omit<RepairChoice, 'slotId'>) => { try { return Boolean(previewRepair(state, plan, { slotId: slot.id, ...choice })) } catch { return false } }
-  const options = replacementOptions(state, { planId: plan.id, slotId: slot.id, mealId: slot.mealId }, true)
+  const works = (choice: Omit<RepairChoice, 'slotId'>) => { try { return Boolean(clearDependents(state, plan, { slotId: slot.id, ...choice })) } catch { return false } }
+  const options = replacementOptions(state, { planId: plan.id, slotId: slot.id, mealId: slot.mealId }, { spare: true })
   const meal = state.meals.find((item) => item.id === slot.mealId)
   const cookable = meal && mealFitsDate(state, plan, meal, recipeFor(meal, state.recipes), slot.date) && (leftoverConsumer(slot) || dinnerIssues(state, plan, slot).length > 0)
   return {
@@ -33,7 +33,27 @@ export function dinnerChoices(state: AppStateV4, plan: Plan, slot: Slot): Dinner
   }
 }
 
-const withRepair = (state: AppStateV4, preview: RepairPreview): AppStateV4 => ({ ...state, plans: state.plans.map((plan) => preview.plans.find((repaired) => repaired.id === plan.id) as Plan | undefined ?? plan) })
+const withRepair = (state: AppStateV4, preview: Pick<RepairPreview, 'plans'>): AppStateV4 => ({ ...state, plans: state.plans.map((plan) => preview.plans.find((repaired) => repaired.id === plan.id) as Plan | undefined ?? plan) })
+
+/** A dinner's change while it is looked over. `choice.others` holds only what the household picked itself. */
+export type DinnerReview = {
+  choice: RepairChoice
+  /** Dinners that relied on this one's leftovers, each with what it would become. */
+  others: OtherLeftoverDinner[]
+  /** Undefined until every dinner in `others` has an answer. */
+  preview?: RepairPreview
+}
+
+/** Works out a change and what it asks of the dinners that relied on its leftovers. Throws when the change cannot be made. */
+export function reviewDinner(state: AppStateV4, plan: Plan, choice: RepairChoice, today: string): DinnerReview {
+  const cleared = clearDependents(state, plan, choice)
+  const slots = state.plans.flatMap((item) => item.slots)
+  const targets = cleared.dependents.flatMap(({ planId, slotId }) => { const slot = slots.find((item) => item.id === slotId); return slot?.mealId ? [{ planId, slotId, mealId: slot.mealId, date: slot.date }] : [] }).sort((a, b) => a.date.localeCompare(b.date))
+  const after = { ...withRepair(state, cleared as Pick<RepairPreview, 'plans'>), leftoverLots: cleared.leftoverLots as AppStateV4['leftoverLots'] }
+  const others = settleDinners(after, targets, choice.others, today, { spare: true, cookAgain: true })
+  const answers = Object.fromEntries(others.flatMap(({ slotId, replacement }) => replacement ? [[slotId, replacement]] : []))
+  return { choice, others, ...(others.every((item) => item.replacement) && { preview: previewRepair(state, plan, { ...choice, others: answers }) }) }
+}
 
 export const repairWastesFood = (state: AppStateV4, preview: RepairPreview) => wastesFreshFood(state, withRepair(state, preview), preview.perishableRisks)
 

@@ -228,8 +228,13 @@ changing them is required to restore a valid plan. The preview lists every chang
 leftover link, and grocery effect before one atomic confirm.
 
 One planned source links to at most one later target, and each actual leftover lot
-reserves at most one dinner. Replacing a source removes and replans unfinished targets;
-replacing a target removes its link. A reserved actual-leftover lot stays active; the
+reserves at most one dinner. Replacing a source removes the links of its unfinished
+targets, and the household chooses what each becomes in the same review: a meal that
+fits, available leftovers, or takeout. The planned meal, cooked, is offered first, then
+its recovery meals. The first that is neither already in the week nor new to the
+household is suggested, and takeout is suggested for a night that went by unrecorded.
+Otherwise nothing is chosen, and the change cannot be saved until every target has an
+answer. Replacing a target removes its link. A reserved actual-leftover lot stays active; the
 dinner that links to it makes it unavailable to others. Replacing an unfinished
 actual-leftover target releases its lot, while completed consumers remain fixed. Confirmation
 appends repair-revision evidence for every changed slot.
