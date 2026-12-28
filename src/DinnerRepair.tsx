@@ -79,19 +79,19 @@ export function DinnerRepair({ state, plan, slot, today, review, acknowledged, o
       {nothingFits && <p>None of your meals fit {day}. Choose takeout, or add and check meals under Recipes first.</p>}
     </>}
     {recorded && !review && <p><button onClick={() => { onPick(takeout(undefined)); document.getElementById('repair-heading')?.focus() }}>Show what will change</button></p>}
-    {review?.choice.kind === 'takeout' && !future && <TakeoutReason label="What led to takeout? (optional)" value={review.choice.takeoutContext ?? ''} onChange={(value) => choose(takeout(value || undefined))} />}
+    {review?.choice.kind === 'takeout' && !future && <TakeoutReason mayBePlanned label="What led to takeout? (optional)" value={review.choice.takeoutContext ?? ''} onChange={(value) => choose(takeout(value || undefined))} />}
     {dependents.length > 0 && <fieldset><legend>{dependents.length > 1 ? 'Nights' : 'A night'} that relied on this dinner’s leftovers</legend>
       {dependents.map((item) => <div key={item.slotId}>
-        <DinnerSelect label={item.past ? `What happened on ${fullDate(item.date)}? It wasn’t recorded` : `New dinner for ${fullDate(item.date)}`} options={item.options} value={replacementValue(item.replacement)} onChange={(value) => pickOther(item, value, undefined)} />
+        <DinnerSelect cookAgainId={state.plans.find((other) => other.id === item.planId)?.slots.find((other) => other.id === item.slotId)?.mealId} label={item.past ? `What happened on ${fullDate(item.date)}? It wasn’t recorded` : `New dinner for ${fullDate(item.date)}`} options={item.options} value={replacementValue(item.replacement)} onChange={(value) => pickOther(item, value, undefined)} />
         {!item.past && capacityNote(weekday(item.date), effectiveCapacity(state, item.date))}
         {!item.replacement && <p>{!item.options.meals.length ? `None of your meals fit ${weekday(item.date)}. Choose ${item.options.leftovers.length ? 'leftovers or ' : ''}takeout, or keep this dinner and add or check meals under Recipes first.` : item.options.defaultMealId ? 'That dinner no longer fits, so choose again.' : 'Every meal that fits is already in this week or new to your household, so nothing is chosen for you.'}</p>}
-        {item.replacement?.kind === 'takeout' && item.date <= today && <TakeoutReason label={`What led to takeout on ${fullDate(item.date)}? (optional)`} value={item.replacement.takeoutContext ?? ''} onChange={(value) => pickOther(item, 'takeout', value || undefined)} />}
+        {item.replacement?.kind === 'takeout' && item.date <= today && <TakeoutReason mayBePlanned label={`What led to takeout on ${fullDate(item.date)}? (optional)`} value={item.replacement.takeoutContext ?? ''} onChange={(value) => pickOther(item, 'takeout', value || undefined)} />}
       </div>)}
     </fieldset>}
     {review && !preview && <p>Choose a dinner for {dependents.filter((item) => !item.replacement).map((item) => weekday(item.date)).join(' and ')} to see what will change.</p>}
     {change && <>
       <h4>What will change</h4>
-      <ul>{change.dinners.map(({ planId, slotId, date, before, after }) => <li key={`${planId}:${slotId}`}>{fullDate(date)}: {dinnerTitle(state, before)} → {dinnerTitle(state, after)}{recipeNote(before, after) && ` (${recipeNote(before, after)})`}</li>)}</ul>
+      <ul>{change.dinners.map(({ planId, slotId, date, before, after }) => <li key={`${planId}:${slotId}`}>{fullDate(date)}: {dinnerTitle(state, before)} → {before.mealId && before.mealId === after.mealId && leftoverConsumer(before) && !leftoverConsumer(after) && 'Cook '}{dinnerTitle(state, after)}{recipeNote(before, after) && ` (${recipeNote(before, after)})`}</li>)}</ul>
       <h4>Groceries still to buy</h4>
       {added.length + removed.length + changed.length + manual.length + noList.length === 0 ? <p>No changes.</p> : <ul>
         {added.map((item, index) => <li key={`add-${index}`}>Add {item}</li>)}

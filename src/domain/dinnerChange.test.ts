@@ -112,6 +112,15 @@ describe('dinners that relied on a changed dinner’s leftovers', () => {
     expect(result.preview!.leftoverLots).toMatchObject([{ id: 'made', active: false }])
   })
 
+  it('counts fresh food as used when its meal moves to the other night, also after the batch size changed', () => {
+    const state = household((next) => {
+      next.recipes[3].leftoverQuantityMultiplier = 1.5
+      next.plans[0].shopping = { confirmedAt: '2026-08-16T12:00:00.000Z', partial: false, skippedIncompleteMealIds: [], items: [{ id: 'mon:0', label: '1 cup chili base', sourceLines: ['1 cup chili base'], sourceSlotIds: ['mon'], mealIds: ['chili'], perishable: true, availability: 'available' }] }
+    })
+    expect(dinnerChange(state, review(state, {}).preview!)).not.toHaveProperty('freshFood')
+    expect(dinnerChange(state, review(state, { others: { tue: { kind: 'meal', mealId: 'pasta' } } }).preview!).freshFood).toEqual(['1 cup chili base'])
+  })
+
   it('asks nothing when no other dinner is affected', () => {
     expect(review(household(), { slotId: 'wed' })).toMatchObject({ others: [], preview: { changedSlotIds: ['wed'] } })
     expect(() => review(household(), { mealId: 'missing' })).toThrow('Choose an eligible recovery meal.')

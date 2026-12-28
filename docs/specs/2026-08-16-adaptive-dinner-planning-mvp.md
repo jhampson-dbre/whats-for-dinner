@@ -163,13 +163,14 @@ A linked leftover target is serving or reheating, not a second cooking occurrenc
 does not expose **Start cooking**, may use **Dinner's ready** without a cooking-start
 timestamp, and never records active-effort or elapsed-cooking evidence. Acceptance and
 leftover outcome feedback remain available. If takeout replaces either end of an
-unfinished leftover link, the preview removes that dependency and replans its affected
-unfinished slot; it never silently converts the target into an ordinary cooking night.
+unfinished leftover link, the preview removes that dependency and the household
+chooses its affected unfinished dinner, as under Plan repair; it never silently converts the target into an ordinary cooking night.
 
 A completed dinner may be explicitly corrected to **not cooked; got takeout instead**.
 The correction preserves dinner-completion history but removes false meal, recipe,
 cooking-effort, and leftover-yield evidence. Correcting a cooking source deactivates its
-produced leftover lots and atomically replans unfinished dependent dinners. Correcting a
+produced leftover lots and replaces unfinished dependent dinners, as
+the household chooses, in the same save. Correcting a
 completed leftover dinner releases its confirmed leftover lot, when present, without
 changing the source cooking dinner. The app never silently rewrites another completed
 dinner: a source correction that would contradict a completed leftover consumer is

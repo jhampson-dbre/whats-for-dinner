@@ -1207,8 +1207,8 @@ describe('shopping and repair', () => {
     expect(screen.queryByLabelText('New dinner for Tuesday, August 18')).not.toBeInTheDocument()
     pickDinner('Tacos')
     expect(screen.getByRole('group', { name: 'A night that relied on this dinner’s leftovers' })).toContainElement(tuesday())
-    expect([...tuesday().options].map((option) => option.text)).toEqual(['Choose a dinner', 'Chili', 'Pasta', 'Tacos (also Monday)', 'Soup (also Wednesday)', 'Takeout'])
-    expect(screen.getByText('Tuesday, August 18: Chili leftovers → Chili')).toBeInTheDocument()
+    expect([...tuesday().options].map((option) => option.text)).toEqual(['Choose a dinner', 'Cook Chili', 'Pasta', 'Tacos (also Monday)', 'Soup (also Wednesday)', 'Takeout'])
+    expect(screen.getByText('Tuesday, August 18: Chili leftovers → Cook Chili')).toBeInTheDocument()
 
     fireEvent.change(tuesday(), { target: { value: 'meal:pasta' } })
     expect(screen.getByText('Tuesday, August 18: Chili leftovers → Pasta')).toBeInTheDocument()
@@ -1216,13 +1216,17 @@ describe('shopping and repair', () => {
     // The pick stays when Monday's dinner is chosen again.
     pickDinner('Takeout')
     expect(tuesday()).toHaveValue('meal:pasta')
+    const reason = screen.getByLabelText<HTMLSelectElement>('What led to takeout? (optional)')
+    expect([...reason.options].map((option) => option.text)).toEqual(['Not sure', 'We planned it', 'Something unexpected came up', 'The plan didn’t fit the time, effort, or people'])
+    fireEvent.change(reason, { target: { value: 'planned' } })
+    expect(tuesday()).toHaveValue('meal:pasta')
     expect(screen.queryByText('Add 1 cup tacos base')).not.toBeInTheDocument()
     saveDinner()
 
     const [plan] = JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').plans
     expect(plan.slots.map((slot: { mealId?: string }) => slot.mealId)).toEqual([undefined, 'pasta', 'soup'])
     expect(plan.slots[1]).not.toHaveProperty('leftoverFromSlotId')
-    expect(plan.repairRevisions).toEqual([expect.objectContaining({ slotId: 'mon', kind: 'takeout' }), expect.objectContaining({ slotId: 'tue', kind: 'recovery', reason: 'replan' })])
+    expect(plan.repairRevisions).toEqual([expect.objectContaining({ slotId: 'mon', kind: 'takeout', takeoutContext: 'planned' }), expect.objectContaining({ slotId: 'tue', kind: 'recovery', reason: 'replan' })])
     expect(screen.getByRole('status')).toHaveTextContent('Dinner changed.')
   })
 
