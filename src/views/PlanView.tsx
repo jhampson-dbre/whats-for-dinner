@@ -48,7 +48,7 @@ function DinnerRow({ state, plan, slot, issues, editing, actions }: { state: App
         : canEdit && <button className="text-button" id={`change-${slot.id}`} aria-expanded={open} aria-label={`${open ? 'Close' : 'Change'} dinner for ${date}`} onClick={() => open ? actions.onStopChanging() : actions.onChange(slot.id)}>{open ? 'Close' : 'Change'}</button>}
     </div>
     {issues.length > 0 && <div className="row-issue">
-      {issues.map((issue) => <p key={issue}>{issueText(state, slot, issue)}</p>)}
+      {issues.map((issue) => <p key={issue}>{issueText(state, slot, issue, canEdit)}</p>)}
       {canEdit && issues.includes('compatibility') && <button className="text-button" onClick={() => actions.onReviewMeal(slot.mealId!)}>Review this meal</button>}
       {canEdit && issues.length === 1 && issues[0] === 'changed' && <button className="text-button" aria-label={`Keep dinner for ${date}`} onClick={() => actions.onKeep(slot.id)}>Keep it</button>}
     </div>}

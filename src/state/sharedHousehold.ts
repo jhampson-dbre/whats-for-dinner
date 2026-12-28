@@ -199,13 +199,15 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
   /** Loads, or checks for other people's changes. True when `state` is known to be current. */
   const refresh = (): Promise<boolean> => refreshing ??= runRefresh().finally(() => { refreshing = undefined })
 
+  const permits = (changes: RecordChange[]) => !session.shoppingOnly || onlyChecksShopping(changes, (key) => records.get(key)?.value)
+
   const accept = (next: AppStateV4, from: AppStateV4): CommitResult => {
     if (from !== snapshot.state) return { accepted: false, reason: 'stale' }
     if (!validSharedState(next)) return { accepted: false, reason: 'invalid' }
     const target = toRecords(next)
     if ([...toRecords(from).keys()].some((key) => !target.has(key))) return { accepted: false, reason: 'removal' }
     const changes = changedRecords(records, target)
-    if (session.shoppingOnly && !onlyChecksShopping(changes, (key) => records.get(key)?.value)) return { accepted: false, reason: 'shopping-only' }
+    if (!permits(changes)) return { accepted: false, reason: 'shopping-only' }
     if (!canSave(records, changes)) return { accepted: false, reason: 'too-large' }
     const alreadySending = snapshot.save === 'pending'
     epoch += 1
@@ -233,6 +235,9 @@ export function createSharedHousehold(session: HouseholdSession, fetcher: typeof
       listeners.add(check)
       check()
     }),
+
+    /** Whether this person may save `next` over the household's version. */
+    maySave: (next: AppStateV4) => permits(changedRecords(records, toRecords(next))),
 
     /** During a conflict, saves a change that was reviewed against the household's version, in place of the draft. */
     reapply(next: AppStateV4, from: AppStateV4): CommitResult {

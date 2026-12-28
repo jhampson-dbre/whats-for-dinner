@@ -80,6 +80,8 @@ describe('record API', () => {
     expect(response.status).toBe(200)
     expect(await response.json()).toEqual({ revision: 1 })
     expect(rpc.mock.calls.map(([name]) => name)).toEqual(['read_household_dependencies', 'write_household_records'])
+    // Nothing has checked this change, so the database may only answer for a write that already landed.
+    expect(rpc).toHaveBeenLastCalledWith('write_household_records', expect.objectContaining({ p_expected_revision: null }))
   })
 
   it('rejects a plan slot whose meal does not exist before CAS', async () => {

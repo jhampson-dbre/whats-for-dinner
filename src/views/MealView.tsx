@@ -88,12 +88,13 @@ function Compatibility({ state, meal, recipes, onReview }: { state: AppStateV4; 
   const [reviewed, setReviewed] = useState(false)
   const restrictions = restrictionsText(state)
   const rejected = meal.safetyReview === 'rejected'
+  if (!canEdit) return <section className="alert"><h2>{rejected ? 'This meal is marked not compatible' : 'This meal still needs a check'}</h2><p>{restrictions ? `${restrictions}. ` : ''}It is left out of plans for now.</p></section>
   return <section className="alert" aria-labelledby="compatibility-heading">
     <h2 id="compatibility-heading">{rejected ? 'You marked this meal not compatible' : 'Check the hard restrictions first'}</h2>
     <p>{restrictions ? `${restrictions}. ` : 'No hard restrictions apply now. '}{rejected ? 'It is left out of plans until you confirm it.' : 'This meal is left out of plans until you confirm it.'}{recipes.length > 1 && ` Your answer covers all ${recipes.length} of its recipes.`}</p>
     <p className="small">This is your own check. The app does not certify allergy safety.</p>
-    {canEdit && <><label className="check-label"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} /><span>I have checked this meal, and it works for everyone in our household.</span></label>
-    <p className="actions"><button disabled={!reviewed} onClick={() => onReview('approved')}>Confirm compatibility</button>{!rejected && <button onClick={() => onReview('rejected')}>Not compatible</button>}</p></>}
+    <label className="check-label"><input type="checkbox" checked={reviewed} onChange={(event) => setReviewed(event.target.checked)} /><span>I have checked this meal, and it works for everyone in our household.</span></label>
+    <p className="actions"><button disabled={!reviewed} onClick={() => onReview('approved')}>Confirm compatibility</button>{!rejected && <button onClick={() => onReview('rejected')}>Not compatible</button>}</p>
   </section>
 }
 

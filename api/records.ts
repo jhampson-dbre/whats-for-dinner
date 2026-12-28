@@ -292,7 +292,8 @@ export default {
     }
     const first = await readAffected(changes.map(({ kind, id }) => ({ kind, id })), [], [])
     if (first === 409) {
-      const replay = await db.rpc('write_household_records', writeParams)
+      // Only a write that already landed may be answered here. Without a revision a new one is refused, because nothing has checked it.
+      const replay = await db.rpc('write_household_records', { ...writeParams, p_expected_revision: null })
       return replay.error ? fail(500) : (replay.data as RpcResult).status === 200
         ? json({ revision: (replay.data as RpcResult).revision }) : fail((replay.data as RpcResult).status)
     }

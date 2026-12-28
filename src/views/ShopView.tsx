@@ -23,11 +23,12 @@ function GroceryRow({ state, plan, row, actions }: { state: AppStateV4; plan: Pl
   const dinner = (slotId: string) => { const slot = plan.slots.find((item) => item.id === slotId)!; return `${dinnerName(state, slot)}, ${shortWeekday(slot.date)}` }
   return <li className={`grocery-row${checked ? ' checked' : ''}`}>
     <label className="check-label">
-      <input type="checkbox" aria-label={row.label} disabled={!canEdit && isUnavailable(row)} checked={checked} ref={(input) => { if (input) input.indeterminate = partly }} onChange={() => actions.onMark(row.id, checked ? 'skipped' : 'available')} />
+      <input type="checkbox" aria-label={row.label} disabled={!canEdit && row.marked} checked={checked} ref={(input) => { if (input) input.indeterminate = partly }} onChange={() => actions.onMark(row.id, checked ? 'skipped' : 'available')} />
       <span>
         <span className="item-name">{row.label}</span>{isUnavailable(row) && <> <span className="badge warning">{partly ? 'Rest unavailable' : 'Unavailable'}</span></>}
         {partly && <small>Partly checked. You have {have.map((line) => line.label).join(', ')}.</small>}
         {row.adjustByHand && <small>Adjust this amount by hand for the larger batch.</small>}
+        {!canEdit && row.marked && <small>Marked unavailable, so a grown-up has to change this one.</small>}
         <small>For {row.lines.map((line) => row.lines.length > 1 ? `${dinner(line.slotId)} (${line.label})` : dinner(line.slotId)).join('; ')}</small>
       </span>
     </label>
@@ -49,7 +50,7 @@ function Trip({ trip, number }: { trip: TripRecord; number: number }) {
 export function ShopView({ state, plans, plan, onChoose, onPlan, actions }: { state: AppStateV4; plans: Plan[]; plan?: Plan; onChoose: (planId: string) => void; onPlan: () => void; actions: ShopActions }) {
   const canEdit = useCanEdit()
   const choice = <WeekChoice plans={plans} plan={plan} onChoose={onChoose} />
-  if (!plan) return <>{choice}<section className="empty-state"><h2>{plans.length ? 'Choose a week to shop for' : 'Your list follows your plan'}</h2><p>{plans.length ? 'More than one week is confirmed.' : 'Confirm a week, and what its recipes need is listed here.'}</p>{canEdit && !plans.length && <button className="primary" onClick={onPlan}>Plan your first week</button>}</section></>
+  if (!plan) return <>{choice}<section className="empty-state"><h2>{plans.length ? 'Choose a week to shop for' : 'Your list follows your plan'}</h2><p>{plans.length ? 'More than one week is confirmed.' : canEdit ? 'Confirm a week, and what its recipes need is listed here.' : 'Once a week is planned, what its recipes need is listed here.'}</p>{canEdit && !plans.length && <button className="primary" onClick={onPlan}>Plan your first week</button>}</section></>
   const { rows, incompleteSlotIds, changedSinceTrip } = shoppingList(state, plan.id)
   const trips = shoppingHistory(state, plan.id)
   const slotOf = (slotId: string) => plan.slots.find((slot) => slot.id === slotId)!

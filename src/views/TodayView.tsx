@@ -81,7 +81,7 @@ export function TodayView({ state, today, first, upcoming, dinners, dinner, issu
         {capacity !== 'normal' && <p><span className="badge">{capacity === 'hands-off' ? 'Hands-off night' : 'Quick night'}</span></p>}
         {diners.length > 0 && <p className="muted">At dinner: {diners.map((diner) => diner.name).join(', ')}</p>}
         {blocked && <div className="row-issue">
-          {issues.map((issue) => <p key={issue}>{issueText(state, slot, issue)}</p>)}
+          {issues.map((issue) => <p key={issue}>{issueText(state, slot, issue, canEdit)}</p>)}
           {canEdit && issues.includes('compatibility') && <button className="text-button" onClick={() => actions.onReviewMeal(slot.mealId!)}>Review this meal</button>}
           {canEdit && issues.length === 1 && issues[0] === 'changed' && <button className="text-button" onClick={() => actions.onKeep(dinner)}>Keep it</button>}
         </div>}

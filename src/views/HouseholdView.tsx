@@ -90,7 +90,7 @@ export function HouseholdView({ state, access, data, actions }: {
       </section>
       <section className="surface" aria-labelledby="restrictions-heading">
         <h2 id="restrictions-heading" tabIndex={-1}>Hard restrictions</h2>
-        <p className="small muted">Never relaxed or guessed. You confirm each meal yourself.</p>
+        <p className="small muted">Never relaxed or guessed.{canEdit && ' You confirm each meal yourself.'}</p>
         {hardRestrictions.length > 0 && <ul className="action-list">{hardRestrictions.map((item) => {
           const diner = diners.find((person) => person.id === item.dinerId)
           return <li key={item.id}>{editing === item.id

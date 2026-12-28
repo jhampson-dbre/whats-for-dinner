@@ -154,5 +154,23 @@ it('lets a tablet signed in with a code look at everything and check off shoppin
   fireEvent.click(screen.getByRole('button', { name: 'Check for updates' }))
   await waitFor(() => expect(screen.getByRole('checkbox', { name: '2 carrots' })).toBeDisabled(), slow)
   expect(screen.getByRole('checkbox', { name: '1 cup lentils' })).toBeEnabled()
+
+  // A check made while a grown-up marked the same item is not offered again, because it would be refused.
+  const both = await latest()
+  creator.commit(setAvailability(both, 'week', shoppingList(both, 'week').rows[0].id, 'unavailable'), both)
+  await waitFor(() => expect(creator.getSnapshot().save).toBe('saved'), slow)
+  fireEvent.click(screen.getByRole('checkbox', { name: '1 cup lentils' }))
+  await screen.findByText(/only a grown-up can change back/, undefined, slow)
+  expect(screen.queryByRole('button', { name: /my change/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Use the household’s version' }))
+  await screen.findByText('Saved for your household.', undefined, slow)
+
+  // A repeated write is answered from its first result, and one sent for a later revision is never applied.
+  const send = (body: object) => records.fetch(new Request('https://dinner.example/api/records', { method: 'POST', headers: { authorization: `Bearer ${cook}` }, body: JSON.stringify({ householdId, ...body }) }))
+  await latest()
+  const { revision } = creator.getSnapshot()
+  const change = { expectedRevision: revision, idempotencyKey: 'again', changes: [{ kind: 'meal', id: 'stew', value: { id: 'stew', name: 'Stew', active: true } }] }
+  const answers = [await send(change), await send(change), await send({ ...change, expectedRevision: revision! + 5, idempotencyKey: 'early' })]
+  expect(answers.map(({ status }) => status)).toEqual([200, 200, 409])
   expect(localStorage.getItem('whats-for-dinner.app-state')).toBe('this-browser-only')
 }, 90_000)
