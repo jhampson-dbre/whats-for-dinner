@@ -91,7 +91,7 @@ function daysFromOtherWeeks(state: PlannerState, startDate: string): (mealId: st
   return (mealId, date) => Math.min(...(dates.get(mealId) ?? []).map((other) => Math.abs(Date.parse(date) - other) / 86_400_000), Infinity)
 }
 
-function initialPlan(state: PlannerState, startDate: string, optionalAction: OptionalAction = 'fallback', takeoutDates: string[] = [], rest = true): WeeklyPlan {
+function initialPlan(state: PlannerState, startDate: string, optionalAction: OptionalAction = 'fallback', takeoutDates: string[] = [], rest = true, needLeftovers: string[] = []): WeeklyPlan {
   const outcomes = correctedOutcomes(state.outcomes)
   const excluded: Excluded[] = state.meals.flatMap((meal) => {
     if (!meal.active) return [{ mealId: meal.id, reason: 'Meal is inactive.' }]
@@ -167,25 +167,26 @@ function initialPlan(state: PlannerState, startDate: string, optionalAction: Opt
         ...(effort !== undefined ? observed.length ? [`Observed elapsed time is ${Math.round(observed.reduce((total, value) => total + value, 0) / observed.length)} minutes.`] : [] : ['Timing is unknown, so effort/time fit has no points.']),
         adaptation ? meal === optionalMeal && optionalAction === 'adapt' ? `Uses shared adaptation with ${adaptation.recipe.title ?? adaptation.recipe.id}.` : 'A saved shared-meal adaptation is available (12 adaptation).' : 'No saved shared-meal adaptation is needed.',
         used ? 'Used again after other options.' : 'Keeps this week varied (12 variety).',
-        ...(!used && away < restFor && meal !== optionalMeal ? ['Comes back sooner than usual, because nothing better suited was available.'] : []),
+        ...(rest && !used && away < restFor && meal !== optionalMeal ? ['Comes back sooner than usual, because nothing better suited was available.'] : []),
         ...(plannedLeftovers ? ['Planned leftovers reserve one later dinner (8 leftover fit).'] : []),
         `${learning.confidence}: ${learning.confidence === 'Estimated' ? 'no household outcomes yet.' : learning.confidence === 'Learning' ? 'one or two household outcomes.' : 'three or more household outcomes.'}`,
       ] }]
     })
-    // A rested dinner may have taken the place of one whose leftovers would cover this night.
-    if (!ranked.length && rest) return initialPlan(state, startDate, optionalAction, takeoutDates, false)
+    // A rested dinner may have taken the place of one whose leftovers would cover this night, so plan for those first. Failing that, ignore rest.
+    if (!ranked.length && rest) return needLeftovers.includes(date) ? initialPlan(state, startDate, optionalAction, takeoutDates, false) : initialPlan(state, startDate, optionalAction, takeoutDates, true, [...needLeftovers, date])
     if (!ranked.length) return { kind: 'no-eligible', excluded, nextStep: 'Add or confirm a meal that fits every constrained or hands-off night.', blockedDates: [{ date, capacity }] }
     const leastUsed = Math.min(...ranked.map((item) => item.used))
     const pool = ranked.filter((item) => item.used === leastUsed)
     const lastCooking = [...slots].reverse().find((slot) => slot.leftoverFrom === undefined)?.mealId
-    const nextTo = (item: typeof pool[number]) => item.meal.id === lastCooking || (rest && item.away <= 1)
+    const covers = (item: typeof pool[number]) => item.leftoverDay !== undefined && needLeftovers.includes(dateAfter(startDate, item.leftoverDay))
     const byScore = (a: typeof pool[number], b: typeof pool[number]) => b.score - a.score
     // Liked dinners outscore untried ones, so rest comes before score. Resting never helps a disliked dinner.
     const best = (items: typeof pool) => [...items].sort((a, b) => {
-      const neighbor = Number(nextTo(a)) - Number(nextTo(b))
-      if (neighbor || !rest) return neighbor || byScore(a, b) || a.meal.id.localeCompare(b.meal.id)
+      const first = Number(covers(b)) - Number(covers(a)) || Number(a.meal.id === lastCooking) - Number(b.meal.id === lastCooking)
+      if (first || !rest) return first || byScore(a, b) || a.meal.id.localeCompare(b.meal.id)
       const rested = a.away >= restFor
-      return Number(a.mostlyRejected) - Number(b.mostlyRejected)
+      return Number(a.away <= 1) - Number(b.away <= 1)
+        || Number(a.mostlyRejected) - Number(b.mostlyRejected)
         || Number(b.away >= restFor) - Number(rested)
         || (rested ? byScore(a, b) || longestAway(a.away, b.away) : longestAway(a.away, b.away) || byScore(a, b))
         || a.meal.id.localeCompare(b.meal.id)

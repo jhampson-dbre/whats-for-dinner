@@ -140,8 +140,11 @@ A dinner confirmed for the night before or after is avoided when another least-u
 fits. Drafts, takeout, and unfinished dinners in the week being planned do not count.
 
 Rest is a preference and adds no points to the score. It never overrides **Use this
-meal** or **Make it work for us**, and when resting would leave a night that nothing
-fits, the week is planned without it.
+meal** or **Make it work for us**. When a night has nothing that fits, the week is
+planned again with a dinner whose planned leftovers cover that night placed first, and
+the other nights still vary. Only if that also fails is the week planned by score alone,
+without rest or the rules in the paragraph above. The unfamiliar meal offered is the one
+confirmed furthest from the week's start, then by stable ID.
 
 Constrained-night fit measures hands-on effort rather than total elapsed cooking time.
 Use the unrounded average of defined `activeEffortMinutes` from corrected outcomes when

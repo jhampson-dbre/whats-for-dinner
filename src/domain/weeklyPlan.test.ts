@@ -353,6 +353,28 @@ describe('weekly plan', () => {
       expect(plan(buildWeeklyPlan(state, '2026-08-17')).slots[3]).toMatchObject({ kind: 'leftover', mealId: 'chili' })
     })
 
+    it('varies the other nights when every week needs leftovers for a hands-off night', () => {
+      const meals = [meal('chili', { plannedLeftoverDinner: true }), ...library(60)]
+      const plans: ReturnType<typeof confirmed>[] = []
+      const others: string[] = []
+      for (let week = 0; week < 6; week++) {
+        const start = addDays('2026-08-17', week * 7)
+        const { slots } = plan(buildWeeklyPlan({ ...base, meals, plans, household: { ...base.household, scheduleExceptions: [{ date: addDays(start, 3), handsOff: true }] } } as Parameters<typeof buildWeeklyPlan>[0], start))
+        expect(slots[3]).toMatchObject({ kind: 'leftover', mealId: 'chili' })
+        const rest = slots.filter((slot) => slot.mealId !== 'chili')
+        expect(rest.flatMap((slot) => slot.reasons).join(' ')).not.toContain('sooner than usual')
+        others.push(...rest.map((slot) => slot.mealId))
+        plans.push(confirmed(`week-${week}`, start, slots.map((slot) => slot.mealId)))
+      }
+      expect(new Set(others).size).toBe(30)
+    })
+
+    it('does not repeat last night to avoid the next confirmed night', () => {
+      const state = { ...base, meals: [meal('strong'), meal('weak')], plans: [confirmed('last', '2026-08-16', ['strong']), confirmed('next', '2026-08-24', ['weak'])] }
+      const ids = plan(buildWeeklyPlan(state, '2026-08-17')).slots.map((slot) => slot.mealId)
+      expect(ids.every((id, index) => id !== ids[index + 1])).toBe(true)
+    })
+
     it('keeps the chosen unfamiliar meal and its fallback whatever was planned the night before', () => {
       const meals = [meal('f'), meal('g'), meal('new', { provisional: true })]
       const only = { ...base, household: { ...base.household, scheduleExceptions: [{ date: '2026-08-17', handsOff: true }] }, meals, recipes: ['f', 'new'].map((id) => ({ id: `${id}-r`, mealId: id, handsOffSlowCooker: true })), plans: [confirmed('last', '2026-08-16', ['f'])] }
