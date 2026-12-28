@@ -96,6 +96,15 @@ describe('always swaps', () => {
   })
 })
 
+it('reads egg-less as one word in what a swap is from and for', () => {
+  const swap = (from: string, use: string): Swap => ({ id: 'x', from, use })
+  expect(text('2 tbsp egg-less mayo', swap('egg-less mayo, mayo', 'Acme spread'))).toBe('2 tbsp Acme spread')
+  expect(text('2 tbsp Egg-Less Mayo', swap('egg-less mayo', 'Acme spread'))).toBe('2 tbsp Acme spread')
+  expect(text('2 tbsp eggless mayo', swap('egg-less mayo', 'Acme spread'))).toBe('2 tbsp Acme spread')
+  expect(text('2 tbsp mayo', swap('mayo', 'egg-less mayo'))).toBe('2 tbsp egg-less mayo')
+  expect(text('2 tbsp egg-less mayo', swap('mayo', 'egg-less mayo'))).toBe('2 tbsp egg-less mayo')
+})
+
 describe('our version of one recipe', () => {
   it('changes one line, remembers what it said, and can go back', () => {
     const next = swapInRecipe(household(), 'Soup-r', '1 cup heavy cream', { use: ' 1 cup  blended beans ', avoid: 'Acme' })

@@ -1,4 +1,5 @@
 import { leftoverConsumer } from '../domain/dinnerIssues'
+import { nameSentence } from '../domain/groceryGroups'
 import { correctedOutcomes } from '../domain/outcomes'
 import { mealRecipes } from '../domain/upkeep'
 import type { AppStateV4 } from '../state/schema'
@@ -25,6 +26,7 @@ function facts(state: AppStateV4, base: AppStateV4, isNew: (kind: 'meals' | 'rec
   for (const diner of state.household.diners) add(`diner:${diner.id}`, 'Household', 'Diner', `${diner.name}${diner.active ? '' : ' (removed)'}`)
   for (const item of state.household.hardRestrictions) add(`restriction:${item.id}`, 'Household', 'Hard restriction', `${item.label}, for ${[...base.household.diners, ...state.household.diners].find((diner) => diner.id === item.dinerId)?.name ?? 'everyone'}`)
   for (const item of state.household.swaps ?? []) add(`swap:${item.id}`, 'Household', 'Always swap', `${item.use}, for ${item.from}${item.avoid ? `. Not ${item.avoid}` : ''}`)
+  for (const item of state.household.groceryNames ?? []) add(`grocery-name:${item.id}`, 'Household', 'Shopping list name', `${nameSentence(item)}${item.checkedFor?.length ? `. Checked for ${item.checkedFor.join(', ')}` : ''}`)
   for (const item of state.household.scheduleExceptions) add(`night:${item.date}`, fullDate(item.date), 'Cooking availability', capacities[item.handsOff ? 'hands-off' : item.constrained ? 'constrained' : 'normal'])
 
   for (const meal of state.meals) {

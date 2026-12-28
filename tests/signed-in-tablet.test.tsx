@@ -131,6 +131,7 @@ it('lets a tablet signed in with a code look at everything and check off shoppin
     (state) => ({ ...state, meals: state.meals.map((meal) => ({ ...meal, name: 'Candy' })) }),
     (state) => ({ ...state, household: { ...state.household, diners: [] , hardRestrictions: [{ id: 'nuts', label: 'Nuts' }] } }),
     (state) => ({ ...state, plans: state.plans.map((plan) => ({ ...plan, slots: plan.slots.map((slot) => ({ ...slot, cookingStartedAt: '2026-12-28T00:00:00.000Z' })) })) }),
+    (state) => ({ ...state, household: { ...state.household, groceryNames: [{ id: 'name', name: 'carrot', as: 'lentil' }] } }),
     (state) => setAvailability(state, 'week', shoppingList(state, 'week').rows[1].id, 'unavailable'),
     (state) => confirmTrip(state, 'week', '2026-12-28T00:00:00.000Z'),
     // One forbidden change is enough to refuse a permitted one sent with it.

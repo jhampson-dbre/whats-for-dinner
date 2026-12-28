@@ -315,6 +315,17 @@ Grocery consolidation:
 - Combines quantities only when units are directly compatible.
 - Preserves original recipe lines for traceability.
 - Leaves ambiguous items separate.
+- Lists one thing to buy once, however recipes phrase it, with amounts in different units
+  side by side and every original wording in sight. This is worked out when the list is
+  shown. Recipes, saved items, and shopping history are not changed by it.
+- Lets the household combine two items, or list a wording separately, and remembers it for
+  every week. A word the app does not know keeps an item apart.
+- Never combines items that are known to differ in something a hard restriction is about.
+  When someone combines two items and the app cannot tell, they have to confirm that the
+  two are the same for the restrictions there are, and such a match is not used while a
+  newer restriction is unconfirmed. Ways to cut, cook, or prepare one ingredient, and
+  names the app has for one thing, count as the same without a question. What is swapped, or has a brand not to buy, is only combined with its own
+  kind.
 - Identifies meals whose ingredients are incomplete.
 - Never presents a partial grocery list as complete.
 
@@ -462,7 +473,7 @@ semantics were its only schema-version changes:
   use non-negative integer minutes.
 
 - `household`: diners, hard restrictions, household schedule exceptions, and optional
-  always swaps (V4 only).
+  always swaps and shopping list names (V4 only).
 - `meals`: active state, provisional attributes, safety-review state, recipe references,
   adaptations, and linked recovery meals.
 - `recipes`: source metadata, optional meal association, ingredients, method, serving

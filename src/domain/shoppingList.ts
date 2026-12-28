@@ -66,7 +66,7 @@ function needs(state: AppStateV4, plan: Plan, mayTake: (slotId: string, item: It
   return all
 }
 
-function statusOf(lines: Array<{ checked: boolean; unavailable: boolean }>): RowStatus {
+export function statusOf(lines: Array<{ checked: boolean; unavailable: boolean }>): RowStatus {
   const checked = lines.filter((line) => line.checked).length
   if (checked === lines.length) return 'checked'
   if (lines.some((line) => line.unavailable)) return checked ? 'rest-unavailable' : 'unavailable'
@@ -156,6 +156,23 @@ export function setAvailability(state: AppStateV4, planId: string, id: string, a
   const saved = findPlan(next, planId)!
   const refilled = needs(next, saved).filter((need) => need.key === key && need.item?.availability === 'available' && found.needs.some((prior) => prior.slotId === need.slotId))
   return refilled.length ? withItems(next, saved, [...itemsOf(saved), ...refilled.map((need) => ({ ...newItem(need, 'skipped'), perishable: need.item!.perishable }))]) : next
+}
+
+/**
+ * The same for several rows that are one thing to buy. Food bought for one date can take over from another, so each row
+ * is only changed if it still stands as it did: to undo a mark never unchecks what turned out to be bought.
+ */
+export function setEachAvailability(state: AppStateV4, planId: string, ids: string[], availability: Availability): AppStateV4 {
+  const plan = findPlan(state, planId)
+  if (!plan) return state
+  const standing = (from: AppStateV4) => new Map(rowsWithNeeds(from, findPlan(from, planId)!).map(({ row }) => [row.id, row.status === 'checked' ? 'checked' : row.status === 'open' || row.status === 'partly-checked' ? 'open' : 'unavailable']))
+  const before = standing(state)
+  const pass = (from: AppStateV4) => ids.reduce((next, id) => {
+    const now = standing(next).get(id)
+    return now !== undefined && (availability === 'skipped' ? now !== before.get(id) : now === 'checked') ? next : setAvailability(next, planId, id, availability)
+  }, from)
+  // One row can also take what another was just checked with.
+  return availability === 'available' && ids.length > 1 ? pass(pass(state)) : pass(state)
 }
 
 /** Takes back what was marked for items that `changed`, unless it was bought for a dinner that is over. */

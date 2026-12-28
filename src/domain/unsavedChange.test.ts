@@ -115,6 +115,29 @@ describe('putting an unsaved change onto the household’s version', () => {
     expect(changeRows(base, draft, current)).toContainEqual(expect.objectContaining({ field: 'Always swap', mine: 'our milk, for milk' }))
   })
 
+  it('puts two people’s shopping list names together, and asks again where they disagree', () => {
+    const teach = (id: string, name: string, as: string): Change => (state) => { state.household.groceryNames = [...state.household.groceryNames ?? [], { id, name, as }] }
+    const names = (result: ReturnType<typeof saved>) => result.next.household.groceryNames?.map(({ name, as }) => `${name} > ${as}`).sort()
+    const start = teach('a', 'zorbo', 'bean')
+    const edit = (as: string): Change => (state) => { state.household.groceryNames![0].as = as }
+    const remove: Change = (state) => { delete state.household.groceryNames }
+    expect(names(saved(teach('b', 'leek', 'onion'), teach('c', 'yam', 'potato'), start))).toEqual(['leek > onion', 'yam > potato', 'zorbo > bean'])
+    // An unrelated change keeps what someone else taught, and nothing is saved where there is none.
+    expect(names(saved(meal('tacos', { name: 'New' }), start))).toEqual(['zorbo > bean'])
+    expect(saved(meal('tacos', { name: 'New' }), noChange).next.household).not.toHaveProperty('groceryNames')
+    expect(saved(remove, noChange, start).next.household).not.toHaveProperty('groceryNames')
+    expect(names(saved(start, teach('b', 'zorbo', 'bean')))).toEqual(['zorbo > bean'])
+    expect(reason(start, teach('b', 'zorbo', 'lentil'))).toMatch(/How zorbo is listed was changed/)
+    // Bean became lentil, so what is listed as bean would be left behind.
+    expect(reason(start, teach('b', 'bean', 'lentil'))).toMatch(/How bean is listed was changed/)
+    expect(reason(edit('pea'), edit('lentil'), start)).toMatch(/How zorbo is listed was changed/)
+    expect(reason(remove, edit('lentil'), start)).toMatch(/How zorbo is listed was changed/)
+    expect(reason(edit('pea'), remove, start)).toMatch(/was removed in the meantime/)
+    expect(saved(edit('pea'), edit('pea'), start).replaces).toBe(false)
+    const { base, draft, current } = both((state) => { start(state); state.household.groceryNames![0].checkedFor = ['Dairy'] }, teach('b', 'leek', 'leek'))
+    expect(changeRows(base, draft, current)).toEqual([expect.objectContaining({ field: 'Shopping list name', mine: 'zorbo is listed as bean. Checked for Dairy' }), expect.objectContaining({ household: 'leek is listed on its own' })])
+  })
+
   it('does not put two edits of one restriction together', () => {
     const start = restrict('nuts', 'Nuts')
     const edit = (change: object): Change => (state) => { Object.assign(state.household.hardRestrictions[0], change) }

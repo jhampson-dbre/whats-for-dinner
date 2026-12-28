@@ -110,6 +110,11 @@ button.dinner-title:hover { color: var(--cobalt); background: none; text-decorat
 .grocery-row small { color: var(--secondary); }
 .grocery-row .item-name { font-weight: 600; }
 .grocery-row.checked .item-name { color: var(--secondary); text-decoration: line-through; }
+.grocery-row > .check-label { min-width: 0; overflow-wrap: anywhere; }
+.grocery-row .check-label > span { min-width: 0; }
+.grocery-names { grid-column: 1 / -1; padding-left: 32px; font-size: .875rem; }
+.grocery-names .action-list li { flex-wrap: nowrap; padding: 2px 0; }
+.grocery-names .text-button { flex: none; }
 .grocery-actions { display: grid; justify-items: end; align-content: start; font-size: .875rem; }
 .grocery-actions .check-label { gap: 8px; }
 .history-list { padding: 0; list-style: none; font-size: .875rem; }
