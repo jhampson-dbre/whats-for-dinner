@@ -1,3 +1,4 @@
+import { leftoverConsumer } from '../domain/dinnerIssues'
 import { correctedOutcomes } from '../domain/outcomes'
 import { mealRecipes } from '../domain/upkeep'
 import type { AppStateV4 } from '../state/schema'
@@ -22,7 +23,7 @@ function facts(state: AppStateV4, base: AppStateV4, isNew: (kind: 'meals' | 'rec
   const mealName = (id: string) => state.meals.find((meal) => meal.id === id)?.name ?? 'Meal'
 
   for (const diner of state.household.diners) add(`diner:${diner.id}`, 'Household', 'Diner', `${diner.name}${diner.active ? '' : ' (removed)'}`)
-  for (const item of state.household.hardRestrictions) add(`restriction:${item.id}`, 'Household', 'Hard restriction', `${item.label}, for ${state.household.diners.find((diner) => diner.id === item.dinerId)?.name ?? 'everyone'}`)
+  for (const item of state.household.hardRestrictions) add(`restriction:${item.id}`, 'Household', 'Hard restriction', `${item.label}, for ${[...base.household.diners, ...state.household.diners].find((diner) => diner.id === item.dinerId)?.name ?? 'everyone'}`)
   for (const item of state.household.scheduleExceptions) add(`night:${item.date}`, fullDate(item.date), 'Cooking availability', capacities[item.handsOff ? 'hands-off' : item.constrained ? 'constrained' : 'normal'])
 
   for (const meal of state.meals) {
@@ -50,10 +51,17 @@ function facts(state: AppStateV4, base: AppStateV4, isNew: (kind: 'meals' | 'rec
   }
   // A renamed meal is one change, not one for each dinner it is planned for.
   const named = { ...state, meals: state.meals.map((meal) => ({ ...meal, name: base.meals.find((item) => item.id === meal.id)?.name ?? meal.name })) }
+  // The recipe and the source of leftovers can change under the same meal.
+  const dinner = (slot: AppStateV4['plans'][number]['slots'][number]) => {
+    const title = dinnerTitle(named, slot)
+    const recipe = leftoverConsumer(slot) ? undefined : [...base.recipes, ...state.recipes].find((item) => item.id === slot.recipeId)?.title
+    const source = state.plans.flatMap((plan) => plan.slots).find((item) => item.id === (slot.leftoverFromSlotId ?? state.leftoverLots.find((lot) => lot.id === slot.leftoverLotIds?.[0])?.sourceSlotId))
+    return `${title}${recipe && recipe !== title ? ` (${recipe})` : ''}${source ? ` from ${weekday(source.date)}` : ''}`
+  }
   for (const plan of state.plans) {
     if (isNew('plans', plan.id)) { if (plan.slots.length) add(`plan:${plan.id}`, `Week of ${planDates(plan)}`, 'New week', plan.slots.map((slot) => `${weekday(slot.date)}: ${dinnerTitle(state, slot)}`).join('\n')); continue }
     for (const slot of plan.slots) {
-      add(`slot:${slot.id}:dinner`, fullDate(slot.date), 'Dinner', dinnerTitle(named, slot))
+      add(`slot:${slot.id}:dinner`, fullDate(slot.date), 'Dinner', dinner(slot))
       add(`slot:${slot.id}:progress`, fullDate(slot.date), 'Progress', slot.dinnerReadyAt ? 'Dinner recorded' : slot.cookingStartedAt ? 'Cooking started' : 'Not started')
       const outcome = correctedOutcomes(state.outcomes.filter((item) => item.planSlotId === slot.id)).at(-1)
       if (outcome) add(`slot:${slot.id}:feedback`, fullDate(slot.date), 'Feedback', feedbackText(state, outcome))

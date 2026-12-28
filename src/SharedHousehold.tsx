@@ -82,6 +82,7 @@ const unsavedText = {
 
 export function SharedSaveStatus({ shared: { household, snapshot }, blocked, onDropped, onReapplied }: { shared: Shared; blocked: number; onDropped: () => void; onReapplied: () => void }) {
   const { save, state, base, draft, changedBy, refreshFailed } = snapshot
+  const [refused, setRefused] = useState<AppStateV4>()
   const alert = useRef<HTMLDivElement>(null)
   // The page is long. Bring the notice into view, or an edit further down would just seem to vanish.
   useEffect(() => { alert.current?.focus() }, [save, blocked])
@@ -93,8 +94,8 @@ export function SharedSaveStatus({ shared: { household, snapshot }, blocked, onD
   )
   return (
     <div className={`save-alert${compared ? ' conflict' : ''}`} role="alert" tabIndex={-1} ref={alert}>
-      {compared && reapplied ? <SaveConflict who={people(changedBy)} {...compared} current={state} reapplied={reapplied} onKeep={drop}
-        onReapply={() => { if (reapplied.kind === 'ready' && household.reapply(reapplied.next, state).accepted) onReapplied() }} /> : <>
+      {compared && reapplied ? <SaveConflict who={people(changedBy)} {...compared} current={state} reapplied={reapplied} refused={refused === state} onKeep={drop}
+        onReapply={() => { if (reapplied.kind === 'ready') { if (household.reapply(reapplied.next, state).accepted) onReapplied(); else setRefused(state) } }} /> : <>
         <p>{save === 'conflict' ? 'Someone else changed your household first, so your change was not saved.' : `${unsavedText[save]} Finish with it before you change anything else.`}</p>
         {refreshFailed && <p>The household’s latest version could not be loaded.</p>}
         <p className="actions">

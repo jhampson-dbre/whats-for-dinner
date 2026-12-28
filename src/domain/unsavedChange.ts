@@ -11,8 +11,11 @@ type Household = AppStateV4['household']
 type Shopping = NonNullable<Plan['shopping']>
 
 export type Reapplied =
-  /** `rechecks` counts meals whose earlier confirmation no longer covers what they are checked against. */
-  | { kind: 'ready'; next: AppStateV4; rechecks: number }
+  /**
+   * `rechecks` counts meals whose earlier confirmation no longer covers what they are checked against.
+   * `replaces` says that something they changed would not be kept.
+   */
+  | { kind: 'ready'; next: AppStateV4; rechecks: number; replaces: boolean }
   | { kind: 'redo'; reason: string }
 
 /** Thrown inside, and returned as `redo`: the change has to be made again from the household's version. */
@@ -53,9 +56,15 @@ const mergeFields = <T extends object>(before: T, mine: T, theirs: T): T => take
 function mergeHousehold(base: Household, draft: Household, current: Household): Household {
   const nights = (household: Household, date: string) => household.scheduleExceptions.filter((item) => item.date === date)
   const dates = [...new Set([...base.scheduleExceptions, ...draft.scheduleExceptions].map((item) => item.date))].filter((date) => !sameValue(nights(base, date), nights(draft, date)))
+  // What a restriction says and who it is for are one statement. Half of each would be one that nobody made.
+  const removed = base.hardRestrictions.find((item) => !byId(draft.hardRestrictions).has(item.id) && byId(current.hardRestrictions).has(item.id) && !sameValue(byId(current.hardRestrictions).get(item.id), item))
+  if (removed) throw new Redo(`${removed.label} was changed in the meantime. Look at the restriction again before you remove it.`)
   return {
     diners: mergeList(base.diners, draft.diners, current.diners, mergeFields),
-    hardRestrictions: mergeList(base.hardRestrictions, draft.hardRestrictions, current.hardRestrictions, mergeFields),
+    hardRestrictions: mergeList(base.hardRestrictions, draft.hardRestrictions, current.hardRestrictions, (before, mine, theirs) => {
+      if (!sameValue(before, theirs) && !sameValue(mine, theirs)) throw new Redo(`${before.label} was changed in the meantime. Look at the restriction again before you change it.`)
+      return mine
+    }),
     // One date has one setting, whoever made its record.
     scheduleExceptions: [...current.scheduleExceptions.filter((item) => !dates.includes(item.date)), ...draft.scheduleExceptions.filter((item) => dates.includes(item.date))],
   }
@@ -130,7 +139,23 @@ function checkNames(draft: AppStateV4, base: AppStateV4, next: AppStateV4) {
   if (imported) throw new Redo(`${imported.title} is already in the household’s version.`)
 }
 
-function checkDinners(base: AppStateV4, draft: AppStateV4, current: AppStateV4, next: AppStateV4) {
+/** Whether anything they changed since `base` is missing from `next`. */
+function replacesTheirs(base: AppStateV4, current: AppStateV4, next: AppStateV4): boolean {
+  const records = ({ household, meals, recipes, plans, leftoverLots, outcomes }: AppStateV4) => new Map<string, object>([
+    ...household.diners.map((item) => [`diner ${item.id}`, item] as const), ...household.hardRestrictions.map((item) => [`restriction ${item.id}`, item] as const),
+    ...household.scheduleExceptions.map((item) => [`night ${item.date}`, item] as const),
+    ...meals.map((item) => [`meal ${item.id}`, item] as const), ...recipes.map((item) => [`recipe ${item.id}`, item] as const),
+    ...plans.flatMap((plan) => [...plan.slots.map((item) => [`slot ${item.id}`, item] as const), ...(plan.shopping?.items ?? []).map((item) => [`item ${plan.id} ${item.id}`, item] as const)]),
+    ...leftoverLots.map((item) => [`lot ${item.id}`, item] as const), ...outcomes.map((item) => [`outcome ${item.id}`, item] as const),
+  ])
+  const [before, theirs, after] = [records(base), records(current), records(next)]
+  return [...theirs].some(([key, item]) => { const kept = after.get(key); const changed = changedKeys(before.get(key) ?? {}, item); return changed.length > 0 && (!kept || changedKeys(item, kept).some((field) => changed.includes(field))) })
+    // Something they removed, such as a restriction, comes back.
+    || [...before.keys()].some((key) => !theirs.has(key) && after.has(key))
+}
+
+/** `unchecked` is `next` before any meal lost its confirmation. Only a dinner that this person did not touch is judged by it. */
+function checkDinners(base: AppStateV4, draft: AppStateV4, current: AppStateV4, next: AppStateV4, unchecked: AppStateV4) {
   const find = (state: AppStateV4, planId: string, slotId: string) => { const plan = state.plans.find((item) => item.id === planId); const slot = plan?.slots.find((item) => item.id === slotId); return plan && slot ? { plan, slot } : undefined }
   const issues = (state: AppStateV4, planId: string, slotId: string) => { const found = find(state, planId, slotId); return found ? dinnerIssues(state, found.plan, found.slot) : [] }
   const ownChange = (planId: string, slotId: string) => { const [was, mine] = [find(base, planId, slotId), find(draft, planId, slotId)]; return Boolean(mine) && (!was || changedKeys(was.slot, mine!.slot).some((key) => dinnerFields.includes(key))) }
@@ -144,8 +169,10 @@ function checkDinners(base: AppStateV4, draft: AppStateV4, current: AppStateV4, 
       throw new Redo('Fresh food was bought for a dinner you changed. Look at it again before you change it.')
     }
     for (const slot of plan.slots) {
-      const known = [...issues(draft, plan.id, slot.id), ...(ownChange(plan.id, slot.id) ? [] : issues(current, plan.id, slot.id))]
-      if (dinnerIssues(next, plan, slot).some((issue) => !known.includes(issue))) throw new Redo('A planned dinner would no longer work with both changes. Make yours again from the household’s version.')
+      // Starting to cook relies on the same checks as choosing the dinner.
+      const mine = ownChange(plan.id, slot.id) || Boolean(slot.cookingStartedAt && !find(current, plan.id, slot.id)?.slot.cookingStartedAt)
+      const known = [...issues(draft, plan.id, slot.id), ...(mine ? [] : issues(current, plan.id, slot.id))]
+      if (dinnerIssues(mine ? next : unchecked, plan, slot).some((issue) => !known.includes(issue))) throw new Redo('A planned dinner would no longer work with both changes. Make yours again from the household’s version.')
     }
   }
   const used = next.plans.flatMap((plan) => plan.slots.flatMap((slot) => [...(slot.leftoverLotIds ?? []), ...(slot.leftoverFromSlotId ? [slot.leftoverFromSlotId] : [])]))
@@ -186,8 +213,8 @@ export function reapplyChange(base: AppStateV4, unsaved: AppStateV4, current: Ap
     // Without a restriction nothing has to be confirmed, so an old confirmation is dropped without a word.
     if (!next.household.hardRestrictions.length) rechecks = 0
     if (!validSharedState(next)) throw new Redo('Your change no longer fits the household’s version. Make it again from there.')
-    checkDinners(base, draft, current, rechecks ? { ...next, meals: merged.meals } : next)
-    return { kind: 'ready', next, rechecks }
+    checkDinners(base, draft, current, next, merged)
+    return { kind: 'ready', next, rechecks, replaces: replacesTheirs(base, current, merged) }
   } catch (error) {
     if (error instanceof Redo) return { kind: 'redo', reason: error.message }
     throw error

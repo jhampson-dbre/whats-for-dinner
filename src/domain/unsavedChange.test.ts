@@ -88,6 +88,31 @@ describe('putting an unsaved change onto the household’s version', () => {
     expect(reason((state) => { state.household.diners[0].active = false }, gone)).toMatch(/nobody at the table/)
   })
 
+  it('does not put two edits of one restriction together', () => {
+    const start = restrict('nuts', 'Nuts')
+    const edit = (change: object): Change => (state) => { Object.assign(state.household.hardRestrictions[0], change) }
+    expect(reason(edit({ dinerId: 'ava' }), edit({ label: 'Nuts and sesame' }), start)).toMatch(/Look at the restriction again/)
+    expect(reason((state) => { state.household.hardRestrictions = [] }, edit({ label: 'Nuts and sesame' }), start)).toMatch(/before you remove it/)
+    expect(reason(edit({ dinerId: 'ava' }), (state) => { state.household.hardRestrictions = [] }, start)).toMatch(/was removed in the meantime/)
+    expect(saved(edit({ dinerId: 'ava' }), edit({ dinerId: 'ava' }), start).next.household.hardRestrictions[0]).toEqual({ id: 'nuts', label: 'Nuts', dinerId: 'ava' })
+  })
+
+  it('does not start cooking a meal that now needs a check', () => {
+    const restricted = all(restrict('milk'), (state) => { state.meals.forEach((item) => { item.safetyReview = 'unknown' }) })
+    expect(reason(slot('mon', { cookingStartedAt: '2026-08-17T17:00:00.000Z' }), restricted, approved)).toMatch(/no longer work with both changes/)
+  })
+
+  it('says when it would replace something they changed, even under the same meal', () => {
+    const recipes: Change = (state) => { state.recipes.push({ id: 'mild', title: 'Mild tacos', mealId: 'tacos' }); state.meals[0].recipeIds!.push('mild') }
+    const [mild, soup] = [slot('mon', { recipeId: 'mild' }), slot('mon', { mealId: 'soup', recipeId: 'soup-r' })]
+    for (const [mine, theirs, own, household] of [[mild, soup, 'tacos (Mild tacos)', 'soup'], [soup, mild, 'soup', 'tacos (Mild tacos)']] as const) {
+      const { base, draft, current, result } = both(mine, theirs, recipes)
+      expect(result).toMatchObject({ kind: 'ready', replaces: true })
+      expect(changeRows(base, draft, current)).toEqual([expect.objectContaining({ field: 'Dinner', before: 'tacos', household, mine: own })])
+    }
+    expect(saved(mild, meal('soup', { name: 'Lentil soup' }), recipes).replaces).toBe(false)
+  })
+
   it('does not save the same name twice', () => {
     const curry = (id: string): Change => (state) => { state.meals.push({ id, name: 'Curry', active: true }) }
     expect(reason(curry('a'), curry('b'))).toBe('Curry is already in the household’s version.')
@@ -115,7 +140,7 @@ describe('putting an unsaved change onto the household’s version', () => {
 
   it('changes nothing in the household’s version when there is nothing to add', () => {
     const { current, result } = both(noChange, meal('tacos', { name: 'Fish tacos' }))
-    expect(result).toEqual({ kind: 'ready', next: current, rechecks: 0 })
+    expect(result).toEqual({ kind: 'ready', next: current, rechecks: 0, replaces: false })
   })
 })
 

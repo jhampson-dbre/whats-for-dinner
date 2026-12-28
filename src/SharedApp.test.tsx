@@ -392,6 +392,48 @@ describe('shared household app', () => {
     expect(within(alert).getAllByRole('button').map((button) => button.textContent)).toEqual(['Use the household’s version'])
   })
 
+  it('saves nothing when another dinner is chosen while a repair is being checked', async () => {
+    const server = serve(planned())
+    render(<App household={household} />)
+    await ready()
+    await openRepair()
+    saveDinner()
+    pickDinner('Takeout')
+    expect(await screen.findByText(/^The review changed before it could be saved/)).toBeInTheDocument()
+    expect(server.writes).toBe(0)
+  })
+
+  it('can still correct a recorded dinner after the household changes', async () => {
+    const state = planned()
+    Object.assign(state.plans[0].slots[0], { cookingStartedAt: '2026-08-17T17:00:00.000Z', dinnerReadyAt: '2026-08-17T18:00:00.000Z' })
+    const server = serve(state)
+    render(<App household={household} />)
+    await ready()
+    changeDinner('one')
+    server.write(rename('soup', 'Lentil soup'))
+    saveDinner()
+    expect(await screen.findByText(/Your household changed/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show what will change' }))
+    saveDinner()
+    expect(await screen.findByText('Dinner changed.')).toBeInTheDocument()
+    expect(server.state().plans[0].slots[0].mealId).toBeUndefined()
+  })
+
+  it('says when the household changes again while a conflict waits', async () => {
+    const server = serve(planned())
+    render(<App household={household} />)
+    await ready()
+    server.fail = (method) => { if (method !== 'POST') return undefined; server.fail = undefined; server.write(rename('tacos', 'Fish tacos')); return 409 }
+    addMeal('Curry')
+    await screen.findByRole('button', { name: 'Save my change too' })
+    server.write(rename('tacos', 'Shrimp tacos'))
+    await focus()
+    expect(await screen.findByText(/changed again since this opened/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Save my change too' }))
+    await ready()
+    expect(server.state().meals.map((meal) => meal.name)).toEqual(['Shrimp tacos', 'Pasta', 'Soup', 'Curry'])
+  })
+
   it('saves a failed change by itself once the device is back online', async () => {
     const server = serve(library())
     render(<App household={household} />)
