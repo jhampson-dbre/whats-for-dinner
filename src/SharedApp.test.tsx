@@ -4,7 +4,7 @@ import App from './App'
 import { changedRecords, fromRecords, toRecords } from './state/records'
 import type { AppStateV4 } from './state/schema'
 import { APP_STATE_STORAGE_KEY, createEmptyAppState } from './state/storage'
-import { changeDinner, go, openDinner } from './test/screens'
+import { addMeal, addRestriction, editRecipe, fillRecipe, changeDinner, go, openDinner } from './test/screens'
 
 const household = { householdId: '31a95af5-89dc-4858-9546-5c039852f63a', getAccessToken: async () => 'token' }
 
@@ -71,14 +71,12 @@ describe('shared household app', () => {
     expect(screen.getByRole('status')).toHaveTextContent('Loading your household')
     await ready()
     go('Recipes')
-    expect(screen.queryByLabelText('Meal name Pilot meal')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Pilot meal' })).not.toBeInTheDocument()
     go('Household')
     expect(screen.queryByText('Import backup')).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reset data' })).not.toBeInTheDocument()
-    go('Recipes')
 
-    fireEvent.change(screen.getByLabelText('Meal name'), { target: { value: 'Curry' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add meal' }))
+    addMeal('Curry')
     expect(screen.getByText('Saving for your household…')).toBeInTheDocument()
     await ready()
     expect(server.state().meals.map((meal) => meal.name)).toContain('Curry')
@@ -117,7 +115,7 @@ describe('shared household app', () => {
     await waitFor(() => expect(screen.queryByText('Weekly plan preview')).not.toBeInTheDocument())
     expect(screen.getByText(/Your household changed/)).toBeInTheDocument()
     go('Recipes')
-    expect(screen.getByLabelText('Meal name Fish tacos')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Fish tacos' })).toBeInTheDocument()
   })
 
   it('checks before confirming, so a stale repair is never applied', async () => {
@@ -242,12 +240,10 @@ describe('shared household app', () => {
     let release = () => {}
     const held = new Promise<void>((resolve) => { release = resolve })
     vi.stubGlobal('fetch', async (input: string, init: RequestInit) => { if (init.method === 'POST') await held; return fetchNow(input, init) })
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal name Soup'), { target: { value: 'Stew' } })
+    addMeal('Stew')
     go('Plan')
     fireEvent.click(save())
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal name Tacos'), { target: { value: 'Fish tacos' } })
+    addMeal('Curry')
     await act(async () => { release() })
     expect(await screen.findByText(nothingSaved)).toBeInTheDocument()
     await ready()
@@ -349,28 +345,26 @@ describe('shared household app', () => {
     const server = serve(planned())
     render(<App household={household} />)
     await ready()
-    go('Recipes')
-    server.write(rename('tacos', 'Fish tacos'))
-    fireEvent.change(screen.getByLabelText('Meal name Tacos'), { target: { value: 'Bean tacos' } })
+    server.fail = (method) => { if (method !== 'POST') return undefined; server.fail = undefined; server.write(rename('tacos', 'Fish tacos')); return 409 }
+    editRecipe('Tacos', { 'Meal name': 'Bean tacos' })
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Someone else changed your household first')
     expect(alert).toHaveTextContent('Meal: Bean tacos')
     expect(alert).toHaveFocus()
-    expect(screen.getByLabelText('Meal name Fish tacos')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Fish tacos' })).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Use the household’s version' }))
     await ready()
     expect(server.state().meals[0].name).toBe('Fish tacos')
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(document.querySelector('.save-alert')).not.toBeInTheDocument()
+    expect(screen.getByLabelText('Meal name')).toHaveValue('Bean tacos')
   })
 
   it('lets cooking start again once someone else has resolved a review', async () => {
     const server = serve(planned())
     render(<App household={household} />)
     await ready()
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Hard restriction'), { target: { value: 'Nuts' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
+    addRestriction('Nuts')
     await ready()
     openDinner('one')
     expect(screen.getByRole('button', { name: 'Start cooking Tacos' })).toBeDisabled()
@@ -383,12 +377,12 @@ describe('shared household app', () => {
     const server = serve(library())
     render(<App household={household} />)
     await ready()
-    go('Recipes')
     server.fail = (method) => method === 'POST' ? 500 : undefined
-    fireEvent.change(screen.getByLabelText('Meal name Soup'), { target: { value: 'Stew' } })
+    editRecipe('Soup', { 'Meal name': 'Stew' })
     await screen.findByText(/Your last change is not saved yet/)
     for (const [screenName, label, value, button] of [['Recipes', 'Meal name', 'Curry', 'Add meal'], ['Household', 'Diner name', 'Ben', 'Add diner'], ['Household', 'Hard restriction', 'Peanuts', 'Add restriction']] as const) {
       go(screenName)
+      if (screenName === 'Recipes') fireEvent.click(screen.getByRole('button', { name: 'Add a meal' }))
       const input = screen.getByLabelText(label)
       fireEvent.change(input, { target: { value } })
       input.focus()
@@ -403,6 +397,169 @@ describe('shared household app', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
     await ready()
     await waitFor(() => expect(server.state().household.hardRestrictions).toEqual([expect.objectContaining({ label: 'Peanuts' })]))
+  })
+
+  it('keeps a recipe draft open when it cannot be saved, or someone else changed the same field', async () => {
+    const server = serve(library())
+    render(<App household={household} />)
+    await ready()
+    server.fail = (method) => method === 'POST' ? 500 : undefined
+    addMeal('Curry')
+    await screen.findByText(/Your last change is not saved yet/)
+    fillRecipe('Soup', { 'Hands-on minutes': '35' })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText(/What you typed here is kept/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Hands-on minutes')).toHaveValue('35')
+    server.fail = undefined
+    fireEvent.click(screen.getByRole('button', { name: 'Try saving again' }))
+    await ready()
+
+    server.write((state) => ({ ...state, recipes: state.recipes.map((recipe) => recipe.id === 'soup-recipe' ? { ...recipe, prepMinutes: 10 } : recipe) }))
+    await focus()
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText(/Someone else changed the hands-on minutes while you were editing, so nothing was saved/)).toBeInTheDocument()
+    expect(screen.getByLabelText('Hands-on minutes')).toHaveValue('35')
+    expect(server.state().recipes.find((recipe) => recipe.id === 'soup-recipe')?.prepMinutes).toBe(10)
+  })
+
+  it('saves a recipe edit on top of an unrelated change that had not been seen yet', async () => {
+    const server = serve(library())
+    render(<App household={household} />)
+    await ready()
+    fillRecipe('Soup', { 'Method, one step per line': 'Simmer slowly' })
+    server.write(rename('pasta', 'Penne'))
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByRole('button', { name: 'Edit meal and recipe' })
+    expect(server.state().recipes.find((recipe) => recipe.id === 'soup-recipe')?.instructions).toEqual(['Simmer slowly'])
+    expect(server.state().meals.find((meal) => meal.id === 'pasta')?.name).toBe('Penne')
+  })
+
+  it('keeps the form and what was typed when someone saves in the same moment', async () => {
+    const server = serve(library())
+    render(<App household={household} />)
+    await ready()
+    fillRecipe('Soup', { 'Method, one step per line': 'Simmer slowly' })
+    server.fail = (method) => { if (method !== 'POST') return undefined; server.fail = undefined; server.write(rename('pasta', 'Penne')); return 409 }
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Use the household’s version' }))
+    await ready()
+    expect(screen.getByLabelText('Method, one step per line')).toHaveValue('Simmer slowly')
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await screen.findByRole('button', { name: 'Edit meal and recipe' })
+    expect(server.state().recipes.find((recipe) => recipe.id === 'soup-recipe')?.instructions).toEqual(['Simmer slowly'])
+  })
+
+  it('lets nobody type while a recipe is being saved, and goes on from a save that was retried', async () => {
+    const server = serve(library())
+    render(<App household={household} />)
+    await ready()
+    const method = () => screen.getByLabelText('Method, one step per line')
+    const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fillRecipe('Soup', { 'Method, one step per line': 'Simmer' })
+    server.fail = (verb) => verb === 'POST' ? 500 : undefined
+    save()
+    expect(method().closest('[inert]')).not.toBeNull()
+    expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument()
+    await screen.findByText(/This is not saved/)
+    expect(method().closest('[inert]')).toBeNull()
+    server.fail = undefined
+    fireEvent.click(screen.getByRole('button', { name: 'Try saving again' }))
+    await ready()
+    fireEvent.change(method(), { target: { value: 'Simmer\nServe' } })
+    save()
+    await screen.findByRole('button', { name: 'Edit meal and recipe' })
+    expect(server.state().recipes.find((recipe) => recipe.id === 'soup-recipe')?.instructions).toEqual(['Simmer', 'Serve'])
+  })
+
+  it.each([['fails', 500, 'Try saving again'], ['meets another change', 409, 'Use the household’s version']] as const)('keeps someone else’s ingredients when a save %s and the form is saved again', async (_case, status, settle) => {
+    const server = serve(library())
+    render(<App household={household} />)
+    await ready()
+    const soup = () => server.state().recipes.find((recipe) => recipe.id === 'soup-recipe')
+    const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    fillRecipe('Soup', { 'Method, one step per line': 'Simmer' })
+    server.write((state) => ({ ...state, recipes: state.recipes.map((recipe) => recipe.id === 'soup-recipe' ? { ...recipe, ingredients: ['1 cup peanuts'] } : recipe) }))
+    server.fail = (verb) => { if (verb !== 'POST') return undefined; server.fail = undefined; if (status === 409) server.write(rename('pasta', 'Penne')); return status }
+    save()
+    fireEvent.click(await screen.findByRole('button', { name: settle }))
+    await ready()
+    fireEvent.change(screen.getByLabelText('Method, one step per line'), { target: { value: 'Simmer\nServe' } })
+    save()
+    await screen.findByRole('button', { name: 'Edit meal and recipe' })
+    expect(soup()).toMatchObject({ ingredients: ['1 cup peanuts'], instructions: ['Simmer', 'Serve'] })
+  })
+
+  it('says so when an edit is refused after its form was left', async () => {
+    const server = serve(library())
+    render(<App household={household} />)
+    await ready()
+    fillRecipe('Soup', { 'Hands-on minutes': '35' })
+    server.write((state) => ({ ...state, recipes: state.recipes.map((recipe) => recipe.id === 'soup-recipe' ? { ...recipe, prepMinutes: 10 } : recipe) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    go('Household')
+    expect(await screen.findByText('Your changes to Soup were not saved. Open it and make them again.')).toBeInTheDocument()
+  })
+
+  it('still saves an edit when another change is made while it checks for updates', async () => {
+    const server = serve(library())
+    render(<App household={household} />)
+    await ready()
+    fillRecipe('Soup', { 'Hands-on minutes': '35' })
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    addMeal('Curry')
+    await waitFor(() => expect(server.state().recipes.find((recipe) => recipe.id === 'soup-recipe')?.prepMinutes).toBe(35))
+    expect(server.state().meals.map((meal) => meal.name)).toContain('Curry')
+  })
+
+  it('checks the meal that has a recipe now, and keeps the form when its recipe joins a meal', async () => {
+    const state = library()
+    state.household.hardRestrictions.push({ id: 'nuts', label: 'Nuts' })
+    state.recipes.push({ id: 'loose', title: 'Loose stew', ingredients: ['1 cup beans'] })
+    const server = serve(state)
+    render(<App household={household} />)
+    await ready()
+    fillRecipe('Loose stew', { 'Ingredients, one per line': '1 cup peanuts' })
+    server.write((current) => ({ ...current, recipes: current.recipes.map((recipe) => recipe.id === 'loose' ? { ...recipe, mealId: 'pasta' } : recipe), meals: current.meals.map((meal) => meal.id === 'pasta' ? { ...meal, recipeIds: [...meal.recipeIds!, 'loose'], safetyReview: 'approved' } : meal) }))
+    await focus()
+    expect(screen.getByLabelText('Ingredients, one per line')).toHaveValue('1 cup peanuts')
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(server.state().recipes.find((recipe) => recipe.id === 'loose')?.ingredients).toEqual(['1 cup peanuts']))
+    expect(server.state().meals.find((meal) => meal.id === 'pasta')?.safetyReview).toBe('unknown')
+  })
+
+  it('never saves a restriction for a diner who was removed while the form was open', async () => {
+    const state = planned()
+    state.plans[0].slots[0].expectedDinerIds = ['ava']
+    const server = serve(state)
+    render(<App household={household} />)
+    await ready()
+    go('Household')
+    fireEvent.change(screen.getByLabelText('Hard restriction'), { target: { value: 'Peanuts' } })
+    fireEvent.change(screen.getByLabelText('Applies to'), { target: { value: 'ava' } })
+    server.write((current) => ({ ...current, household: { ...current.household, diners: [{ id: 'ava', name: 'Ava', active: false }] } }))
+    await focus()
+    expect(screen.getByLabelText('Applies to')).toHaveDisplayValue('Choose who')
+    fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
+    expect(screen.getByText('Choose who this restriction applies to.')).toBeInTheDocument()
+    expect(screen.getByLabelText('Hard restriction')).toHaveValue('Peanuts')
+    fireEvent.change(screen.getByLabelText('Applies to'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
+    await waitFor(() => expect(server.state().household.hardRestrictions).toMatchObject([{ label: 'Peanuts' }]))
+    expect(server.state().household.hardRestrictions[0]).not.toHaveProperty('dinerId')
+  })
+
+  it('shows who has access in Household, and also when the household cannot be loaded', async () => {
+    const server = serve(library())
+    const view = render(<App household={household} access={<p>Who has access</p>} />)
+    await ready()
+    expect(screen.queryByText('Who has access')).not.toBeInTheDocument()
+    go('Household')
+    expect(screen.getByText('Who has access')).toBeInTheDocument()
+    view.unmount()
+    server.fail = () => 500
+    render(<App household={household} access={<p>Who has access</p>} />)
+    await screen.findByText('Your household could not be loaded.')
+    expect(screen.getByText('Who has access')).toBeInTheDocument()
   })
 
   it('uses the newest session after signing in again', async () => {
@@ -424,8 +581,7 @@ describe('shared household app', () => {
     const waiting: (() => void)[] = []
     vi.stubGlobal('fetch', async (input: string, init: RequestInit) => { await new Promise<void>((resolve) => { waiting.push(resolve) }); return fetchNow(input, init) })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm repair' }))
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal name Soup'), { target: { value: 'Stew' } })
+    addMeal('Curry')
     await waitFor(() => expect(waiting).toHaveLength(2))
     await act(async () => { waiting[0]() })
     await act(async () => { waiting[1]() })

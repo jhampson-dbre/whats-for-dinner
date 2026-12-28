@@ -6,7 +6,7 @@ import { createSharedHousehold, type HouseholdSession, type SharedHousehold as H
 export type Shared = { household: Household; snapshot: SharedSnapshot & { state: AppStateV4 } }
 
 /** Loads one household and keeps it current. Mount it once per signed-in person and household. */
-export function SharedHousehold({ session, children }: { session: HouseholdSession; children: (shared: Shared) => ReactNode }) {
+export function SharedHousehold({ session, access, children }: { session: HouseholdSession; access?: ReactNode; children: (shared: Shared) => ReactNode }) {
   const [{ household, onUnsaved }] = useState(() => ({ household: createSharedHousehold(session), onUnsaved: session.onUnsaved }))
   const snapshot = useSyncExternalStore(household.subscribe, household.getSnapshot)
   const unsaved = Boolean(snapshot.draft)
@@ -52,6 +52,8 @@ export function SharedHousehold({ session, children }: { session: HouseholdSessi
         revoked: 'You no longer have access to this household. Ask the person who set it up to invite you again.',
       }[snapshot.access]}</p>
       {snapshot.access !== 'loading' && <button onClick={() => void household.refresh()}>Try again</button>}
+      {/* A lost tablet can still be shut out while the records cannot be read. */}
+      {snapshot.access === 'load-failed' && access}
     </main>
   )
 }

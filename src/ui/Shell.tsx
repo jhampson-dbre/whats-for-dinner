@@ -2,22 +2,23 @@ import { useEffect, useRef, type MouseEvent, type ReactNode } from 'react'
 import { Icon } from './Icon'
 import { destinations, type Destination } from './useDestination'
 
-export function Shell({ destination, onNavigate, title, description, children }: {
+export function Shell({ destination, page = destination, onNavigate, title, description, children }: {
   destination: Destination
+  /** Names what is open, such as one recipe. A new one starts at its top. */
+  page?: string
   onNavigate: (next: Destination) => void
   title: string
   description: string
   children: ReactNode
 }) {
   const heading = useRef<HTMLHeadingElement>(null)
-  const shown = useRef(destination)
-  // A new destination starts at its top.
+  const shown = useRef(page)
   useEffect(() => {
-    if (shown.current === destination) return
-    shown.current = destination
+    if (shown.current === page) return
+    shown.current = page
     window.scrollTo?.(0, 0)
     heading.current?.focus({ preventScroll: true })
-  }, [destination])
+  }, [page])
   const open = (event: MouseEvent, next: Destination) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey) return
     event.preventDefault()

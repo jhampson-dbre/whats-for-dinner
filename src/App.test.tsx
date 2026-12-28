@@ -6,7 +6,7 @@ import App from './App'
 import { mealLearning } from './domain/learning'
 import { classifyRecovery } from './domain/outcomes'
 import { APP_STATE_STORAGE_KEY, createEmptyAppState, importAppState } from './state/storage'
-import { changeDinner, chooseWeek, dinnerRow, dinnersToCheck, go, openDinner } from './test/screens'
+import { addDiner, addMeal, addRestriction, changeDinner, chooseWeek, confirmCompatible, dinnerRow, dinnersToCheck, editRecipe, go, moveRecipe, openDinner, openRecipe, reviewImport } from './test/screens'
 
 function backup(mealId: string) {
   const state = createEmptyAppState()
@@ -117,7 +117,7 @@ describe('backup import', () => {
 
     expect(screen.getByText('Changes are not saved locally.')).toBeInTheDocument()
     go('Recipes')
-    expect(screen.getByDisplayValue('Tacos')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Tacos' })).toBeInTheDocument()
     expect(localStorage.getItem(APP_STATE_STORAGE_KEY)).toBe(JSON.stringify(v1))
   })
 
@@ -140,18 +140,24 @@ describe('household onboarding and meal library', () => {
     vi.restoreAllMocks()
   })
 
-  it('keeps inactive diner restrictions without constraining plans, then restores conservative review after reactivation', () => {
+  it('keeps a removed diner’s restriction for everyone, and asks for new checks once they are added back', () => {
     const state = createEmptyAppState()
-    state.household.diners.push({ id: 'ava', name: 'Ava', active: true })
+    state.household.diners.push({ id: 'ava', name: 'Ava', active: true }, { id: 'ben', name: 'Ben', active: true })
     state.household.hardRestrictions.push({ id: 'peanuts', label: 'Peanuts', dinerId: 'ava' })
     state.meals.push({ id: 'tacos', name: 'Tacos', active: true, safetyReview: 'approved' })
     state.plans.push({ id: 'plan', confirmed: true, slots: [{ id: 'history', date: '2026-08-16', mealId: 'tacos', cookingStartedAt: '2026-08-16T17:00:00.000Z', dinnerReadyAt: '2026-08-16T17:25:00.000Z', feedbackEligibleAt: '2020-01-01T00:00:00.000Z', expectedDinerIds: ['ava'] }, { id: 'slot', date: '2026-08-17', mealId: 'tacos' }] } as never)
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true)
 
     const view = render(<App />)
     go('Household')
-    fireEvent.change(screen.getByLabelText('Diner name Ava'), { target: { value: 'Avery' } })
-    fireEvent.click(screen.getByLabelText('Active Avery'))
+    fireEvent.click(screen.getByRole('button', { name: 'Rename Ava' }))
+    fireEvent.change(screen.getByLabelText('New name for Ava'), { target: { value: 'Avery' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save name' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Avery from dinners' }))
+    expect(confirm).toHaveBeenLastCalledWith(expect.stringContaining('Peanuts will apply to everyone.'))
+    expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').household).toMatchObject({ diners: [{ id: 'ava', name: 'Avery', active: false }, { id: 'ben', active: true }], hardRestrictions: [{ id: 'peanuts', label: 'Peanuts' }] })
+    expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').household.hardRestrictions[0]).not.toHaveProperty('dinerId')
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').plans[0].slots[0].expectedDinerIds).toEqual(['ava'])
     openDinner('history')
     fireEvent.click(screen.getByRole('button', { name: 'Add feedback' }))
@@ -162,7 +168,7 @@ describe('household onboarding and meal library', () => {
     openDinner('slot')
     expect(screen.getByRole('button', { name: 'Start cooking Tacos' })).toBeEnabled()
     go('Household')
-    fireEvent.click(screen.getByLabelText('Active Avery'))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Avery back' }))
 
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').meals).toEqual([expect.objectContaining({ safetyReview: 'unknown' })])
     expect(dinnersToCheck()).toHaveLength(1)
@@ -177,57 +183,52 @@ describe('household onboarding and meal library', () => {
     expect(screen.queryByRole('button', { name: 'Remove restriction Peanuts' })).not.toBeInTheDocument()
   })
 
-  it('unblocks a plan immediately when its newly added diner restriction becomes inactive', () => {
+  it('keeps a plan blocked when the diner with a restriction is removed, until the restriction is removed too', () => {
     const state = createEmptyAppState()
-    state.household.diners.push({ id: 'ava', name: 'Ava', active: true })
+    state.household.diners.push({ id: 'ava', name: 'Ava', active: true }, { id: 'ben', name: 'Ben', active: true })
     state.meals.push({ id: 'tacos', name: 'Tacos', active: true, safetyReview: 'approved' })
     state.plans.push({ id: 'plan', confirmed: true, slots: [{ id: 'slot', date: '2026-08-17', mealId: 'tacos' }] } as never)
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
 
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
     render(<App />)
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Hard restriction'), { target: { value: 'Peanuts' } })
-    fireEvent.change(screen.getByLabelText('Applies to'), { target: { value: 'ava' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
+    addRestriction('Peanuts', 'ava')
     expect(dinnersToCheck()).toHaveLength(1)
     go('Household')
-    fireEvent.click(screen.getByLabelText('Active Ava'))
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Ava from dinners' }))
+    // Nothing names this diner, so nothing is kept.
+    expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').household).toMatchObject({ diners: [{ id: 'ben' }], hardRestrictions: [{ label: 'Peanuts' }] })
+    expect(dinnersToCheck()).toHaveLength(1)
+    go('Household')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove restriction Peanuts' }))
 
     expect(dinnersToCheck()).toHaveLength(0)
     openDinner('slot')
     expect(screen.getByRole('button', { name: 'Start cooking Tacos' })).toBeEnabled()
   })
 
-  it('onboards a diner, a diner restriction, and a schedule exception', () => {
+  it('onboards a diner and a diner restriction', () => {
     render(<App />)
 
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Diner name'), { target: { value: 'Ava' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add diner' }))
-    fireEvent.change(screen.getByLabelText('Hard restriction'), { target: { value: 'Peanuts' } })
-    fireEvent.change(screen.getByLabelText('Applies to'), { target: { value: screen.getByRole('option', { name: 'Ava' }).getAttribute('value') } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
-    fireEvent.change(screen.getByLabelText('Exception date'), { target: { value: '2026-08-20' } })
-    fireEvent.change(screen.getByLabelText('Exception note'), { target: { value: 'Late practice' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add exception' }))
+    addDiner('Ava')
+    addRestriction('Peanuts', screen.getByRole('option', { name: 'Ava' }).getAttribute('value')!)
 
-    expect(screen.getByText('Peanuts — Ava')).toBeInTheDocument()
-    expect(screen.getByText('2026-08-20: Normal — Late practice')).toBeInTheDocument()
+    const restrictions = within(screen.getByRole('region', { name: 'Hard restrictions' }))
+    expect(restrictions.getByText('Peanuts')).toBeInTheDocument()
+    expect(restrictions.getByText('Applies to Ava')).toBeInTheDocument()
   })
 
   it('keeps a name-only meal ineligible with a restriction until compatibility is confirmed, and persists the choice', () => {
     render(<App />)
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Hard restriction'), { target: { value: 'Peanuts' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal name'), { target: { value: 'Tacos' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add meal' }))
+    addRestriction('Peanuts')
+    addMeal('Tacos')
 
-    expect(screen.getByText('No linked recipe. Grocery ingredients are incomplete.')).toBeInTheDocument()
-    expect(screen.getByText('Confirm compatibility before planning.')).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('Safety review for Tacos'), { target: { value: 'approved' } })
-    expect(screen.getByText('Eligible to plan.')).toBeInTheDocument()
+    expect(screen.getByText('No recipe yet')).toBeInTheDocument()
+    expect(screen.getByText('Needs a check')).toBeInTheDocument()
+    openRecipe('Tacos')
+    expect(screen.getByRole('button', { name: 'Confirm compatibility' })).toBeDisabled()
+    confirmCompatible('Tacos')
+    expect(screen.getByText('Your household confirmed it is compatible')).toBeInTheDocument()
 
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')).toMatchObject({
       meals: [{ name: 'Tacos', active: true, safetyReview: 'approved' }],
@@ -235,83 +236,77 @@ describe('household onboarding and meal library', () => {
   })
 
   it('requires a new safety review when a hard restriction changes', () => {
+    const state = createEmptyAppState()
+    state.meals.push({ id: 'tacos', name: 'Tacos', active: true, safetyReview: 'approved' })
+    localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
     render(<App />)
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal name'), { target: { value: 'Tacos' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add meal' }))
-    fireEvent.change(screen.getByLabelText('Safety review for Tacos'), { target: { value: 'approved' } })
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Hard restriction'), { target: { value: 'Peanuts' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
+    const review = () => JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').meals[0].safetyReview
+    addRestriction('Peanuts')
+    expect(review()).toBe('unknown')
+    confirmCompatible('Tacos')
+    expect(review()).toBe('approved')
 
+    go('Household')
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Peanuts' }))
+    fireEvent.change(screen.getByLabelText('Restriction'), { target: { value: 'All nuts' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save restriction' }))
+    expect(review()).toBe('unknown')
     go('Recipes')
-    expect(screen.getByText('Confirm compatibility before planning.')).toBeInTheDocument()
-    expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')).toMatchObject({
-      meals: [{ name: 'Tacos', safetyReview: 'unknown' }],
-    })
+    expect(screen.getByText('Needs a check')).toBeInTheDocument()
   })
 
-  it('shows active-meal count guidance and updates active name-only meals', () => {
+  it('guides a small library, and removes and restores a meal', () => {
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
     render(<App />)
     go('Recipes')
-    expect(screen.getByText('0 selected. For a useful first plan, select 8–12 active meals.')).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('Meal name'), { target: { value: 'Soup' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add meal' }))
-    expect(screen.getByText('1 selected. For a useful first plan, select 8–12 active meals.')).toBeInTheDocument()
-    fireEvent.change(screen.getByLabelText('Meal name Soup'), { target: { value: 'Tomato soup' } })
-    fireEvent.click(screen.getByLabelText('Active Tomato soup'))
-    expect(screen.getByText('0 selected. For a useful first plan, select 8–12 active meals.')).toBeInTheDocument()
+    expect(screen.getByText('For a useful first week, add 8 to 12 dinners your household already likes.')).toBeInTheDocument()
+    addMeal('Soup')
+    expect(screen.getByText(/^You have 1 meal\. For a useful first week/)).toBeInTheDocument()
+    editRecipe('Soup', { 'Meal name': 'Tomato soup' })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove this meal' }))
+    expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').meals).toEqual([expect.objectContaining({ name: 'Tomato soup', active: false })])
+    go('Recipes')
+    fireEvent.change(screen.getByLabelText('Show'), { target: { value: 'meals' } })
+    expect(screen.queryByRole('button', { name: 'Tomato soup' })).not.toBeInTheDocument()
+    openRecipe('Tomato soup')
+    fireEvent.click(screen.getByRole('button', { name: 'Put this meal back' }))
+    expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').meals).toEqual([expect.objectContaining({ name: 'Tomato soup', active: true })])
   })
 
   it('persists whether a meal intentionally covers one leftover dinner', () => {
     render(<App />)
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal name'), { target: { value: 'Chili' } })
-    fireEvent.click(screen.getByLabelText('Plan one leftover dinner for Chili'))
-    fireEvent.click(screen.getByRole('button', { name: 'Add meal' }))
-
-    expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')).toMatchObject({ meals: [{ name: 'Chili', plannedLeftoverDinner: true }] })
-    fireEvent.click(screen.getByLabelText('Plan one leftover dinner for Chili'))
-    expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').meals[0]).not.toHaveProperty('plannedLeftoverDinner')
+    addMeal('Chili')
+    editRecipe('Chili', { 'Makes one extra dinner to plan as leftovers': true })
+    const saved = () => JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')
+    expect(saved()).toMatchObject({ meals: [{ name: 'Chili', plannedLeftoverDinner: true }], recipes: [] })
+    editRecipe('Chili', { 'Makes one extra dinner to plan as leftovers': false })
+    expect(saved().meals[0]).not.toHaveProperty('plannedLeftoverDinner')
   })
 
-  it('does not save a blank inline meal name', () => {
+  it.each([['a blank', '', 'Enter a meal name.'], ['an overlong', 'x'.repeat(161), 'Use a shorter name, up to 160 characters.'], ['another meal’s', ' chili ', 'Another meal already has that name.']])('does not save %s meal name', (_kind, name, problem) => {
     render(<App />)
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal name'), { target: { value: 'Soup' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add meal' }))
-    fireEvent.change(screen.getByLabelText('Meal name Soup'), { target: { value: '' } })
+    addMeal('Chili')
+    addMeal('Soup')
+    editRecipe('Soup', { 'Meal name': name, 'Hands-on minutes': '20' })
 
-    expect(screen.getByText('Changes saved locally.')).toBeInTheDocument()
-    expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')).toMatchObject({ meals: [{ name: 'Soup' }] })
-  })
-
-  it('does not save an overlong inline meal name', () => {
-    render(<App />)
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal name'), { target: { value: 'Soup' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add meal' }))
-    fireEvent.change(screen.getByLabelText('Meal name Soup'), { target: { value: 'x'.repeat(161) } })
-
-    expect(screen.getByText('Changes saved locally.')).toBeInTheDocument()
-    expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')).toMatchObject({ meals: [{ name: 'Soup' }] })
+    const field = screen.getByLabelText('Meal name')
+    expect(field).toHaveFocus()
+    expect(field).toHaveAccessibleDescription(problem)
+    expect(screen.getByLabelText('Hands-on minutes')).toHaveValue('20')
+    expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')).toMatchObject({ meals: [{ name: 'Chili' }, { name: 'Soup' }], recipes: [] })
   })
 
   it('restores committed onboarding and name-only meals after reload', () => {
     const view = render(<App />)
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Diner name'), { target: { value: 'Ava' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add diner' }))
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal name'), { target: { value: 'Tacos' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add meal' }))
+    addDiner('Ava')
+    addMeal('Tacos')
     view.unmount()
 
     render(<App />)
     go('Household')
-    expect(screen.getByText('Ava', { selector: 'li' })).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Expected diners' })).getByText('Ava')).toBeInTheDocument()
     go('Recipes')
-    expect(screen.getByLabelText('Meal name Tacos')).toHaveValue('Tacos')
+    expect(screen.getByRole('button', { name: 'Tacos' })).toBeInTheDocument()
   })
 
   it('shows a linked recipe separately and warns when its ingredients are incomplete', () => {
@@ -321,9 +316,9 @@ describe('household onboarding and meal library', () => {
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
 
     render(<App />)
-    go('Recipes')
+    openRecipe('Soup')
     expect(screen.getByText('Recipe: Weeknight soup')).toBeInTheDocument()
-    expect(screen.getByText('1 linked recipe. Grocery ingredients are incomplete.')).toBeInTheDocument()
+    expect(screen.getByText('No ingredient list, so shopping can’t include this recipe.')).toBeInTheDocument()
   })
 
   it('shows ingredient lines for linked recipes without inventing missing ingredients', () => {
@@ -337,11 +332,12 @@ describe('household onboarding and meal library', () => {
 
     render(<App />)
 
-    go('Recipes')
-    expect(within(screen.getByRole('region', { name: 'Ingredients for Weeknight soup' })).getAllByRole('listitem')).toHaveLength(2)
-    expect(screen.getByText('1 onion')).toBeInTheDocument()
-    expect(screen.getByText('2 cups broth')).toBeInTheDocument()
-    expect(screen.queryByRole('region', { name: 'Ingredients for Mystery soup' })).not.toBeInTheDocument()
+    openRecipe('Soup')
+    const recipe = () => within(screen.getByRole('region', { name: /^Recipe: / }))
+    expect(recipe().getAllByRole('listitem').map((item) => item.textContent)).toEqual(['1 onion', '2 cups broth'])
+    fireEvent.change(screen.getByLabelText('Recipe'), { target: { value: 'recipe-2' } })
+    expect(recipe().queryByRole('listitem')).not.toBeInTheDocument()
+    expect(recipe().getByText('No ingredient list, so shopping can’t include this recipe.')).toBeInTheDocument()
   })
 
   it('resets imported meal approvals when imported restrictions differ', async () => {
@@ -359,7 +355,7 @@ describe('household onboarding and meal library', () => {
     fireEvent.change(container.querySelector('input[type="file"]') as HTMLInputElement, { target: { files: [{ text: () => Promise.resolve(JSON.stringify(imported)) }] } })
 
     go('Recipes')
-    await waitFor(() => expect(screen.getByText('Confirm compatibility before planning.')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Needs a check')).toBeInTheDocument())
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')).toMatchObject({
       household: { hardRestrictions: [{ id: 'restriction-imported', label: 'Dairy' }] },
       meals: [{ name: 'Pasta', safetyReview: 'unknown' }],
@@ -418,9 +414,7 @@ describe('weekly planning', () => {
 
     render(<App />)
     fireEvent.click(screen.getByRole('button', { name: 'Preview weekly plan' }))
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Hard restriction'), { target: { value: 'Peanuts' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
+    addRestriction('Peanuts')
 
     go('Plan')
     expect(screen.queryByRole('heading', { name: 'Weekly plan preview' })).not.toBeInTheDocument()
@@ -716,9 +710,7 @@ describe('weekly planning', () => {
     openDinner('slot')
     fireEvent.click(screen.getByRole('button', { name: 'Start cooking Tacos' }))
     expect(dinnersToCheck()).toHaveLength(0)
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Hard restriction'), { target: { value: 'Peanuts' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
+    addRestriction('Peanuts')
     expect(dinnersToCheck()).toHaveLength(1)
     openDinner('slot')
     expect(screen.getByRole('button', { name: 'Dinner’s ready Tacos' })).toBeDisabled()
@@ -856,8 +848,7 @@ describe('weekly planning', () => {
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
 
     render(<App />)
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal name Tacos'), { target: { value: 'Tuesday tacos' } })
+    editRecipe('Tacos', { 'Meal name': 'Tuesday tacos' })
 
     expect(dinnersToCheck()).toHaveLength(0)
   })
@@ -1031,10 +1022,9 @@ describe('shopping and repair', () => {
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
 
     render(<App />)
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal needing recovery'), { target: { value: 'tacos' } })
+    openRecipe('Tacos')
     fireEvent.change(screen.getByLabelText('Recovery meal'), { target: { value: 'soup' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Link recovery meal' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add recovery meal' }))
     openPlanRepair()
     expect(screen.getByRole('button', { name: 'Use recovery Soup' })).toBeInTheDocument()
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').meals.find((meal: { id: string }) => meal.id === 'tacos').recoveryMealIds).toEqual(['soup'])
@@ -1049,12 +1039,11 @@ describe('shopping and repair', () => {
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
 
     render(<App />)
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Adapt meal'), { target: { value: 'tacos' } })
+    openRecipe('Tacos')
     fireEvent.change(screen.getByLabelText('Adaptation recipe'), { target: { value: 'tacos-simple' } })
     fireEvent.change(screen.getByLabelText('Diner'), { target: { value: 'ava' } })
     fireEvent.change(screen.getByLabelText('Issue'), { target: { value: 'Too spicy' } })
-    fireEvent.change(screen.getByLabelText('Shared adaptation'), { target: { value: 'Mild version' } })
+    fireEvent.change(screen.getByLabelText('Name for this version'), { target: { value: 'Mild version' } })
     ;['Solves the issue', 'One coordinated cooking session', 'No second entree', 'No unplanned non-staple protein', 'No separate timeline', 'No needless extra effort'].forEach((label) => fireEvent.click(screen.getByLabelText(label)))
     fireEvent.click(screen.getByRole('button', { name: 'Add shared adaptation' }))
 
@@ -1071,12 +1060,11 @@ describe('shopping and repair', () => {
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
 
     render(<App />)
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Adapt meal'), { target: { value: 'new' } })
+    openRecipe('New')
     fireEvent.change(screen.getByLabelText('Adaptation recipe'), { target: { value: 'new-adapted' } })
     fireEvent.change(screen.getByLabelText('Diner'), { target: { value: 'ava' } })
     fireEvent.change(screen.getByLabelText('Issue'), { target: { value: 'Too spicy' } })
-    fireEvent.change(screen.getByLabelText('Shared adaptation'), { target: { value: 'Mild version' } })
+    fireEvent.change(screen.getByLabelText('Name for this version'), { target: { value: 'Mild version' } })
     ;['Solves the issue', 'One coordinated cooking session', 'No second entree', 'No unplanned non-staple protein', 'No separate timeline', 'No needless extra effort'].forEach((label) => fireEvent.click(screen.getByLabelText(label)))
     fireEvent.click(screen.getByRole('button', { name: 'Add shared adaptation' }))
     go('Plan')
@@ -1085,8 +1073,8 @@ describe('shopping and repair', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirm weekly plan' }))
 
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').plans[0].slots[0]).toMatchObject({ mealId: 'new', recipeId: 'new-adapted', scoreReasons: expect.arrayContaining(['Uses shared adaptation with New adapted.']) })
-    go('Recipes')
-    expect(screen.getByText('Recipe: New adapted')).toBeInTheDocument()
+    openRecipe('New')
+    expect(screen.getByText('Mild version: Too spicy (Ava)')).toBeInTheDocument()
   })
 
   it('does not add recovery links beyond the meal limit', () => {
@@ -1100,10 +1088,9 @@ describe('shopping and repair', () => {
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
 
     render(<App />)
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal needing recovery'), { target: { value: 'tacos' } })
-    fireEvent.change(screen.getByLabelText('Recovery meal'), { target: { value: 'soup' } })
-    expect(screen.getByRole('button', { name: 'Link recovery meal' })).toBeDisabled()
+    openRecipe('Tacos')
+    expect(screen.getByText('That is the most there can be.')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Recovery meal')).not.toBeInTheDocument()
 
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').meals.find((meal: { id: string }) => meal.id === 'tacos').recoveryMealIds).toEqual(recoveryMealIds)
   })
@@ -1340,8 +1327,8 @@ describe('shopping and repair', () => {
     openFailedLeftover()
     fireEvent.change(failedReview().getByLabelText('New dinner for Wednesday'), { target: { value: 'meal:soup' } })
     fireEvent.click(failedReview().getByLabelText(/Cook 2x the recipe/))
-    go('Recipes')
-    fireEvent.click(screen.getByLabelText('Active Soup'))
+    openRecipe('Soup')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove this meal' }))
     go('Plan')
     expect(failedReview().getByLabelText('New dinner for Wednesday')).toHaveValue('')
     expect(failedReview().getByText(/No household dinner fits Wednesday/)).toBeInTheDocument()
@@ -1391,8 +1378,7 @@ describe('shopping and repair', () => {
     openPlanRepair()
     fireEvent.click(screen.getByRole('button', { name: 'Swap with Soup' }))
     expect(screen.getByRole('button', { name: 'Confirm repair' })).toBeInTheDocument()
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal name Tacos'), { target: { value: 'Tacos tonight' } })
+    editRecipe('Tacos', { 'Meal name': 'Tacos tonight' })
     go('Plan')
     expect(screen.queryByRole('button', { name: 'Confirm repair' })).not.toBeInTheDocument()
   })
@@ -1405,13 +1391,10 @@ describe('shopping and repair', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
 
     render(<App />)
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Hard restriction'), { target: { value: 'Peanuts' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
+    addRestriction('Peanuts')
     expect(dinnersToCheck()).toHaveLength(2)
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Safety review for Tacos'), { target: { value: 'approved' } })
-    fireEvent.change(screen.getByLabelText('Safety review for Soup'), { target: { value: 'approved' } })
+    confirmCompatible('Tacos')
+    confirmCompatible('Soup')
     openPlanRepair()
     fireEvent.click(screen.getByRole('button', { name: 'Swap with Soup' }))
     fireEvent.click(screen.getByRole('button', { name: 'Confirm repair' }))
@@ -1428,12 +1411,9 @@ describe('shopping and repair', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
 
     render(<App />)
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Hard restriction'), { target: { value: 'Peanuts' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add restriction' }))
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Safety review for Tacos'), { target: { value: 'approved' } })
-    fireEvent.change(screen.getByLabelText('Safety review for Soup'), { target: { value: 'approved' } })
+    addRestriction('Peanuts')
+    confirmCompatible('Tacos')
+    confirmCompatible('Soup')
     const savedBeforeRepair = localStorage.getItem(APP_STATE_STORAGE_KEY)
     openPlanRepair()
     fireEvent.click(screen.getByRole('button', { name: 'Swap with Soup' }))
@@ -1479,15 +1459,12 @@ describe('Recipe Keeper import', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     localStorage.setItem(APP_STATE_STORAGE_KEY, backup('old-meal'))
     render(<App />)
-    go('Recipes')
-    const input = screen.getByLabelText('Recipe Keeper ZIP')
-    const bytes = zipSync({ 'recipes.html': strToU8(recipeFixture), 'images/ignored.jpg': strToU8('image') })
-    fireEvent.change(input, { target: { files: [{ arrayBuffer: () => Promise.resolve(bytes.buffer) }] } })
+    await reviewImport(zipSync({ 'recipes.html': strToU8(recipeFixture), 'images/ignored.jpg': strToU8('image') }), 'Weeknight Soup')
 
-    await screen.findByText('Preview: Weeknight Soup — Dinner / Soup (2 ingredients)')
+    expect(screen.getByText(/^Dinner \/ Soup · .*2 ingredients$/)).toBeInTheDocument()
     expect(screen.getByLabelText('New to our household')).not.toBeChecked()
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')).toMatchObject({ meals: [{ id: 'old-meal' }], recipes: [] })
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save this recipe' }))
 
     await waitFor(() => expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')).toMatchObject({
       meals: expect.arrayContaining([expect.objectContaining({ name: 'Weeknight Soup', safetyReview: 'unknown' })]),
@@ -1503,18 +1480,15 @@ describe('Recipe Keeper import', () => {
     render(<App />)
     const bytes = zipSync({ 'recipes.html': strToU8(recipeFixture) })
     const secondBytes = zipSync({ 'recipes.html': strToU8(recipeFixture.replace('rk-1', 'rk-2')) })
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Recipe Keeper ZIP'), { target: { files: [{ arrayBuffer: () => Promise.resolve(secondBytes.buffer) }] } })
-    await screen.findByText(/Preview: Weeknight Soup/)
+    await reviewImport(secondBytes, 'Weeknight Soup')
     fireEvent.click(screen.getByLabelText('New to our household'))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save this recipe' }))
     await waitFor(() => expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').meals).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'Weeknight Soup', provisional: true })])))
 
-    fireEvent.change(screen.getByLabelText('Recipe Keeper ZIP'), { target: { files: [{ arrayBuffer: () => Promise.resolve(bytes.buffer) }] } })
-    await screen.findByText(/Preview: Weeknight Soup/)
+    await reviewImport(bytes, 'Weeknight Soup')
     fireEvent.click(screen.getByLabelText('Add as a version of an existing meal'))
     fireEvent.change(screen.getByLabelText('Existing meal'), { target: { value: 'familiar' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save this recipe' }))
     await waitFor(() => expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').meals).toEqual(expect.arrayContaining([expect.objectContaining({ id: 'familiar', provisional: false, safetyReview: 'unknown' })])))
   })
 
@@ -1523,18 +1497,17 @@ describe('Recipe Keeper import', () => {
     render(<App />)
     const second = recipeFixture.replace('rk-1', 'rk-2').replace('Weeknight Soup', 'Quick Pasta')
     const bytes = zipSync({ 'recipes.html': strToU8(recipeFixture.replace('</body>', `${second}</body>`)) })
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Recipe Keeper ZIP'), { target: { files: [{ arrayBuffer: () => Promise.resolve(bytes.buffer) }] } })
-    await screen.findByText(/Preview: Weeknight Soup/)
+    await reviewImport(bytes, 'Weeknight Soup')
     fireEvent.click(screen.getByLabelText('New to our household'))
-    fireEvent.change(screen.getByLabelText('Recipe'), { target: { value: 'rk-2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the file' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Review Quick Pasta' }))
     expect(screen.getByLabelText('New to our household')).not.toBeChecked()
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save this recipe' }))
     await waitFor(() => expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').meals).toEqual(expect.arrayContaining([expect.objectContaining({ name: 'Quick Pasta' })])))
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').meals.find((meal: { name: string }) => meal.name === 'Quick Pasta')).not.toHaveProperty('provisional')
   })
 
-  it('saves the visible filtered candidate after saving another import', async () => {
+  it('lists only the recipes that are not saved yet, and searches them', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     render(<App />)
     const secondRecipe = recipeFixture
@@ -1544,17 +1517,13 @@ describe('Recipe Keeper import', () => {
       .replace('rk-1', 'rk-3')
       .replace('Weeknight Soup', 'Quick Pasta')
     const bytes = zipSync({ 'recipes.html': strToU8(recipeFixture.replace('</body>', `${secondRecipe}${thirdRecipe}</body>`)) })
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Recipe Keeper ZIP'), { target: { files: [{ arrayBuffer: () => Promise.resolve(bytes.buffer) }] } })
-
-    await screen.findByText(/Preview: Weeknight Soup/)
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }))
-    await screen.findByText('Recipe saved. Confirm compatibility before planning.')
-    fireEvent.change(screen.getByLabelText('Search recipes'), { target: { value: 'Quick Pasta' } })
-
-    const confirmImport = screen.getByRole('button', { name: 'Confirm import' })
-    expect(confirmImport).toBeEnabled()
-    fireEvent.click(confirmImport)
+    await reviewImport(bytes, 'Weeknight Soup')
+    fireEvent.click(screen.getByRole('button', { name: 'Save this recipe' }))
+    expect(screen.queryByRole('button', { name: 'Review Weeknight Soup' })).not.toBeInTheDocument()
+    fireEvent.change(screen.getByLabelText('Search this file'), { target: { value: 'pasta' } })
+    expect(screen.queryByRole('button', { name: 'Review Hidden Salad' })).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Review Quick Pasta' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save this recipe' }))
     await waitFor(() => expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').recipes).toEqual([
       expect.objectContaining({ title: 'Weeknight Soup', externalId: 'rk-1' }),
       expect.objectContaining({ title: 'Quick Pasta', externalId: 'rk-3' }),
@@ -1562,16 +1531,12 @@ describe('Recipe Keeper import', () => {
   })
 
   it('does not turn an overlong imported title into an invalid new meal', async () => {
-    const { container } = render(<App />)
-    const bytes = zipSync({ 'recipes.html': strToU8(recipeFixture.replace('Weeknight Soup', 'x'.repeat(161))) })
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Recipe Keeper ZIP'), { target: { files: [{ arrayBuffer: () => Promise.resolve(bytes.buffer) }] } })
+    render(<App />)
+    await reviewImport(zipSync({ 'recipes.html': strToU8(recipeFixture.replace('Weeknight Soup', 'x'.repeat(161))) }), 'x'.repeat(161))
+    fireEvent.click(screen.getByRole('button', { name: 'Save this recipe' }))
 
-    await screen.findByText(/Preview: x{161}/)
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }))
-
-    expect(screen.getByRole('status')).toHaveTextContent('Save recipe only or choose an existing meal; this title is too long for a new meal.')
-    expect(container.querySelectorAll('.meal-list li')).toHaveLength(0)
+    expect(screen.getByText('Save recipe only or choose an existing meal; this title is too long for a new meal.')).toBeInTheDocument()
+    expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? JSON.stringify(createEmptyAppState())).recipes).toEqual([])
   })
 
   it('keeps save-only recipes available for reassignment and marks affected plans for review', async () => {
@@ -1586,8 +1551,8 @@ describe('Recipe Keeper import', () => {
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
     const view = render(<App />)
 
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal association for Saved recipe'), { target: { value: 'new' } })
+    openRecipe('Old meal')
+    moveRecipe('new')
     const reassigned = JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')
     expect(reassigned).toMatchObject({
       recipes: [expect.objectContaining({ id: 'saved-recipe', mealId: 'new' })],
@@ -1599,11 +1564,10 @@ describe('Recipe Keeper import', () => {
     expect(screen.getByRole('button', { name: 'Start cooking Old meal' })).toBeDisabled()
     view.unmount(); render(<App />)
     expect(dinnersToCheck()).toHaveLength(1)
-    go('Recipes')
-    expect(screen.getByLabelText('Meal association for Saved recipe')).toHaveValue('new')
-    expect(screen.getByLabelText('Ingredients for Saved recipe')).toHaveTextContent('1 cup beans')
+    openRecipe('New meal')
+    expect(screen.getByRole('region', { name: 'Recipe: Saved recipe' })).toHaveTextContent('1 cup beans')
 
-    fireEvent.change(screen.getByLabelText('Meal association for Saved recipe'), { target: { value: '' } })
+    moveRecipe('')
     const unlinked = JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')
     expect(unlinked.recipes[0]).not.toHaveProperty('mealId')
     expect(unlinked.meals.find((meal: { id: string }) => meal.id === 'new').recipeIds ?? []).not.toContain('saved-recipe')
@@ -1615,19 +1579,18 @@ describe('Recipe Keeper import', () => {
     state.meals.push({ id: 'soup', name: 'Soup', active: true })
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
     const first = render(<App />)
-    const bytes = zipSync({ 'recipes.html': strToU8(recipeFixture) })
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Recipe Keeper ZIP'), { target: { files: [{ arrayBuffer: () => Promise.resolve(bytes.buffer) }] } })
-    await screen.findByText(/Preview: Weeknight Soup/)
+    await reviewImport(zipSync({ 'recipes.html': strToU8(recipeFixture) }), 'Weeknight Soup')
     fireEvent.click(screen.getByLabelText('Save recipe only'))
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }))
-    await screen.findByText('Recipe saved without a meal.')
+    fireEvent.click(screen.getByRole('button', { name: 'Save this recipe' }))
+    await screen.findByText('Recipe added without a meal.')
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').recipes[0]).not.toHaveProperty('mealId')
 
     first.unmount(); render(<App />)
-    fireEvent.change(screen.getByLabelText('Meal association for Weeknight Soup'), { target: { value: 'soup' } })
-    expect(screen.getByText('1 linked recipe. Grocery ingredients are available.')).toBeInTheDocument()
-    expect(screen.getByLabelText('Ingredients for Weeknight Soup')).toBeInTheDocument()
+    openRecipe('Weeknight Soup')
+    fireEvent.change(screen.getByLabelText('Existing meal'), { target: { value: 'soup' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add to this meal' }))
+    expect(screen.getByRole('heading', { name: 'Soup', level: 1 })).toBeInTheDocument()
+    expect(within(screen.getByRole('region', { name: 'Recipe: Weeknight Soup' })).getAllByRole('listitem').length).toBeGreaterThan(0)
   })
 
   it('preserves completed recipe attribution after reassignment', () => {
@@ -1636,10 +1599,11 @@ describe('Recipe Keeper import', () => {
     state.recipes.push({ id: 'recipe', title: 'Saved recipe', mealId: 'old' })
     state.plans.push({ id: 'plan', confirmed: true, slots: [{ id: 'slot', date: '2026-08-17', mealId: 'old', recipeId: 'recipe', cookingStartedAt: '2026-08-17T17:00:00.000Z', dinnerReadyAt: '2026-08-17T17:25:00.000Z' }] } as never)
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
     const view = render(<App />)
 
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal association for Saved recipe'), { target: { value: 'new' } })
+    openRecipe('Old meal')
+    moveRecipe('new')
     const persisted = JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')
     expect(persisted.recipes[0]).toMatchObject({ mealId: 'new' })
     expect(persisted.plans[0].slots[0]).toMatchObject({ id: 'slot', mealId: 'old', recipeId: 'recipe', cookingStartedAt: '2026-08-17T17:00:00.000Z', dinnerReadyAt: '2026-08-17T17:25:00.000Z' })
@@ -1657,8 +1621,8 @@ describe('Recipe Keeper import', () => {
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
     render(<App />)
 
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal association for Saved recipe'), { target: { value: 'new' } })
+    openRecipe('Old meal')
+    moveRecipe('new')
     expect(dinnersToCheck()).toHaveLength(1)
     openPlanRepair()
     fireEvent.click(screen.getByRole('button', { name: 'Replan with eligible meal' }))
@@ -1677,24 +1641,21 @@ describe('Recipe Keeper import', () => {
     go('Recipes')
     const input = screen.getByLabelText('Recipe Keeper ZIP')
     fireEvent.change(input, { target: { files: [{ size: 1, arrayBuffer: () => Promise.resolve(zipSync({ 'recipes.html': strToU8(recipeFixture) }).buffer) }] } })
-    await screen.findByText(/Preview: Weeknight Soup/)
+    await screen.findByRole('button', { name: 'Review Weeknight Soup' })
     fireEvent.change(input, { target: { files: [{ size: 1, arrayBuffer: () => Promise.resolve(new Uint8Array([1, 2, 3]).buffer) }] } })
-    await waitFor(() => expect(screen.queryByText(/Preview: Weeknight Soup/)).not.toBeInTheDocument())
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Review Weeknight Soup' })).not.toBeInTheDocument())
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')).toMatchObject({ meals: [{ id: 'old-meal' }], recipes: [] })
   })
 
-  it('does not read oversized files and keeps state unchanged when confirmation is cancelled', async () => {
+  it('does not read oversized files, and saves nothing until a recipe is chosen', async () => {
     const read = vi.fn(); localStorage.setItem(APP_STATE_STORAGE_KEY, backup('old-meal'))
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
     render(<App />)
     go('Recipes')
     fireEvent.change(screen.getByLabelText('Recipe Keeper ZIP'), { target: { files: [{ size: 32 * 1024 * 1024 + 1, arrayBuffer: read }] } })
     expect(read).not.toHaveBeenCalled()
-    expect(screen.getByRole('status')).toHaveTextContent('32 MiB')
-    const bytes = zipSync({ 'recipes.html': strToU8(recipeFixture) })
-    fireEvent.change(screen.getByLabelText('Recipe Keeper ZIP'), { target: { files: [{ size: bytes.length, arrayBuffer: () => Promise.resolve(bytes.buffer) }] } })
-    await screen.findByText(/Preview: Weeknight Soup/)
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }))
+    expect(screen.getByText('The ZIP file exceeds 32 MiB.')).toBeInTheDocument()
+    await reviewImport(zipSync({ 'recipes.html': strToU8(recipeFixture) }), 'Weeknight Soup')
+    fireEvent.click(screen.getByRole('button', { name: 'Back to the file' }))
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')).toMatchObject({ meals: [{ id: 'old-meal' }], recipes: [] })
   })
 
@@ -1705,16 +1666,13 @@ describe('Recipe Keeper import', () => {
   ])('does not dispatch when %s is at capacity', async (_name, prepare, message) => {
     const state = createEmptyAppState(); prepare(state); localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
     render(<App />)
-    const bytes = zipSync({ 'recipes.html': strToU8(recipeFixture) })
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Recipe Keeper ZIP'), { target: { files: [{ size: bytes.length, arrayBuffer: () => Promise.resolve(bytes.buffer) }] } })
-    await screen.findByText(/Preview: Weeknight Soup/)
+    await reviewImport(zipSync({ 'recipes.html': strToU8(recipeFixture) }), 'Weeknight Soup')
     if (message === 'maximum number of recipes') {
       fireEvent.click(screen.getByLabelText('Add as a version of an existing meal'))
       fireEvent.change(screen.getByLabelText('Existing meal'), { target: { value: 'meal-1' } })
     }
-    fireEvent.click(screen.getByRole('button', { name: 'Confirm import' }))
-    expect(screen.getByRole('status')).toHaveTextContent(message)
+    fireEvent.click(screen.getByRole('button', { name: 'Save this recipe' }))
+    expect(screen.getByText(new RegExp(message))).toBeInTheDocument()
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '')).toEqual(state)
   }, 10_000)
 })
@@ -2175,15 +2133,11 @@ describe('cooking outcomes', () => {
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
 
     render(<App />)
-    go('Recipes')
-    fireEvent.click(screen.getByLabelText('Hands-off slow cooker Slow stew'))
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Exception date'), { target: { value: '2026-08-17' } })
-    fireEvent.click(screen.getByLabelText('Hands-off night'))
-    fireEvent.click(screen.getByRole('button', { name: 'Add exception' }))
+    editRecipe('Slow stew', { 'Ingredients, one per line': '1 lb beans', 'Slow-cooker recipe we can start before a hands-off night': true })
     go('Plan')
     fireEvent.change(screen.getByLabelText('Week starts'), { target: { value: '2026-08-17' } })
     fireEvent.click(screen.getByRole('button', { name: 'Preview weekly plan' }))
+    fireEvent.change(screen.getByLabelText('Cooking availability for Monday, August 17'), { target: { value: 'hands-off' } })
 
     expect(screen.getByText(/Fits this hands-off night with the selected slow-cooker recipe/)).toBeInTheDocument()
     expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').household.scheduleExceptions).toEqual([expect.objectContaining({ date: '2026-08-17', handsOff: true })])
@@ -2233,21 +2187,15 @@ describe('cooking outcomes', () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
 
     render(<App />)
-    go('Recipes')
-    fireEvent.click(screen.getByLabelText('Hands-off slow cooker Slow stew'))
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Exception date'), { target: { value: '2026-08-17' } })
-    fireEvent.click(screen.getByLabelText('Hands-off night'))
-    fireEvent.click(screen.getByRole('button', { name: 'Add exception' }))
+    editRecipe('Slow stew', { 'Ingredients, one per line': '1 lb beans', 'Slow-cooker recipe we can start before a hands-off night': true })
     go('Plan')
     fireEvent.change(screen.getByLabelText('Week starts'), { target: { value: '2026-08-17' } })
     fireEvent.click(screen.getByRole('button', { name: 'Preview weekly plan' }))
+    fireEvent.change(screen.getByLabelText('Cooking availability for Monday, August 17'), { target: { value: 'hands-off' } })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm weekly plan' }))
 
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Exception date'), { target: { value: '2026-08-18' } })
-    fireEvent.click(screen.getByLabelText('Hands-off night'))
-    fireEvent.click(screen.getByRole('button', { name: 'Add exception' }))
+    go('Plan')
+    fireEvent.change(screen.getByLabelText('Cooking availability for Tuesday, August 18'), { target: { value: 'hands-off' } })
     const plan = JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').plans[0]
     const target = plan.slots.find((slot: { date: string }) => slot.date === '2026-08-18')
     changeDinner(target.id)
@@ -2269,29 +2217,19 @@ describe('cooking outcomes', () => {
     expect(corrected).not.toHaveProperty('mealId')
   })
 
-  it('canonically replaces duplicate date exceptions at the cap with the latest note', () => {
+  it('replaces duplicate settings for a date, at the cap, and keeps the latest note', () => {
     const state = createEmptyAppState()
+    state.meals.push({ id: 'tacos', name: 'Tacos', active: true })
+    state.plans.push({ id: 'plan', confirmed: true, slots: [{ id: 'slot', date: '2026-08-17', mealId: 'tacos' }] } as never)
     state.household.scheduleExceptions.push(...Array.from({ length: 98 }, (_, index) => ({ id: `filler-${index}`, date: '2026-09-01', note: 'filler' })), { id: 'first', date: '2026-08-17', note: 'first note', constrained: true }, { id: 'latest', date: '2026-08-17', note: 'latest note', constrained: true })
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
 
     render(<App />)
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Exception date'), { target: { value: '2026-08-17' } })
-    fireEvent.click(screen.getByLabelText('Hands-off night'))
-    fireEvent.click(screen.getByRole('button', { name: 'Add exception' }))
+    go('Plan')
+    fireEvent.change(screen.getByLabelText('Cooking availability for Monday, August 17'), { target: { value: 'hands-off' } })
 
     const exceptions = JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').household.scheduleExceptions.filter((item: { date: string }) => item.date === '2026-08-17')
     expect(exceptions).toEqual([expect.objectContaining({ note: 'latest note', handsOff: true })])
-  })
-
-  it('shows persisted hands-off capacity after reload', () => {
-    const state = createEmptyAppState()
-    state.household.scheduleExceptions.push({ id: 'hands-off', date: '2026-08-17', handsOff: true })
-    localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
-
-    render(<App />)
-    go('Household')
-    expect(screen.getByText('2026-08-17: Hands-off')).toBeInTheDocument()
   })
 
   it('flags a hands-off meal-only confirmed slot for review even when a linked recipe is marked', () => {
@@ -2317,20 +2255,9 @@ describe('cooking outcomes', () => {
     localStorage.setItem(APP_STATE_STORAGE_KEY, JSON.stringify(state))
 
     render(<App />)
-    go('Recipes')
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Hands-off slow cooker Slow stew' }))
+    editRecipe('Slow stew', { 'Slow-cooker recipe we can start before a hands-off night': false })
     expect(dinnersToCheck()).toHaveLength(1)
     openDinner('slot')
     expect(screen.getByRole('button', { name: 'Start cooking Slow stew' })).toBeDisabled()
-  })
-
-  it('persists a supplied note for a normal date', () => {
-    render(<App />)
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Exception date'), { target: { value: '2026-08-17' } })
-    fireEvent.change(screen.getByLabelText('Exception note'), { target: { value: 'Family event' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add exception' }))
-
-    expect(JSON.parse(localStorage.getItem(APP_STATE_STORAGE_KEY) ?? '').household.scheduleExceptions).toEqual([expect.objectContaining({ date: '2026-08-17', note: 'Family event' })])
   })
 })

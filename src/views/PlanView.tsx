@@ -18,7 +18,7 @@ type RowActions = {
   onChange: (slotId: string) => void
   onStopChanging: () => void
   onKeep: (slotId: string) => void
-  onReviewMeal: () => void
+  onReviewMeal: (mealId: string) => void
   onCapacity: (date: string, capacity: Capacity) => void
 }
 
@@ -47,7 +47,7 @@ function DinnerRow({ state, plan, slot, issues, editing, actions }: { state: App
     </div>
     {issues.length > 0 && <div className="row-issue">
       {issues.map((issue) => <p key={issue}>{issueText(state, slot, issue)}</p>)}
-      {issues.includes('compatibility') && <button className="text-button" onClick={actions.onReviewMeal}>Review this meal</button>}
+      {issues.includes('compatibility') && <button className="text-button" onClick={() => actions.onReviewMeal(slot.mealId!)}>Review this meal</button>}
       {issues.length === 1 && issues[0] === 'changed' && <button className="text-button" aria-label={`Keep dinner for ${date}`} onClick={() => actions.onKeep(slot.id)}>Keep it</button>}
     </div>}
     {open && <div className="inline-editor">{editing.panel}</div>}

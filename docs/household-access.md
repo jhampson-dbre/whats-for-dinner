@@ -25,9 +25,9 @@ An active creator can `POST` `{"action":"invite","householdId":"<uuid>","email":
 Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` at build time to turn on sign-in. Both values are public. If either is missing, the app runs without sign-in and keeps its data on the device, as before. Signed-in devices load and save the household's shared records (see `shared-household-state.md`). Data saved earlier in a browser stays there, unused, and is not copied into the household. Add the app's address, with its trailing slash, to the allowed redirect URLs in Supabase Auth.
 
 - **Creator:** choose "Email me a sign-in link" and open the link in the same browser.
-- **Family tablet:** the creator opens Family, enters a name such as "Sam", and gets an 8-character code. Type it on the tablet under "I have a code". It works once, for 10 minutes. The tablet then stays signed in.
+- **Family tablet:** the creator opens Household, finds Shared access, enters a name such as "Sam", and gets an 8-character code. Type it on the tablet under "I have a code". It works once, for 10 minutes. The tablet then stays signed in.
 - **Signed-out tablet:** the creator chooses "Connect a tablet" beside the same name for a new code.
-- **Lost tablet:** the creator chooses "Remove", which blocks the tablet's next server request, then adds the name again. A new code alone does not end old sessions.
+- **Lost tablet:** the creator chooses "Revoke access" in Household, which blocks the tablet's next server request, then adds the name again. A new code alone does not end old sessions.
 
 On an iPad, add the app to the Home Screen before entering the code, open it from there, and set a screen lock: anyone holding an unlocked, connected tablet can use the household. An emailed link opens in the browser, not in the Home Screen app.
 

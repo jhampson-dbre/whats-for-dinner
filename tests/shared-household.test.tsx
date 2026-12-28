@@ -12,7 +12,7 @@ import App from '../src/App'
 import { confirmTrip, setAvailability, shoppingHistory, shoppingList } from '../src/domain/shoppingList'
 import type { AppStateV4 } from '../src/state/schema'
 import { createSharedHousehold } from '../src/state/sharedHousehold'
-import { changeDinner, go, openDinner } from '../src/test/screens'
+import { addDiner, addMeal, editRecipe, fillRecipe, changeDinner, go, openDinner } from '../src/test/screens'
 
 const householdId = '31a95af5-89dc-4858-9546-5c039852f63a'
 const users = { creator: '11111111-1111-4111-8111-111111111111', member: '22222222-2222-4222-8222-222222222222' }
@@ -72,9 +72,7 @@ describe('shared household across the app, API, and database', () => {
 
     render(<App household={as('creator')} />)
     await saved()
-    go('Household')
-    fireEvent.change(screen.getByLabelText('Diner name'), { target: { value: 'Ava' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Add diner' }))
+    addDiner('Ava')
     await saved()
     go('Plan')
     fireEvent.click(screen.getByRole('button', { name: 'Preview weekly plan' }))
@@ -211,13 +209,46 @@ describe('shared household across the app, API, and database', () => {
     await edit(member, week)
     render(<App household={as('creator')} />)
     await saved()
-    go('Recipes')
-    fireEvent.click(screen.getByLabelText('Plan one leftover dinner for chili'))
-    expect(await screen.findByText(/still covers a planned leftover dinner/)).toBeInTheDocument()
-    expect(screen.getByLabelText('Plan one leftover dinner for chili')).toBeChecked()
+    editRecipe('chili', { 'Makes one extra dinner to plan as leftovers': false })
+    expect(await screen.findByRole('alert')).toHaveTextContent(/still covers a planned leftover dinner/)
+    expect(screen.getByLabelText('Makes one extra dinner to plan as leftovers')).not.toBeChecked()
     await press('one', /^Start cooking/)
     await member.refresh()
     expect(member.getSnapshot().state!.plans[0].slots[0].cookingStartedAt).toBeTruthy()
+  }, 90_000)
+
+  it('removes a diner who is on record, moves a recipe, and keeps two people’s edits of one recipe', async () => {
+    const member = await join()
+    expect(await edit(member, (state) => ({
+      ...week(state),
+      household: { ...state.household, diners: [{ id: 'ava', name: 'Ava', active: true }, { id: 'ben', name: 'Ben', active: true }, { id: 'cal', name: 'Cal', active: true }], hardRestrictions: [{ id: 'nuts', label: 'Nuts', dinerId: 'ava' }] },
+      meals: week(state).meals.map((meal) => ({ ...meal, safetyReview: 'approved' as const })),
+      plans: week(state).plans.map((plan) => ({ ...plan, slots: plan.slots.map((slot, index) => index ? slot : { ...slot, expectedDinerIds: ['ava'] }) })),
+    }))).toBe('saved')
+    render(<App household={as('creator')} />)
+    await saved()
+    const latest = async () => { await saved(); await member.refresh(); return member.getSnapshot().state! }
+
+    go('Household')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Ava from dinners' }))
+    await saved()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove Cal from dinners' }))
+    expect((await latest()).household).toMatchObject({ diners: [{ id: 'ava', active: false }, { id: 'ben', active: true }], hardRestrictions: [{ id: 'nuts', label: 'Nuts' }] })
+    expect((await latest()).household.hardRestrictions[0]).not.toHaveProperty('dinerId')
+    fireEvent.click(screen.getByRole('button', { name: 'Remove restriction Nuts' }))
+    expect((await latest()).household.hardRestrictions).toEqual([])
+
+    fillRecipe('pasta', { 'Method, one step per line': 'Boil\nServe' })
+    await edit(member, (state) => ({ ...state, recipes: state.recipes.map((recipe) => recipe.id === 'pasta-recipe' ? { ...recipe, prepMinutes: 12 } : recipe) }))
+    fireEvent(window, new Event('focus'))
+    await screen.findByText(/Your household changed/, undefined, slow)
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect((await latest()).recipes.find((recipe) => recipe.id === 'pasta-recipe')).toMatchObject({ prepMinutes: 12, instructions: ['Boil', 'Serve'] })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove from this meal' }))
+    const after = await latest()
+    expect(after.recipes.find((recipe) => recipe.id === 'pasta-recipe')).not.toHaveProperty('mealId')
+    expect(after.meals.find((meal) => meal.id === 'pasta')).not.toHaveProperty('recipeIds')
   }, 90_000)
 
   it('stops the second of two simultaneous edits, then removes content once access is revoked', async () => {
@@ -226,13 +257,19 @@ describe('shared household across the app, API, and database', () => {
     render(<App household={as('creator')} />)
     await saved()
     await edit(member, (state) => ({ ...state, meals: state.meals.map((meal) => meal.id === 'soup' ? { ...meal, name: 'lentil soup' } : meal) }))
-    go('Recipes')
-    fireEvent.change(screen.getByLabelText('Meal name soup'), { target: { value: 'tomato soup' } })
-    expect(await screen.findByRole('alert', undefined, slow)).toHaveTextContent('Meal: tomato soup')
+    addMeal('curry')
+    expect(await screen.findByRole('alert', undefined, slow)).toHaveTextContent('Meal: curry')
     expect(screen.getByRole('alert')).toHaveTextContent('member@example.com changed your household first')
-    expect(screen.getByLabelText('Meal name lentil soup')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'lentil soup' })).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Use the household’s version' }))
     await saved()
+
+    // A recipe form looks for changes first, so an unrelated one does not stop it and the same field does.
+    fillRecipe('lentil soup', { 'Meal name': 'tomato soup' })
+    await edit(member, (state) => ({ ...state, meals: state.meals.map((meal) => meal.id === 'soup' ? { ...meal, name: 'bean soup' } : meal) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    expect(await screen.findByText(/Someone else changed the meal name while you were editing/, undefined, slow)).toBeInTheDocument()
+    expect(screen.getByLabelText('Meal name')).toHaveValue('tomato soup')
 
     await db.query('delete from public.household_memberships where household_id = $1 and user_id = $2', [householdId, users.member])
     await member.refresh()
