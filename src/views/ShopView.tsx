@@ -2,7 +2,7 @@ import { dinnersMissingIngredients, shoppingHistory, shoppingList, stillUnavaila
 import { shownGrocery } from '../domain/swaps'
 import type { AppStateV4 } from '../state/schema'
 import { useCanEdit } from '../ui/canEdit'
-import { fullDate, shortWeekday, weekday } from '../ui/dates'
+import { fullDate, shortWeekday, weekday, localToday } from '../ui/dates'
 import { WeekChoice } from './controls'
 import { count, dinnerName, dinnerTitle, type Plan } from './dinners'
 
@@ -22,7 +22,7 @@ function GroceryRow({ state, plan, row, actions }: { state: AppStateV4; plan: Pl
   const partly = row.status === 'partly-checked' || row.status === 'rest-unavailable'
   const have = row.lines.filter((line) => line.checked)
   /** What went into a dinner that is over is not there any more. */
-  const left = have.filter((line) => { const slot = plan.slots.find((item) => item.id === line.slotId); return !slot?.dinnerReadyAt && !slot?.cookingStartedAt })
+  const left = have.filter((line) => { const slot = plan.slots.find((item) => item.id === line.slotId); return slot && !slot.dinnerReadyAt && !slot.cookingStartedAt && slot.date >= localToday() })
   const dinner = (slotId: string) => { const slot = plan.slots.find((item) => item.id === slotId)!; return `${dinnerName(state, slot)}, ${shortWeekday(slot.date)}` }
   const needing = plan.slots.filter((slot) => row.lines.some((line) => line.slotId === slot.id))
   const shown = (label: string) => shownGrocery(state, needing, label)
