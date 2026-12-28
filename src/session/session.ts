@@ -22,7 +22,7 @@ export type Household = { id: string; userId: string; role: Member['role']; memb
 /** People who join with a tablet code can look at everything, but only check off shopping. */
 export const usesTabletCode = ({ members, userId }: Household) => members.some((member) => member.user_id === userId && member.member_name)
 
-/** An adult is asked for a name before they can change anything, so that others can tell whose change it was. */
+/** An adult is asked who they are before the app opens, so that others can tell whose change it was. */
 export const needsName = ({ members, userId }: Household) => members.some((member) => member.user_id === userId && !member.member_name && !member.display_name)
 
 export class SessionError extends Error {

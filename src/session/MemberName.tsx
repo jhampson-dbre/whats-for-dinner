@@ -64,7 +64,7 @@ function WhoAreYou({ household, member, diners, busy, onSave }: { household: Hou
   </form>
 }
 
-/** Asked once, before an adult can change anything. */
+/** Asked once, before the app opens for an adult. */
 export function AskName({ household, onNamed }: { household: Household; onNamed: () => Promise<void> }) {
   const [diners, setDiners] = useState<Diner[] | 'failed'>()
   const [busy, setBusy] = useState(false)
