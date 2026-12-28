@@ -551,12 +551,13 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
   const recheckNote = state.meals.length ? ' Every meal needs a compatibility check.' : ''
   /* Swaps. A meal that is now made another way loses its confirmation, and nothing is confirmed for anyone. */
   const lostChecks = (next: AppStateV4) => { const lost = next.meals.filter((meal) => meal.active && needsCheck(next, meal.id) && !needsCheck(state, meal.id)).length; return lost ? ` ${count(lost, 'meal needs', 'meals need')} a new compatibility check.` : '' }
+  const reopened = (next: AppStateV4) => { const bought = (from: AppStateV4) => from.plans.flatMap((plan) => plan.shopping?.items.filter((item) => item.availability !== 'skipped') ?? []).length; return bought(next) < bought(state) ? ' What you had marked for it on the shopping list is open again, because the product changed.' : '' }
   const keepSwap = ({ id, ...draft }: SwapDraft): boolean => {
     const swap = { id: id ?? crypto.randomUUID(), ...draft }
     if (id && !state.household.swaps?.some((item) => item.id === id)) { setMessage('That swap was removed in the meantime. Add it again if you still use it.'); return false }
     if (refused(swapProblem(state, swap))) return false
     const next = saveSwap(state, swap)
-    return saveHousehold(next, `Swap ${id ? 'changed' : 'added'}. ${count(recipesUsing(next, swap).length, 'recipe uses', 'recipes use')} it.${lostChecks(next)}`)
+    return saveHousehold(next, `Swap ${id ? 'changed' : 'added'}. ${count(recipesUsing(next, swap).length, 'recipe uses', 'recipes use')} it.${lostChecks(next)}${reopened(next)}`)
   }
   const swapLineIn: MealActions['onSwapLine'] = (recipe, line, swap) => {
     const next = swapInRecipe(state, recipe.id, line, swap)
@@ -776,7 +777,7 @@ function ReadyApp({ initialState, initialUnsaved = false, shared, access }: { in
           onRemoveSwap: (swap) => {
             const next = removeSwap(state, swap.id)
             if (!window.confirm(`Stop using ${swap.use} for ${swap.from}?\n\nRecipes and the shopping list go back to what each recipe says.${lostChecks(next)}`)) return
-            if (saveHousehold(next, `Swap removed.${lostChecks(next)}`)) requestFocus('swaps-heading')
+            if (saveHousehold(next, `Swap removed.${lostChecks(next)}${reopened(next)}`)) requestFocus('swaps-heading')
           },
           onReviewMeal: openMeal, onPlan: () => navigate('Plan'), onFocus: requestFocus,
         }}

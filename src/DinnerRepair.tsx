@@ -1,7 +1,7 @@
 import { dinnerChange, dinnerChoices } from './domain/dinnerChange'
 import { leftoversUncovered } from './domain/failedLeftovers'
 import type { RepairChoice, RepairPreview } from './domain/repair'
-import { swappedText } from './domain/swaps'
+import { groceryText } from './domain/swaps'
 import { effectiveCapacity } from './domain/weeklyPlan'
 import type { AppStateV4 } from './state/schema'
 import { fullDate, weekday } from './ui/dates'
@@ -44,7 +44,7 @@ export function DinnerRepair({ state, plan, slot, today, preview, acknowledged, 
   const mealOption = (item: typeof others[number]) => <option key={item.mealId} value={`meal:${item.mealId}`}>{item.name}{item.unfamiliar && ' (new to your household)'}{item.plannedDates.length > 0 && ` (also ${item.plannedDates.map(weekday).join(', ')})`}</option>
   const nothingFits = choices && !choices.again && !choices.meals.length && !choices.leftovers.length && !choices.simpler.length && !choices.swaps.length
 
-  const shown = (line: string) => swappedText(state, line)
+  const shown = (line: string) => groceryText(state, line)
   const change = preview && dinnerChange(state, preview)
   const { added, removed, changed, manual } = change?.groceries ?? { added: [], removed: [], changed: [], manual: [] }
   const recipeNote = (before: Slot, after: Slot) => before.mealId === after.mealId && before.recipeId !== after.recipeId && !after.leftoverLotIds?.length ? state.recipes.find((recipe) => recipe.id === after.recipeId)?.title : undefined

@@ -2,7 +2,7 @@ import { sameValue, validSharedState } from '../state/records'
 import type { AppStateV4 } from '../state/schema'
 import { dinnerIssues } from './dinnerIssues'
 import { wastesFreshFood } from './shoppingList'
-import { usedLines } from './swaps'
+import { lostCheck, sharedName, usedLines } from './swaps'
 import { mealRecipes, recheck } from './upkeep'
 import type { Meal } from './upkeep'
 
@@ -66,6 +66,8 @@ function mergeHousehold(base: Household, draft: Household, current: Household): 
     if (!sameValue(before, theirs) && !sameValue(mine, theirs)) throw new Redo(`${before.use} was changed in the meantime. Look at the swap again before you change it.`)
     return mine
   })
+  const clash = !sameValue(base.swaps, draft.swaps) && sharedName(swaps)
+  if (clash) throw new Redo(`${clash[0].use} and ${clash[1].use} are both for ${clash[1].from}. Look at the swaps again before you add yours.`)
   return {
     ...(swaps.length && { swaps }),
     diners: mergeList(base.diners, draft.diners, current.diners, mergeFields),
@@ -129,6 +131,7 @@ function stillConfirmed(reviewed: AppStateV4, next: AppStateV4, id: string): boo
   const restrictions = (state: AppStateV4) => state.household.hardRestrictions.filter((item) => !item.dinerId || state.household.diners.some((diner) => diner.id === item.dinerId && diner.active))
   const cooked = (state: AppStateV4) => mealRecipes(state, state.meals.find((item) => item.id === id)!).map((recipe) => [recipe.id, usedLines(state, recipe)])
   return restrictions(next).every((item) => restrictions(reviewed).some((other) => sameValue(other, item))) && sameValue(cooked(reviewed), cooked(next))
+    && !lostCheck(reviewed, next, mealRecipes(next, next.meals.find((item) => item.id === id)!))
 }
 
 function checkDiners(current: AppStateV4, next: AppStateV4) {

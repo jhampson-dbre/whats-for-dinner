@@ -1,6 +1,7 @@
 import type { AppStateV4 } from '../state/schema'
-import { readFoods, wordsOf } from './foods'
+import { filler, readFoods, wordsOf } from './foods'
 import { normalizedIngredientLine } from './grocery'
+import { setAvailability, shoppingList, stillUnavailable } from './shoppingList'
 import { mealRecipes, recheck, recipeMeal, type Recipe } from './upkeep'
 
 /** Something the household always uses in place of what a recipe says. Recipes keep their own words. */
@@ -12,16 +13,29 @@ const swapsOf = (state: AppStateV4): Swap[] => state.household.swaps ?? []
 /** The names a swap replaces, as words. */
 const namesOf = (swap: { from: string }) => swap.from.split(',').map(wordsOf).filter((words) => words.length)
 
-/** Each word of a line, with where it is written. */
-function located(line: string) {
-  return [...line.matchAll(/[\p{L}\p{M}\p{N}'’]+|\//gu)].flatMap((match) => wordsOf(match[0]).map((word) => ({ word, start: match.index, end: match.index + match[0].length })))
-}
+type Word = { word: string; start: number; end: number }
+/** Each word of a line, with where it is written. An amount written against its word is not part of it. */
+const located = (line: string): Word[] => [...line.matchAll(/[\p{L}\p{M}'’][\p{L}\p{M}\p{N}'’]*|\//gu)].flatMap((match) => wordsOf(match[0]).map((word) => ({ word, start: match.index, end: match.index + match[0].length })))
 
-/** Where a name is in some words. A name inside a longer food, such as cream in cream cheese, is another food. */
-function placeOf(words: string[], name: string[]): number {
-  const foods = readFoods(words).flatMap((part) => 'food' in part ? [{ from: part.at, to: part.at + part.words }] : [])
-  return words.findIndex((_, at) => name.every((word, offset) => words[at + offset] === word)
-    && !foods.some((food) => food.from < at + name.length && food.to > at && (food.from < at || food.to > at + name.length)))
+const joins = new Set(['or', 'and', '/', 'with', 'plus'])
+/** These usually turn the name before them into another food, as in cream of tartar and butter powder. */
+const makesAnother = new Set(['of', 'powder', 'powdered', 'juice', 'crumble', 'crumbled', 'cracked'])
+/** Whether nothing but space is between two words. */
+const touching = (line: string, before: Word, after: Word) => /^[\s-]*$/.test(line.slice(before.end, after.start))
+
+/**
+ * Where a name is in a line. A name inside a longer food, such as cream in cream cheese, is another food, and
+ * so is one right before a word that names something, such as butter in butter crackers.
+ */
+function placeOf(line: string, words: Word[], name: string[]): number {
+  const foods = readFoods(words.map(({ word }) => word)).flatMap((part) => 'food' in part ? [{ from: part.at, to: part.at + part.words }] : [])
+  return words.findIndex((_, at) => {
+    const end = at + name.length
+    const next = words[end]
+    return name.every((word, offset) => words[at + offset]?.word === word)
+      && !foods.some((food) => food.from < end && food.to > at && (food.from < at || food.to > end))
+      && !(next && touching(line, words[end - 1], next) && !joins.has(next.word) && (makesAnother.has(next.word) || !filler.has(next.word)))
+  })
 }
 
 /** Stands in a line for what a swap has settled, so that no other swap changes it again. */
@@ -34,21 +48,16 @@ export function swapLine(swaps: readonly Swap[], line: string): { text: string; 
   const used: Swap[] = []
   for (const swap of swaps) {
     const use = wordsOf(swap.use)
-    const avoid = new Set(wordsOf(swap.avoid ?? ''))
+    // "oat heavy cream" is already half of "oat cream", and a brand to avoid does not stay in front of the one to buy.
+    const lead = new Set([...use, ...wordsOf(swap.avoid ?? '')].filter((word) => !joins.has(word)))
     const names = [...(use.length ? [use] : []), ...namesOf(swap).sort((a, b) => b.length - a.length)]
     for (;;) {
       const words = located(rest)
-      const plain = words.map(({ word }) => word)
-      const name = names.find((candidate) => placeOf(plain, candidate) >= 0)
+      const name = names.find((candidate) => placeOf(rest, words, candidate) >= 0)
       if (!name) break
-      let at = placeOf(plain, name)
+      let at = placeOf(rest, words, name)
       const { end } = words[at + name.length - 1]
-      if (name !== use) {
-        // "oat heavy cream" is already half of "oat cream", and a brand to avoid does not stay in front of the one to buy.
-        const lead = Array.from({ length: Math.min(use.length - 1, at) }, (_, index) => index + 1).reverse().find((length) => use.slice(0, length).every((word, offset) => plain[at - length + offset] === word))
-        if (lead) at -= lead
-        else while (at > 0 && avoid.has(plain[at - 1])) at--
-      }
+      if (name !== use) while (at > 0 && lead.has(words[at - 1].word) && touching(rest, words[at - 1], words[at])) at--
       const { start } = words[at]
       const text = name === use ? rest.slice(start, end) : swap.use
       const before = rest.slice(0, start).split(settled).length - 1
@@ -61,12 +70,14 @@ export function swapLine(swaps: readonly Swap[], line: string): { text: string; 
   return { text: used.length ? rest.replaceAll(settled, () => pieces[next++]) : line, rest: rest.replaceAll(settled, ' '), used }
 }
 
-export const swappedText = (state: AppStateV4, line: string) => swapLine(swapsOf(state), line).text
-/** What a recipe really uses, line by line. */
-export const usedLines = (state: AppStateV4, recipe: Recipe) => (recipe.ingredients ?? []).map((line) => swappedText(state, line))
-
 /** Swaps in a recipe that still describe it. Someone may have edited its ingredients since. */
 export const recipeSwaps = (recipe: Recipe): RecipeSwap[] => (recipe.swaps ?? []).filter(({ was, use }) => use === undefined ? !recipe.ingredients?.includes(was) : recipe.ingredients?.includes(use))
+
+/** What a recipe really uses, line by line. A line it has its own version of stays as that says. */
+export const usedLines = (state: AppStateV4, recipe: Recipe): string[] => {
+  const own = new Set(recipeSwaps(recipe).map((swap) => swap.use))
+  return (recipe.ingredients ?? []).map((line) => own.has(line) ? line : swapLine(swapsOf(state), line).text)
+}
 
 /** The restrictions that apply to someone at the table. */
 export const restrictionLabels = ({ household }: AppStateV4): string[] => [...new Set(household.hardRestrictions.filter((item) => !item.dinerId || household.diners.some((diner) => diner.id === item.dinerId && diner.active)).map((item) => item.label))]
@@ -75,18 +86,64 @@ export const swapChecked = (state: AppStateV4, swap: { checkedFor?: string[] }) 
 
 /** Recipes that an always swap changes, or that already name what it uses. */
 export const recipesUsing = (state: AppStateV4, swap: Pick<Swap, 'from' | 'use'>): Recipe[] => {
-  const only = [{ id: '', ...swap }]
-  return namesOf(swap).length ? state.recipes.filter((recipe) => recipe.ingredients?.some((line) => swapLine(only, line).used.length)) : []
+  return namesOf(swap).length ? state.recipes.filter((recipe) => uses(recipe, [{ id: '', ...swap }])) : []
+}
+
+/** Whether a recipe has a line that one of these always swaps is about. */
+function uses(recipe: Recipe, swaps: Swap[]): boolean {
+  const own = new Set(recipeSwaps(recipe).map((swap) => swap.use))
+  return Boolean(swaps.length) && Boolean(recipe.ingredients?.some((line) => !own.has(line) && swapLine(swaps, line).used.length))
+}
+
+/** Whether something these recipes use was checked in `before` and is not in `after`. */
+export function lostCheck(before: AppStateV4, after: AppStateV4, recipes: Recipe[]): boolean {
+  const lost = <T extends { checkedFor?: string[] }>(was: T | undefined, now: T) => Boolean(was) && swapChecked(before, was!) && !swapChecked(after, now)
+  const doubted = swapsOf(after).filter((swap) => lost(swapsOf(before).find((item) => item.id === swap.id), swap))
+  return recipes.some((recipe) => uses(recipe, doubted) || recipeSwaps(recipe).some((swap) => swap.use !== undefined
+    && lost(before.recipes.find((item) => item.id === recipe.id)?.swaps?.find((item) => item.use === swap.use), swap)))
+}
+
+/** Two swaps that share a name, if there are any. */
+export function sharedName(swaps: Swap[]): [Swap, Swap] | undefined {
+  const seen = new Map<string, Swap>()
+  for (const swap of swaps) for (const name of new Set(namesOf(swap).map((words) => words.join(' ')))) {
+    const other = seen.get(name)
+    if (other) return [other, swap]
+    seen.set(name, swap)
+  }
 }
 
 export function swapProblem(state: AppStateV4, swap: Swap): string | undefined {
   if (!namesOf(swap).length) return 'Enter what recipes call it.'
   if (!wordsOf(swap.use).length) return 'Enter what you use instead.'
   if (swap.from.trim().length > 160 || swap.use.trim().length > 160 || (swap.avoid?.length ?? 0) > 160) return 'Use up to 160 characters for each.'
-  const names = new Set(namesOf(swap).map((words) => words.join(' ')))
-  const other = swapsOf(state).find((item) => item.id !== swap.id && namesOf(item).some((words) => names.has(words.join(' '))))
+  const others = swapsOf(state).filter((item) => item.id !== swap.id)
+  const other = others.find((item) => sharedName([item, swap]))
   if (other) return `You already use ${other.use} for ${other.from}. Change that one instead.`
-  return swapsOf(state).length >= 100 && !swapsOf(state).some((item) => item.id === swap.id) ? 'You already have the most swaps there can be.' : undefined
+  return others.length >= 100 ? 'You already have the most swaps there can be.' : undefined
+}
+
+/**
+ * Unchecks what the list now names another product for. What was bought, or could not be found, was the one before.
+ * Dinners that are over keep their list.
+ */
+function reopenShopping(before: AppStateV4, after: AppStateV4): AppStateV4 {
+  let next = after
+  for (const plan of after.plans.filter((item) => item.confirmed && item.shopping)) {
+    const waiting = plan.slots.filter((slot) => !slot.dinnerReadyAt && !slot.cookingStartedAt)
+    const renamed = (label: string, slots = plan.slots) => shownGrocery(before, slots, label).text !== shownGrocery(after, slots, label).text
+    for (const { id, label, lines } of shoppingList(after, plan.id).rows) {
+      const slots = plan.slots.filter((slot) => lines.some((line) => line.slotId === slot.id))
+      if (!slots.some((slot) => waiting.includes(slot)) || !renamed(label, slots)) continue
+      // The first press only takes back "unavailable" when part of a row was bought.
+      for (let press = 0; press < 2; press++) {
+        const row = shoppingList(next, plan.id).rows.find((item) => item.id === id)
+        if (row && (row.status !== 'open' || row.marked)) next = setAvailability(next, plan.id, id, 'skipped')
+      }
+    }
+    for (const { id, label } of waiting.length ? stillUnavailable(next, plan.id) : []) if (renamed(label)) next = setAvailability(next, plan.id, id, 'skipped')
+  }
+  return next
 }
 
 /** Saves the household's swaps. A meal that is now made with something else has to be checked again. */
@@ -94,13 +151,11 @@ function withSwaps(state: AppStateV4, swaps: Swap[]): AppStateV4 {
   const household = { ...state.household, swaps }
   if (!swaps.length) delete (household as { swaps?: Swap[] }).swaps
   const next = { ...state, household }
-  // Someone who takes back that they checked a product takes back what rested on it.
-  const doubted = swapsOf(next).filter((swap) => { const before = swapsOf(state).find((item) => item.id === swap.id); return before && swapChecked(state, before) && !swapChecked(next, swap) })
   const made = (from: AppStateV4, recipes: Recipe[]) => JSON.stringify(recipes.map((recipe) => usedLines(from, recipe)))
-  return { ...next, meals: state.meals.map((meal) => {
+  return reopenShopping(state, { ...next, meals: state.meals.map((meal) => {
     const recipes = mealRecipes(state, meal)
-    return made(state, recipes) !== made(next, recipes) || recipes.some((recipe) => recipe.ingredients?.some((line) => swapLine(doubted, line).used.length)) ? recheck(meal) : meal
-  }) }
+    return made(state, recipes) !== made(next, recipes) || lostCheck(state, next, recipes) ? recheck(meal) : meal
+  }) })
 }
 
 export function saveSwap(state: AppStateV4, swap: Swap): AppStateV4 {
@@ -114,7 +169,9 @@ function withRecipe(state: AppStateV4, recipe: Recipe, ingredients: string[], sw
   const next: Recipe = { ...recipe, ingredients, swaps }
   if (!swaps.length) delete next.swaps
   const owner = recipeMeal(state, recipe)
-  return { ...state, recipes: state.recipes.map((item) => item.id === recipe.id ? next : item), meals: state.meals.map((meal) => meal.id === owner?.id ? recheck(meal) : meal) }
+  const saved = { ...state, recipes: state.recipes.map((item) => item.id === recipe.id ? next : item) }
+  const sameFood = JSON.stringify(usedLines(state, recipe)) === JSON.stringify(usedLines(saved, next)) && !lostCheck(state, saved, [next])
+  return sameFood ? saved : { ...saved, meals: state.meals.map((meal) => meal.id === owner?.id ? recheck(meal) : meal) }
 }
 
 export type LineSwap = { use?: string; avoid?: string; checkedFor?: string[] }
@@ -126,15 +183,18 @@ export function swapInRecipe(state: AppStateV4, recipeId: string, line: string, 
   const next = use?.replace(/\s+/g, ' ').trim()
   if (use !== undefined && !next) return 'Enter what you use instead.'
   if ((next?.length ?? 0) > 2048 || (avoid?.trim().length ?? 0) > 160) return 'That text is too long.'
-  if (next === line) return 'That is what the recipe already says.'
   if (!next && recipe.ingredients.length < 2) return 'Keep at least one ingredient. Shopping depends on this list.'
   const swaps = recipeSwaps(recipe)
   const prior = swaps.find((swap) => swap.use === line)
   if (swaps.length >= 100 && !prior) return 'This recipe already has the most swaps there can be.'
+  if (next === line && !prior) return 'That is what the recipe already says.'
+  // A swap is found again by its line, so that line has to be the only one of its kind.
+  if (recipe.ingredients.filter((item) => item === line).length > 1) return 'This recipe lists that line more than once. Edit the recipe to change one of them.'
+  if (next && next !== line && recipe.ingredients.includes(next)) return 'This recipe already has that line. Edit the recipe to put the two together.'
   const swap: RecipeSwap = { was: prior?.was ?? line, ...(next && { use: next, ...(avoid?.trim() && { avoid: avoid.trim() }), ...(checkedFor?.length && { checkedFor }) }) }
   const ingredients = next ? recipe.ingredients.map((item, index) => index === at ? next : item) : recipe.ingredients.filter((_, index) => index !== at)
   const others = swaps.filter((item) => item !== prior)
-  return withRecipe(state, recipe, ingredients, next === swap.was ? others : [...others, swap])
+  return withRecipe(state, recipe, ingredients, next === swap.was && next !== line ? others : [...others, swap])
 }
 
 /** Goes back to what the recipe said. */
@@ -149,18 +209,24 @@ export function undoRecipeSwap(state: AppStateV4, recipeId: string, swap: Recipe
 export type ShownLine = { text: string; /** What the recipe says, where the household uses something else. */ was?: string; avoid: string[]; own?: RecipeSwap }
 /** A line as the household makes it. */
 export function shownLine(state: AppStateV4, line: string, own?: RecipeSwap): ShownLine {
-  const { text, used } = swapLine(swapsOf(state), line)
+  // Our version of a line already says what is used, so no always swap changes it.
+  const { text, used } = swapLine(own ? [] : swapsOf(state), line)
   return { text, ...((own || text !== line) && { was: own?.was ?? line }), avoid: [...new Set([own, ...used].flatMap((swap) => swap?.avoid ?? []))], ...(own && { own }) }
 }
 
-/** A line of the shopping list. It may stand for the same line in several recipes. */
-export function shownGrocery(state: AppStateV4, slots: { mealId?: string; recipeId?: string }[], label: string): ShownLine {
+/** A line of the shopping list. It may stand for the same line in several recipes. Without dinners, any recipe counts. */
+export function shownGrocery(state: AppStateV4, slots: { mealId?: string; recipeId?: string }[] | undefined, label: string): ShownLine {
   const key = normalizedIngredientLine(label)
-  const recipes = slots.flatMap((slot) => state.recipes.find((recipe) => recipe.id === slot.recipeId) ?? state.recipes.find((recipe) => recipe.mealId === slot.mealId) ?? [])
-  const own = recipes.flatMap(recipeSwaps).filter((swap) => swap.use !== undefined && normalizedIngredientLine(swap.use) === key)
-  const shown = shownLine(state, label)
-  return { ...shown, avoid: [...new Set([...own.flatMap((swap) => swap.avoid ?? []), ...shown.avoid])] }
+  const isLine = (line?: string) => line !== undefined && normalizedIngredientLine(line) === key
+  const recipes = (slots ? slots.flatMap((slot) => state.recipes.find((recipe) => recipe.id === slot.recipeId) ?? state.recipes.find((recipe) => recipe.mealId === slot.mealId) ?? []) : state.recipes).filter((recipe) => recipe.ingredients?.some(isLine))
+  const owns = recipes.map((recipe) => recipeSwaps(recipe).filter((swap) => isLine(swap.use)))
+  // Where another recipe needs the same line, the always swap still has to be followed.
+  const own = owns.length > 0 && owns.every((swaps) => swaps.length > 0)
+  const { text, used } = swapLine(own ? [] : swapsOf(state), label)
+  return { text, ...(text !== label && { was: label }), avoid: [...new Set([...owns.flat(), ...used].flatMap((swap) => swap.avoid ?? []))] }
 }
+/** The same in one text, for a sentence. */
+export const groceryText = (state: AppStateV4, label: string) => { const { text, avoid } = shownGrocery(state, undefined, label); return avoid.length ? `${text} (not ${avoid.join(' or ')})` : text }
 
 /** Names that recipes use for one thing. */
 const sameThing = [['scallion', 'green onion'], ['chickpea', 'garbanzo bean'], ['cilantro', 'coriander'], ['mayonnaise', 'mayo'], ['ketchup', 'catsup']]

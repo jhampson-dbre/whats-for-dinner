@@ -52,7 +52,7 @@ export function LineForm({ state, line, start, onSave, onCancel }: { state: AppS
   const [avoid, setAvoid] = useState(start?.avoid ?? '')
   const labels = restrictionLabels(state)
   const about = JSON.stringify([use.trim(), labels])
-  const [checkedFor, setCheckedFor] = useState<string>()
+  const [checkedFor, setCheckedFor] = useState(start?.checkedFor && swapChecked(state, start) ? about : undefined)
   const checked = checkedFor === about
   return <form className="upkeep-form" onSubmit={(event) => { event.preventDefault(); onSave({ use, avoid, ...(checked && { checkedFor: labels }) }) }}>
     <label>We use, with the amount<input autoFocus maxLength={2048} value={use} onChange={(event) => setUse(event.target.value)} /></label>

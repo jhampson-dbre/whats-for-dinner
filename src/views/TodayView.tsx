@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { dinnerRecipe, handsOnMinutes, leftoverConsumer } from '../domain/dinnerIssues'
 import { correctedOutcomes } from '../domain/outcomes'
 import { effectiveCapacity } from '../domain/weeklyPlan'
-import { recipeSwaps, shownLine } from '../domain/swaps'
+import { recipeSwaps, shownLine, usedLines } from '../domain/swaps'
 import { IngredientText } from './Swaps'
 import type { AppStateV4 } from '../state/schema'
 import { useCanEdit } from '../ui/canEdit'
@@ -113,7 +113,7 @@ export function TodayView({ state, today, first, upcoming, dinners, dinner, issu
           {slot.dinnerReadyAt && <p className="small muted">This is the recipe as it is now. It may have changed since this dinner.</p>}
           {(recipe.mealId === slot.mealId || state.meals.some((meal) => meal.id === slot.mealId && meal.recipeIds?.includes(recipe.id))) && <p><button className="text-button" onClick={() => actions.onRecipe(slot.mealId!, recipe.id)}>Open the full recipe</button></p>}
           {recipe.ingredients?.length ? <details><summary>Ingredients</summary><ul>{recipe.ingredients.map((line, index) => <li key={index}><IngredientText line={shownLine(state, line, recipeSwaps(recipe).find((swap) => swap.use === line))} /></li>)}</ul></details> : <p>It has no ingredient list.</p>}
-          {recipe.instructions?.length ? <details><summary>Method</summary><ol>{recipe.instructions.map((line, index) => <li key={index}>{line}</li>)}</ol></details> : null}
+          {recipe.instructions?.length ? <details><summary>Method</summary>{(recipeSwaps(recipe).length > 0 || usedLines(state, recipe).join() !== recipe.ingredients?.join()) && <p className="small muted">The method is as it was written, so it may still name what you swapped.</p>}<ol>{recipe.instructions.map((line, index) => <li key={index}>{line}</li>)}</ol></details> : null}
         </>}
         {changes > 0 && <p className="small">Changed {changes === 1 ? 'once' : `${changes} times`} since the week was confirmed.</p>}
         {earlier.length > 0 && <details><summary>Earlier feedback ({earlier.length})</summary>{earlier.map((item) => <Feedback key={item.id} state={state} outcome={item} />)}</details>}

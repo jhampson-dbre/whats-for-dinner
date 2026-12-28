@@ -289,8 +289,10 @@ through reason-aware recovery.
 ### Shopping and leftovers
 
 The list, recipes, and Today show what the household uses, with what the recipe says and
-any brand not to buy beside it. Saved shopping items keep the recipe's own line, so a
-changed swap never loses what was bought, and the shopping history stays as recorded.
+any brand not to buy beside it. A recipe's own version of a line wins over an always swap.
+When an always swap changes which product an item names, that item is unchecked, because
+what was bought may be the product to avoid. Dinners already cooked and the shopping
+history stay as recorded.
 
 **Shopping done** confirms either all planned items or identifies unavailable/skipped
 items. Before confirmation, purchased-food preservation is provisional. Afterward,

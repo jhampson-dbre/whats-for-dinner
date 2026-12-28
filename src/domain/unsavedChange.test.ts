@@ -100,6 +100,9 @@ describe('putting an unsaved change onto the household’s version', () => {
     // A confirmation does not cover what someone else has swapped since.
     const approve: Change = (state) => { state.meals[0].safetyReview = 'approved' }
     expect(reason(approve, (state) => { state.household.hardRestrictions = [{ id: 'd', label: 'Dairy' }]; start(state) }, (state) => { state.household.hardRestrictions = [{ id: 'd', label: 'Dairy' }] })).toMatch(/Check the meal again/)
+    const withCheck: Change = (state) => { state.household.hardRestrictions = [{ id: 'd', label: 'Dairy' }]; state.household.swaps = [{ ...cream, checkedFor: ['Dairy'] }] }
+    expect(reason(approve, (state) => { delete state.household.swaps![0].checkedFor }, withCheck)).toMatch(/Check the meal again/)
+    expect(reason(add('milk'), (state) => { state.household.swaps = [{ id: 'other', from: 'cream, milk', use: 'soy milk' }] })).toMatch(/are both for/)
     const { base, draft, current } = both(add('milk'), () => {})
     expect(changeRows(base, draft, current)).toContainEqual(expect.objectContaining({ field: 'Always swap', mine: 'our milk, for milk' }))
   })

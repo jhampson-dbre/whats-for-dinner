@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
-import { swappedText } from './domain/swaps'
+import { groceryText } from './domain/swaps'
 import { effectiveCapacity } from './domain/weeklyPlan'
 import { failedLeftoverOptions, otherLeftoverDinners, previewFailedLeftover, type FailedLeftover, type FailedLeftoverPreview, type FailedLeftoverChoice, type FutureBatch, type Replacement, type ReplacementOptions } from './domain/failedLeftovers'
 import type { AppStateV4 } from './state/schema'
@@ -91,7 +91,7 @@ export function FailedLeftoverRepair({ state, failure, today, focusHeading, read
     const chosen = item?.kind === 'meal' ? state.meals.find((candidate) => candidate.id === item.mealId) : undefined
     return chosen && !state.recipes.some((entry) => (entry.mealId === chosen.id || chosen.recipeIds?.includes(entry.id)) && entry.ingredients?.length) ? [chosen.name] : []
   })
-  const shown = (line: string) => swappedText(state, line)
+  const shown = (line: string) => groceryText(state, line)
   const { added, removed, changed, manual } = preview?.groceries ?? { added: [], removed: [], changed: [], manual: [] }
 
   return <section aria-labelledby="failed-leftovers-heading" className="failed-leftovers">

@@ -160,7 +160,7 @@ function RecipeText({ state, recipe, actions }: { state: AppStateV4; recipe: Rec
     })}{omitted.map((swap) => <li key={`without ${swap.was}`}><div className="ingredient-line"><span className="muted">Left out: {swap.was}</span>{swapping && <span className="row-actions">{undo(swap)}</span>}</div></li>)}</ul> : <p className="muted">No ingredient list, so shopping can’t include this recipe.</p>}
     {canEdit && Boolean(recipe.ingredients?.length) && <p><button id="swap-ingredient" aria-expanded={swapping} onClick={() => { setSwapping(!swapping); setOpen(undefined) }}>{swapping ? 'Done swapping' : 'Swap an ingredient'}</button></p>}
     <h2>Method</h2>
-    {swaps.length > 0 && Boolean(recipe.instructions?.length) && <p className="small muted">The method is as it was written, so it may still name what you swapped.</p>}
+    {(swaps.length > 0 || usedLines(state, recipe).join() !== recipe.ingredients?.join()) && Boolean(recipe.instructions?.length) && <p className="small muted">The method is as it was written, so it may still name what you swapped.</p>}
     {recipe.instructions?.length ? <ol className="steps">{recipe.instructions.map((step, index) => <li key={index}>{step}</li>)}</ol> : <p className="muted">No method has been added.</p>}
     {recipe.source?.reference && <p className="small muted">Source: {recipe.source.reference}</p>}
   </section>

@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { createEmptyAppState } from '../state/storage'
 import { appStateV4Schema } from '../state/schema'
 import { sortMeals } from './restrictionSort'
-import { nameToSwap, recipesUsing, removeSwap, saveSwap, shownGrocery, swapInRecipe, swapLine, swapProblem, undoRecipeSwap, usedLines, type Swap } from './swaps'
+import { setAvailability, shoppingList } from './shoppingList'
+import { groceryText, nameToSwap, recipesUsing, removeSwap, saveSwap, shownGrocery, swapInRecipe, swapLine, swapProblem, undoRecipeSwap, usedLines, type Swap } from './swaps'
 
 const swap = (from: string, use: string, more: Partial<Swap> = {}): Swap => ({ id: from.replace(/\W+/g, '-'), from, use, ...more })
 const text = (line: string, ...swaps: Swap[]) => swapLine(swaps, line).text
@@ -22,11 +23,18 @@ describe('always swaps', () => {
   it.each([
     ['1/2 cup Heavy Cream, warmed', '1/2 cup oat cream, warmed'], ['1 cup oat cream', '1 cup oat cream'], ['1 cup oat heavy cream', '1 cup oat cream'],
     ['1 cup cream, plus more heavy cream', '1 cup oat cream, plus more oat cream'], ['1 cup cream cheese', '1 cup cream cheese'], ['8 oz ice cream', '8 oz ice cream'], ['1 cup creamed corn', '1 cup creamed corn'], ['1 onion', '1 onion'],
+    ['1 can cream corn', '1 can cream corn'], ['1 can cream of potato soup', '1 can cream of potato soup'], ['1 cup cream powder', '1 cup cream powder'], ['1 cup cream crackers', '1 cup cream crackers'], ['1cream', '1oat cream'],
+    ['1 cup cream or milk', '1 cup oat cream or milk'], ['1 cup cream (chilled)', '1 cup oat cream (chilled)'], ['onion, cream', 'onion, oat cream'],
   ])('reads %s as %s', (line, expected) => expect(text(line, cream)).toBe(expected))
 
   it('names the product to buy, without the brand to avoid', () => {
     expect(text('12 Golden Oven burger buns', buns)).toBe('12 Acme Bakery buns')
     expect(text('12 burger bun, split', buns)).toBe('12 Acme Bakery buns, split')
+  })
+
+  it('does not repeat words that are already in the product name', () => {
+    expect(text('1 cup oat cream', swap('cream', 'Acme oat cream'))).toBe('1 cup Acme oat cream')
+    expect(text('1 cup oat and cream', swap('cream', 'Acme oat and rice cream'))).toBe('1 cup oat and Acme oat and rice cream')
   })
 
   it('keeps signs in a product name, and never swaps what another swap put in', () => {
@@ -52,6 +60,20 @@ describe('always swaps', () => {
     expect(reviews(saveSwap(state, cream))).toEqual(['unknown', 'approved', 'approved'])
   })
 
+  it('unchecks what was bought or unavailable under another product, but not for a dinner that is over', () => {
+    const state = household()
+    state.plans.push({ id: 'w', confirmed: true, slots: [{ id: 'mon', date: '2026-08-17', mealId: 'Soup', recipeId: 'Soup-r' }, { id: 'tue', date: '2026-08-18', mealId: 'Rice', recipeId: 'Rice-r' }] })
+    const status = (from: typeof state) => Object.fromEntries(shoppingList(from, 'w').rows.map((row) => [row.label, row.status]))
+    const mark = (from: typeof state, label: string, how: 'available' | 'unavailable') => setAvailability(from, 'w', shoppingList(from, 'w').rows.find((row) => row.label === label)!.id, how)
+    const bought = mark(mark(state, '1 cup heavy cream', 'available'), '1 cup rice', 'available')
+    expect(status(saveSwap(bought, cream))).toMatchObject({ '1 cup heavy cream': 'open', '1 cup rice': 'checked' })
+    expect(status(saveSwap(mark(state, '1 cup heavy cream', 'unavailable'), cream))['1 cup heavy cream']).toBe('open')
+    const again = mark(saveSwap(bought, cream), '1 cup heavy cream', 'available')
+    expect(status(saveSwap(again, { ...cream, avoid: 'Acme' }))['1 cup heavy cream']).toBe('checked')
+    bought.plans[0].slots[0].dinnerReadyAt = '2026-08-17T23:00:00.000Z'
+    expect(saveSwap(bought, cream).plans).toEqual(bought.plans)
+  })
+
   it('refuses blanks and two swaps for one name, and counts recipes', () => {
     const state = saveSwap(household(), cream)
     expect(swapProblem(state, swap(' ', 'x'))).toBe('Enter what recipes call it.')
@@ -74,6 +96,36 @@ describe('our version of one recipe', () => {
     expect(again.recipes[0].swaps).toEqual([{ was: '1 cup heavy cream', use: '1 cup broth' }])
     expect(undoRecipeSwap(again, 'Soup-r', again.recipes[0].swaps![0]).recipes[0]).toEqual(household().recipes[0])
     expect(shownGrocery(next, [{ mealId: 'Soup' }], '1 cup blended beans').avoid).toEqual(['Acme'])
+  })
+
+  it('can be checked later, which takes nothing back, and a check can be withdrawn', () => {
+    const next = swapInRecipe(household(), 'Soup-r', '1 cup heavy cream', { use: '1 cup soy cream' })
+    if (typeof next === 'string') throw new Error(next)
+    const approved = { ...next, meals: household().meals }
+    const checked = swapInRecipe(approved, 'Soup-r', '1 cup soy cream', { use: '1 cup soy cream', checkedFor: ['Dairy'] })
+    if (typeof checked === 'string') throw new Error(checked)
+    expect(checked.recipes[0].swaps).toEqual([{ was: '1 cup heavy cream', use: '1 cup soy cream', checkedFor: ['Dairy'] }])
+    expect(reviews(checked)[0]).toBe('approved')
+    const withdrawn = swapInRecipe(checked, 'Soup-r', '1 cup soy cream', { use: '1 cup soy cream' })
+    expect(typeof withdrawn === 'string' ? withdrawn : reviews(withdrawn)[0]).toBe('unknown')
+  })
+
+  it('wins over an always swap, in the recipe, the list and the count', () => {
+    const next = swapInRecipe(household(), 'Soup-r', '1 cup heavy cream', { use: '1 cup rice cream', avoid: 'Golden Oven' })
+    if (typeof next === 'string') throw new Error(next)
+    const both = saveSwap(next, { ...cream, avoid: 'Acme' })
+    expect(usedLines(both, both.recipes[0])[0]).toBe('1 cup rice cream')
+    expect(groceryText(both, '1 cup rice cream')).toBe('1 cup rice cream (not Golden Oven)')
+    expect(recipesUsing(both, cream)).toHaveLength(0)
+    both.recipes[1].ingredients!.push('1 cup rice cream')
+    expect(shownGrocery(both, [{ mealId: 'Soup' }, { mealId: 'Rice' }], '1 cup rice cream')).toMatchObject({ text: '1 cup rice oat cream', avoid: ['Golden Oven', 'Acme'] })
+  })
+
+  it('refuses a line it could not find again', () => {
+    const state = household()
+    state.recipes[0].ingredients = ['1 cup cream', '1 cup cream', '1 onion']
+    expect(swapInRecipe(state, 'Soup-r', '1 cup cream', {})).toContain('more than once')
+    expect(swapInRecipe(state, 'Soup-r', '1 onion', { use: '1 cup cream' })).toContain('already has that line')
   })
 
   it('can leave a line out, but not the last one', () => {
@@ -108,6 +160,28 @@ describe('sorting with swaps', () => {
     expect(group(state).group).toBe('likely')
     state.recipes[0].instructions = ['Stir in the butter.']
     expect(group(state)).toMatchObject({ group: 'unsure', reasons: expect.arrayContaining([{ kind: 'method', text: 'butter' }]) })
+  })
+
+  it.each([
+    ['its method', { instructions: ['Stir in the heavy cream.'] }], ['its title', { title: 'Onions in cream' }], ['a heading', { ingredients: ['For the cream:', '1 onion'] }],
+  ])('is not settled by an unchecked swap that only %s names', (_where, change) => {
+    const state = household()
+    Object.assign(state.recipes[0], { ingredients: ['1 onion'], ...change })
+    expect(group(saveSwap(state, cream)).group).toBe('unsure')
+    expect(group(saveSwap(state, { ...cream, checkedFor: ['Dairy'] })).group).toBe('likely')
+  })
+
+  it('is not settled by an unchecked swap for a food in the name of the meal', () => {
+    const state = household()
+    state.recipes[0].ingredients = ['1 onion']
+    state.meals[0].name = 'Onions with cream'
+    expect(group(saveSwap(state, cream)).group).toBe('unsure')
+  })
+
+  it.each(['1 lb butter chicken', '1 cup butter pecans', '1 cup butter powder', '1 cup butter crackers', '1 jar cookie butter'])('does not let a checked swap settle %s', (line) => {
+    const state = household()
+    state.recipes[0].ingredients = [line]
+    expect(group(saveSwap(state, swap('butter', 'Acme spread', { checkedFor: ['Dairy'] }))).group).not.toBe('likely')
   })
 
   it('does not ask about the short name of what was swapped', () => {
