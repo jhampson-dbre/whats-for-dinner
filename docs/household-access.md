@@ -37,7 +37,7 @@ A named member is a membership with a `member_name`, held by a confirmed Auth ac
 
 There is no attempt counter. A code has 40 random bits, works once, and lasts 10 minutes, so even 10,000 guesses per second for the whole window have about a 5 in 1,000,000 chance against one live code. A wrong guess costs one indexed lookup.
 
-Shared use needs a connection: with sign-in configured, a device that cannot reach the service when it starts shows "Can't connect", or "Can't connect yet" after five seconds if it is still trying. It stays signed in, and opens by itself if a try succeeds. Retrying an expired session usually takes about half a minute. Sign-in still needs a trial on the hosted project before family use, including email delivery, redirect addresses, and staying signed in on the actual tablet.
+Shared use needs a connection: with sign-in configured, a device that cannot reach the service when it starts shows "Can't connect", or "Can't connect yet" after five seconds if it is still trying. It stays signed in. While it is still trying it opens by itself if a try succeeds; after that it needs "Try again". Retrying an expired session usually takes about half a minute. Sign-in still needs a trial on the hosted project before family use, including email delivery, redirect addresses, and staying signed in on the actual tablet.
 
 ## Database access
 
