@@ -163,6 +163,68 @@ describe('keeping the session', () => {
     expect(reload).toHaveBeenCalledOnce()
   })
 
+  describe('while the first check gets no answer', () => {
+    let answer: (value: unknown) => void
+    beforeEach(() => {
+      vi.useFakeTimers()
+      auth.getSession.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    })
+    afterEach(() => { vi.useRealTimers() })
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+
+    it('says so within five seconds, stays signed in, and opens the app once it connects', async () => {
+      const reload = vi.fn()
+      vi.stubGlobal('location', { ...window.location, reload })
+      open()
+      await pass(4_900)
+      expect(screen.getByRole('status')).toHaveTextContent('Connecting…')
+      expect(screen.queryByRole('button')).not.toBeInTheDocument()
+      await pass(100)
+      expect(screen.getByRole('heading', { name: 'Can’t connect yet' })).toBeInTheDocument()
+      expect(screen.getByRole('status')).toHaveTextContent('Still trying')
+      expect(screen.getByRole('status')).toHaveTextContent('Waiting won’t sign this device out')
+      expect(screen.queryByText(/still signed in/)).not.toBeInTheDocument()
+      expect(screen.queryByLabelText('Code')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+      expect(reload).toHaveBeenCalledOnce()
+      expect(auth.signOut).not.toHaveBeenCalled()
+
+      signedIn()
+      answer({ data: { session: session('sam-id') }, error: null })
+      await pass(0)
+      expect(screen.getByText('The app')).toBeInTheDocument()
+      expect(screen.queryByText(/Can’t connect/)).not.toBeInTheDocument()
+    })
+
+    it('stops saying it is still trying once the check fails', async () => {
+      open()
+      await pass(5_000)
+      const status = screen.getByRole('status')
+      answer({ data: { session: null }, error: offline })
+      await pass(0)
+      expect(screen.getByRole('status')).toBe(status)
+      expect(status).toHaveTextContent('This device is still signed in')
+      expect(screen.getByRole('heading', { name: 'Can’t connect' })).toBeInTheDocument()
+      expect(screen.queryByText(/Still trying/)).not.toBeInTheDocument()
+      expect(auth.signOut).not.toHaveBeenCalled()
+    })
+  })
+
+  it('asks to sign in again when a slow check ends in a rejection', async () => {
+    vi.useFakeTimers()
+    try {
+      let reject = () => {}
+      auth.getSession.mockReturnValue(new Promise((resolve) => { reject = () => resolve({ data: { session: null }, error: rejected }) }))
+      open()
+      await act(() => vi.advanceTimersByTimeAsync(5_000))
+      reject()
+      await act(() => vi.advanceTimersByTimeAsync(0))
+      expect(screen.getByText('You’ve been signed out.')).toBeInTheDocument()
+      expect(screen.getByLabelText('Code')).toBeInTheDocument()
+      expect(screen.queryByText(/Can’t connect/)).not.toBeInTheDocument()
+    } finally { vi.useRealTimers() }
+  })
+
   it('says so when the stored session was rejected', async () => {
     signedOut(rejected)
     open()
