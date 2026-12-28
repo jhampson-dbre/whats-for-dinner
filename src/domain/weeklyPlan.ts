@@ -76,6 +76,21 @@ export function knownMeals<M extends { id: string; active: boolean; provisional?
   return state.meals.filter((meal) => meal.active && !(meal.provisional && !outcomes.some((outcome) => outcome.mealId === meal.id && outcome.acceptance === 'accepted')))
 }
 
+/** A dinner rests this many days before it is preferred again. It is a preference: a night is never left empty for it. */
+const REST_DAYS = 14
+
+/** Days between a date and the nearest other time each meal is confirmed for, or Infinity. Unfinished dinners in the week being planned do not count. */
+function daysFromOtherWeeks(state: PlannerState, startDate: string): (mealId: string, date: string) => number {
+  const plans = (state as { plans?: Array<{ confirmed?: boolean; slots: Array<{ date: string; mealId?: string; dinnerReadyAt?: string }> }> }).plans ?? []
+  const endDate = dateAfter(startDate, 6)
+  const dates = new Map<string, number[]>()
+  for (const slot of plans.flatMap((plan) => plan.confirmed ? plan.slots : [])) {
+    if (!slot.mealId || (!slot.dinnerReadyAt && slot.date >= startDate && slot.date <= endDate)) continue
+    dates.set(slot.mealId, [...dates.get(slot.mealId) ?? [], Date.parse(slot.date)])
+  }
+  return (mealId, date) => Math.min(...(dates.get(mealId) ?? []).map((other) => Math.abs(Date.parse(date) - other) / 86_400_000), Infinity)
+}
+
 function initialPlan(state: PlannerState, startDate: string, optionalAction: OptionalAction = 'fallback', takeoutDates: string[] = []): WeeklyPlan {
   const outcomes = correctedOutcomes(state.outcomes)
   const excluded: Excluded[] = state.meals.flatMap((meal) => {
@@ -90,7 +105,9 @@ function initialPlan(state: PlannerState, startDate: string, optionalAction: Opt
   if (!familiar.length) return eligible.length ? { kind: 'guidance', excluded, nextStep: 'Add an active compatible familiar meal before planning unfamiliar meals.' } : { kind: 'no-eligible', excluded, nextStep: 'Activate or confirm a compatible meal, then try again.', blockedDates: [] }
   if (familiar.length === 1) return { kind: 'guidance', excluded, nextStep: 'Add another active compatible meal for a useful first plan.' }
 
-  const optionalMeal = unfamiliar.sort((a, b) => a.id.localeCompare(b.id))[0]
+  const daysAway = daysFromOtherWeeks(state, startDate)
+  const restedFirst = (a: number, b: number) => a === b ? 0 : b - a
+  const optionalMeal = unfamiliar.sort((a, b) => restedFirst(daysAway(a.id, startDate), daysAway(b.id, startDate)) || a.id.localeCompare(b.id))[0]
   const optionalAdaptation = optionalMeal && sharedAdaptation(optionalMeal, state.recipes)
   const optionalSelection = optionalMeal && (optionalAction === 'use' || optionalAction === 'adapt' && optionalAdaptation)
   const candidates = [...familiar, ...(optionalSelection ? [optionalMeal] : [])]
@@ -142,12 +159,14 @@ function initialPlan(state: PlannerState, startDate: string, optionalAction: Opt
       if (meal.plannedLeftoverDinner && leftoverDay === undefined) return []
       const plannedLeftovers = leftoverDay !== undefined
       const score = historyScore + (effort !== undefined ? PLAN_WEIGHTS.effortTimeFit : 0) + PLAN_WEIGHTS.scheduleContext + (adaptation ? PLAN_WEIGHTS.sharedAdaptation : 0) + (used ? 0 : PLAN_WEIGHTS.variety) + (plannedLeftovers ? PLAN_WEIGHTS.leftoverFit : 0) + confidenceScore
-      return [{ meal, recipe, score, band: learning.confidence, used, leftoverDay, reasons: [
+      const away = daysAway(meal.id, date)
+      return [{ meal, recipe, score, band: learning.confidence, used, leftoverDay, away, mostlyRejected: rejected > accepted, reasons: [
         accepted || rejected ? `Household outcomes contribute ${historyScore}/${PLAN_WEIGHTS.acceptanceHistory}.` : `No household outcome yet (${historyScore}/${PLAN_WEIGHTS.acceptanceHistory} starting point).`,
         capacity === 'hands-off' ? 'Fits this hands-off night with the selected slow-cooker recipe.' : constrained ? 'Fits this constrained night (18 effort/time + 12 schedule).' : 'Fits the household schedule.',
         ...(effort !== undefined ? observed.length ? [`Observed elapsed time is ${Math.round(observed.reduce((total, value) => total + value, 0) / observed.length)} minutes.`] : [] : ['Timing is unknown, so effort/time fit has no points.']),
         adaptation ? meal === optionalMeal && optionalAction === 'adapt' ? `Uses shared adaptation with ${adaptation.recipe.title ?? adaptation.recipe.id}.` : 'A saved shared-meal adaptation is available (12 adaptation).' : 'No saved shared-meal adaptation is needed.',
         used ? 'Used again after other options.' : 'Keeps this week varied (12 variety).',
+        ...(!used && away < REST_DAYS ? ['Repeats within two weeks, because nothing better suited was available.'] : []),
         ...(plannedLeftovers ? ['Planned leftovers reserve one later dinner (8 leftover fit).'] : []),
         `${learning.confidence}: ${learning.confidence === 'Estimated' ? 'no household outcomes yet.' : learning.confidence === 'Learning' ? 'one or two household outcomes.' : 'three or more household outcomes.'}`,
       ] }]
@@ -156,10 +175,15 @@ function initialPlan(state: PlannerState, startDate: string, optionalAction: Opt
     const leastUsed = Math.min(...ranked.map((item) => item.used))
     let pool = ranked.filter((item) => item.used === leastUsed)
     const lastCooking = [...slots].reverse().find((slot) => slot.leftoverFrom === undefined)?.mealId
-    if (pool.some((item) => item.meal.id !== lastCooking)) pool = pool.filter((item) => item.meal.id !== lastCooking)
-    const byScore = (items: typeof pool) => [...items].sort((a, b) => b.score - a.score || a.meal.id.localeCompare(b.meal.id))[0]
-    if (day === 0 && optionalMeal) fallbackMealId = byScore(pool.filter((item) => item.meal !== optionalMeal))?.meal.id
-    const selected = (optionalSelection && day === 0 ? pool.find((item) => item.meal === optionalMeal) : undefined) ?? byScore(pool)
+    const nightBefore = (item: typeof pool[number]) => slots.length ? item.meal.id === lastCooking : item.away <= 1
+    if (pool.some((item) => !nightBefore(item))) pool = pool.filter((item) => !nightBefore(item))
+    // Liked dinners outscore untried ones, so rest comes before score. A disliked dinner gains nothing by resting.
+    const best = (items: typeof pool) => {
+      const rested = items.filter((item) => item.away >= REST_DAYS && !item.mostlyRejected)
+      return [...(rested.length ? rested : items)].sort((a, b) => b.score - a.score || restedFirst(a.away, b.away) || a.meal.id.localeCompare(b.meal.id))[0]
+    }
+    if (day === 0 && optionalMeal) fallbackMealId = best(pool.filter((item) => item.meal !== optionalMeal))?.meal.id
+    const selected = (optionalSelection && day === 0 ? pool.find((item) => item.meal === optionalMeal) : undefined) ?? best(pool)
     slots.push({ date, mealId: selected.meal.id, kind: 'cook', ...(selected.recipe && { recipeId: selected.recipe.id }), score: selected.score, confidence: selected.band, reasons: selected.reasons })
     counts.set(selected.meal.id, selected.used + 1)
     if (selected.leftoverDay !== undefined) reservations.set(selected.leftoverDay, slots.length - 1)

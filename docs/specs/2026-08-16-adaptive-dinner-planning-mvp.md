@@ -122,12 +122,22 @@ persisted choice. Outcomes affect ranking, reasons, and confidence, not familiar
 eligibility or fallback eligibility.
 
 For each cooking slot, first restrict selection to eligible meals with the lowest
-current-preview non-leftover cooking count. Score and stable ID break ties only inside
-that pool. With seven or more eligible cooking choices, the first seven cooking
+current-preview non-leftover cooking count. Rest, score, and stable ID decide only
+inside that pool. With seven or more eligible cooking choices, the first seven cooking
 selections are distinct. With two through six choices, cooking counts differ by at
 most one and adjacent duplicates are avoided whenever another least-used meal fits the
 date. An explicitly planned leftover slot is the only planned duplicate exception and
 does not increment the cooking-selection count.
+
+Weeks vary too. Inside that pool, dinners rest for 14 days: one that is confirmed fewer
+than 14 days before or after the date, including as leftovers, is chosen only when no
+rested dinner fits. Rest comes before score, because liked dinners outscore untried
+ones and would otherwise return every week. A dinner with more rejected than accepted
+outcomes gets no preference for having rested. Equal scores go to the dinner that has
+rested longest, then to stable ID, and the first night avoids the dinner from the night
+before. Drafts, takeout, and unfinished dinners in the week being planned do not count.
+Rest is a preference, never a reason to leave a night without a plan, and it adds no
+points to the score.
 
 Constrained-night fit measures hands-on effort rather than total elapsed cooking time.
 Use the unrounded average of defined `activeEffortMinutes` from corrected outcomes when
