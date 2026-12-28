@@ -158,10 +158,11 @@ kind alternate, starting with a score night, which goes to the highest score amo
 rested dinners. The nights between are turn nights, which go to the rested dinner that
 has waited longest, whatever its score. A dinner never planned has waited longest of
 all, and equal waits go to the newest, so a new recipe is offered ahead of liked ones.
-When a week has up to three nights of a kind, about half of the weeks start with a turn
-night instead, and no weekly dinner claims the first of them. So a weekly dinner that
-fits only one night a week shares it with the others. When no dinner is rested, the one
-that has waited longest goes first.
+About half of the weeks are turn weeks: the first of those nights of each kind is a turn
+night instead, and no weekly dinner claims a night of that kind before it. A dinner
+placed for its leftovers uses up neither a score night nor a turn. So a weekly dinner
+that has few nights left, after leftovers and the other dinners' turn, may miss some
+weeks. When no dinner is rested, the one that has waited longest goes first.
 
 A treat that has not rested, or is already in the week, is left out while two other
 dinners fit, unless only its leftovers can cover a night that needs them. A treat left

@@ -126,8 +126,7 @@ function initialPlan(state: PlannerState, startDate: string, optionalAction: Opt
   const counts = new Map(candidates.map((meal) => [meal.id, 0]))
   const slots: PlanSlot[] = []
   const reservations = new Map<number, number>()
-  // With up to three nights of a kind, some weeks start with a turn.
-  const turnFirst = mixed < 0.5
+  const turnWeek = mixed < 0.5
   const nightsOf = (kind: string) => [...Array(7)].filter((_, day) => { const date = dateAfter(startDate, day); return !takeoutDates.includes(date) && effectiveCapacity(state, date) === kind }).length
   const cookedNights = { normal: { weekly: 0, other: 0 }, constrained: { weekly: 0, other: 0 }, 'hands-off': { weekly: 0, other: 0 } }
   let fallbackMealId: string | undefined
@@ -149,12 +148,11 @@ function initialPlan(state: PlannerState, startDate: string, optionalAction: Opt
       continue
     }
     // A weekly dinner that is due claims a night, up to half the nights of a kind. The other nights alternate between score and
-    // whatever has waited longest, however other dinners are liked, so weekly and liked dinners never leave the rest out for good.
-    const kindNights = nightsOf(capacity)
-    const turnStart = kindNights <= 3 && turnFirst
+    // whatever has waited longest, however other dinners are liked. Weekly dinners and leftovers may leave only one other night,
+    // so in turn weeks the first one goes to what has waited longest, before any weekly dinner. That way nothing is left out for good.
     const { weekly: weeklyNights, other: otherNights } = cookedNights[capacity]
-    const weeklyMayClaim = weeklyNights < Math.ceil(kindNights / 2) && !(turnStart && weeklyNights + otherNights === 0)
-    const takesTurn = (otherNights + (turnStart ? 1 : 0)) % 2 === 1
+    const weeklyMayClaim = weeklyNights < Math.ceil(nightsOf(capacity) / 2) && !(turnWeek && otherNights === 0)
+    const takesTurn = (otherNights + (turnWeek ? 1 : 0)) % 2 === 1
     const ranked = candidates.filter((meal) => meal !== optionalMeal || day === 0).flatMap((meal) => {
       const adaptation = meal === optionalMeal && optionalAction === 'adapt' ? optionalAdaptation : sharedAdaptation(meal, state.recipes)
       const recipe = meal === optionalMeal && optionalAction === 'adapt' ? adaptation?.recipe : recipeFor(meal, state.recipes)
@@ -193,7 +191,7 @@ function initialPlan(state: PlannerState, startDate: string, optionalAction: Opt
         adaptation ? meal === optionalMeal && optionalAction === 'adapt' ? `Uses shared adaptation with ${adaptation.recipe.title ?? adaptation.recipe.id}.` : 'A saved shared-meal adaptation is available (12 adaptation).' : 'No saved shared-meal adaptation is needed.',
         used ? 'Used again after other options.' : 'Keeps this week varied (12 variety).',
         ...(rest && !used && turn < 1 && meal !== optionalMeal ? ['Comes back sooner than usual, because nothing better suited was available.'] : []),
-        ...(rest && !used && weekly && weeklyMayClaim && turn >= 1 ? ['You plan this about once a week.'] : rest && !used && !weekly && takesTurn && away === Infinity ? ['It has not been planned before, so it gets a turn.'] : []),
+        ...(rest && !used && weekly && weeklyMayClaim && turn >= 1 ? ['You plan this about once a week.'] : rest && !used && !weekly && takesTurn && away === Infinity && meal !== optionalMeal ? ['It has not been planned before, so it gets a turn.'] : []),
         ...(plannedLeftovers ? ['Planned leftovers reserve one later dinner (8 leftover fit).'] : []),
         `${learning.confidence}: ${learning.confidence === 'Estimated' ? 'no household outcomes yet.' : learning.confidence === 'Learning' ? 'one or two household outcomes.' : 'three or more household outcomes.'}`,
       ] }]
@@ -237,7 +235,8 @@ function initialPlan(state: PlannerState, startDate: string, optionalAction: Opt
     const selected = (optionalSelection && day === 0 ? pool.find((item) => item.meal === optionalMeal) : undefined) ?? best(pool)
     slots.push({ date, mealId: selected.meal.id, kind: 'cook', ...(selected.recipe && { recipeId: selected.recipe.id }), score: selected.score, confidence: selected.band, reasons: selected.reasons })
     counts.set(selected.meal.id, selected.used + 1)
-    cookedNights[capacity][selected.weekly ? 'weekly' : 'other']++
+    // A dinner placed for its leftovers was not chosen by turn or score, so it uses up neither.
+    if (selected.weekly || !covers(selected)) cookedNights[capacity][selected.weekly ? 'weekly' : 'other']++
     if (selected.leftoverDay !== undefined) reservations.set(selected.leftoverDay, slots.length - 1)
     day++
   }
